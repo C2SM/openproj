@@ -1831,6 +1831,16 @@ dt.derived, dd.derived { font-style: italic; }
    an instruction with nothing to do. */
 article.record:not(.editing) .req { display: none; }
 .problems { color: var(--warn); padding-left: 1.1rem; }
+/* An edit kept in this browser that clashed: the pill's warning pair, because
+   it is the same news the corner carries, here on the record it is about. */
+.resolve { border-left: 3px solid var(--sev-warn); background: var(--sev-warn-soft);
+           padding: .6rem .9rem; margin: 0 0 1rem; font-size: 13px; }
+.resolve h2 { font-size: 14px; margin: 0 0 .3rem; }
+.resolve fieldset { border: 0; padding: 0; margin: .6rem 0; }
+.resolve legend { font-weight: 600; padding: 0; }
+.resolve label { display: block; margin: .25rem 0; }
+.resolve pre { white-space: pre-wrap; margin: .2rem 0 0 1.4rem; max-height: 14rem;
+               overflow: auto; background: var(--surface); padding: .3rem .5rem; }
 /* Not a problem, and it must not read as one: a note about the shaping document
    sits at the weight of the muted text around it, below anything the validator
    actually refused. */

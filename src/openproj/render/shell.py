@@ -6177,8 +6177,8 @@ function outboxSentence(entries, waiting, stuck) {
 
 function entrySentence(entry) {
   if (entry.state === 'clashed') {
-    return `not sent: ${entry.reason}. Open the record to see what is stored; `
-      + 'a save made there replaces this edit.';
+    return `not sent: somebody changed the same places first. Open the record to `
+      + 'choose a side for each.';
   }
   if (entry.state === 'refused') return `not sent: ${entry.reason}`;
   return `waiting, kept ${new Date(entry.since).toLocaleString()}`;

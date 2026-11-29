@@ -714,6 +714,10 @@ def test_every_write_a_page_makes_is_announced_before_and_after_it(client: TestC
         # Chooses who a shared tailnet device writes as: a cookie, no commit,
         # and so no news of its own to tell apart from anybody else's.
         and url != "'/api/as'"
+        # Reads what a kept edit clashes with, and the body a choice comes to: a
+        # POST only because a kept body can be a whole document. It commits
+        # nothing, so there is no news of it on the stream to tell apart.
+        and "/api/clashes/" not in url
     ]
     # The one path here where "how many fetch call sites does the source hold"
     # and "how many writes can happen per press" genuinely differ: `openDrawing`
@@ -5940,6 +5944,11 @@ def test_every_write_route_refuses_in_words_while_the_plan_is_forked(forked: For
         # Sets or clears one: which listed person a shared tailnet device
         # writes as. Reaches no store.
         ("POST", "/api/as"),
+        # Reads what a kept edit clashes with against the tip, and the body a
+        # choice of sides comes to. A POST because a kept body can be a whole
+        # document; it reads the store at two commits and writes nothing, so
+        # the save it leads to is the PATCH above, which is driven.
+        ("POST", "/api/clashes/{record_id}"),
     }
     answers = wedged_writes(forked.client, forked.note)
     driven = {

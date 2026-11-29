@@ -17,9 +17,10 @@ import pytest
 from fastapi.testclient import TestClient
 from test_injection import run_js
 from test_store import commit_directly
-from test_web import ANN, PROJECT, SECRET, SEED, TASK
+from test_web import ANN, PATH, PROJECT, SECRET, SEED, TASK
 
 from openproj.auth import sign_session
+from openproj.store import clashes
 from openproj.web import SESSION_COOKIE, create_app
 
 KEY = "openproj:outbox"
@@ -141,7 +142,8 @@ def test_a_lapsed_session_keeps_the_edits_and_asks_for_a_sign_in(pages):
 
 def test_a_clash_is_kept_for_a_person_and_not_sent_again(pages):
     """The same edit against the same base gets the same 409, so it waits in the
-    list under the pill with the store's own report, and the timer leaves it."""
+    list under the pill, which sends the reader to the record to settle it, and
+    the timer leaves it."""
     answer = drive(
         pages["records"],
         """
@@ -166,7 +168,7 @@ def test_a_clash_is_kept_for_a_person_and_not_sent_again(pages):
     assert held[TASK]["reason"] == "title moved"
     assert answer["value"]["first"] == "1 of 1 kept edit not sent"
     assert answer["value"]["state"] == "stuck"
-    assert "title moved" in answer["value"]["list"]
+    assert "Open the record to choose a side for each" in answer["value"]["list"]
 
 
 def test_a_server_fault_leaves_the_edit_waiting_for_the_next_try(pages):
@@ -358,3 +360,152 @@ def test_a_create_in_a_browser_that_is_offline_sends_nothing_and_says_so(pages):
         "was sent; do it again once the network is back."
     ], got["said"]
 
+# --------------------------------------------------------------------------- #
+# Settling a kept edit that clashed
+# --------------------------------------------------------------------------- #
+
+
+def record(front: str, body: str) -> str:
+    return f"---\n{front}---\n{body}"
+
+
+def test_the_clashes_are_the_ones_the_save_was_refused_for():
+    """`clashes` reads the same merge a save makes, so a field both sides moved
+    is a clash, a field only one side moved is not, and the body's colliding
+    stretch is reported with what each side made of it."""
+    base = record("title: A\nstatus: ready\n", "one\ntwo\nthree\n")
+    mine = record("title: Mine\nstatus: ready\n", "one\nMINE\nthree\nmine tail\n")
+    theirs = record("title: Theirs\nstatus: done\n", "one\nTHEIRS\nthree\n")
+
+    found = clashes(base, mine, theirs)
+
+    assert [(c.key, c.was, c.stored, c.yours) for c in found.fields] == [
+        ("title", "A", "Theirs", "Mine")
+    ]
+    assert [(c.where, c.was, c.stored, c.yours) for c in found.lines] == [
+        ("lines 2-2", "two\n", "THEIRS\n", "MINE\n")
+    ]
+    assert found.body is None, "a body was assembled before every clash had a side"
+
+
+def test_a_side_for_each_clash_keeps_everything_else_both_sides_did():
+    """Choosing only decides which of two colliding edits the merge is handed;
+    every edit that collides with nothing goes in from both sides."""
+    base = record("title: x\n", "one\ntwo\nthree\nfour\n")
+    mine = record("title: x\n", "one\nMINE\nthree\nfour\nmine tail\n")
+    theirs = record("title: x\n", "their head\none\nTHEIRS\nthree\nfour\n")
+
+    assert clashes(base, mine, theirs, {0: "yours"}).body == (
+        "their head\none\nMINE\nthree\nfour\nmine tail\n"
+    )
+    assert clashes(base, mine, theirs, {0: "stored"}).body == (
+        "their head\none\nTHEIRS\nthree\nfour\nmine tail\n"
+    )
+
+
+def test_one_edit_against_two_of_theirs_is_one_choice():
+    """One of mine replacing lines 2-4, theirs replacing 2 and 4 separately: two
+    colliding pairs and one stretch. Offered per pair, "stored" for one and
+    "yours" for the other dropped mine and one of theirs, and kept neither side."""
+    base = record("title: x\n", "1\n2\n3\n4\n5\n")
+    mine = record("title: x\n", "1\nM\n5\n")
+    theirs = record("title: x\n", "1\nT2\n3\nT4\n5\n")
+
+    found = clashes(base, mine, theirs)
+    assert len(found.lines) == 1
+    assert found.lines[0].stored == "T2\n3\nT4\n"
+    assert found.lines[0].yours == "M\n"
+    assert clashes(base, mine, theirs, {0: "stored"}).body == "1\nT2\n3\nT4\n5\n"
+    assert clashes(base, mine, theirs, {0: "yours"}).body == "1\nM\n5\n"
+
+
+def test_the_route_answers_what_clashes_and_the_body_a_choice_comes_to(tmp_path: Path):
+    """End to end against the real server: a kept edit refused for a clash, the
+    clashes read back, a side chosen, and the resolution saved against `head`."""
+    repo = tmp_path / "plan.git"
+    pygit2.init_repository(str(repo), bare=True, initial_head="main")
+    commit_directly(repo, SEED, "seed the corpus")
+    with TestClient(create_app(repo, auth="dev", secret=SECRET)) as client:
+        client.cookies.set(SESSION_COOKIE, sign_session(ANN, SECRET))
+        base = client.get("/healthz").json()["head"]
+        body = SEED[PATH].split("\n---\n", 1)[1]
+        # Both add a line at the end: the same place, two different lines.
+        theirs = body.rstrip("\n") + "\nA line of theirs.\n"
+        mine = body.rstrip("\n") + "\nA line of mine.\n"
+        assert client.patch(
+            f"/api/record/{TASK}",
+            json={"base_commit": base, "fields": {"title": "Theirs"}, "body": theirs},
+        ).status_code == 200
+        kept = {"base_commit": base, "fields": {"title": "Mine"}, "body": mine}
+        assert client.patch(f"/api/record/{TASK}", json=kept).status_code == 409
+
+        found = client.post(f"/api/clashes/{TASK}", json=kept).json()
+        assert [c["key"] for c in found["fields"]] == ["title"]
+        assert len(found["lines"]) == 1 and found["body"] is None
+
+        chosen = client.post(f"/api/clashes/{TASK}", json={**kept, "keep": {"0": "yours"}}).json()
+        assert "A line of mine." in chosen["body"] and "A line of theirs." not in chosen["body"]
+        settled = client.patch(
+            f"/api/record/{TASK}",
+            json={"base_commit": chosen["head"], "fields": {"title": "Mine"},
+                  "body": chosen["body"]},
+        )
+        assert settled.status_code == 200, settled.text
+        assert client.post(
+            f"/api/clashes/{TASK}", json={**kept, "keep": {"0": "sideways"}}
+        ).status_code == 422
+
+
+CLASHED = {
+    "head": "h" * 40,
+    "gone": False,
+    "fields": [{"key": "title", "was": "A", "stored": "Theirs", "yours": "Mine"}],
+    "lines": [{"where": "lines 2-2", "was": "two\n", "stored": "THEIRS\n", "yours": "MINE\n"}],
+    "body": None,
+}
+
+
+def test_the_record_page_settles_a_clashed_edit_with_the_sides_chosen(pages):
+    """The panel draws one choice per clash, asks the server for the body the
+    choices come to, and saves against the `head` it was drawn at: the fields
+    kept as "stored" are left out, so the save leaves them as they are."""
+    answer = drive(
+        pages["detail"],
+        """
+(async () => {
+  const panel = document.getElementById('resolve');
+  for (let i = 0; i < 500 && !panel.querySelector('form'); i++) await Promise.resolve();
+  const radios = [...panel.querySelectorAll('input[type=radio]')];
+  const shown = {hidden: panel.hidden, choices: radios.length};
+  for (const radio of radios) {
+    if (radio.name === 'resolve-f0' && radio.value === 'stored') radio.checked = true;
+    if (radio.name === 'resolve-b0' && radio.value === 'yours') radio.checked = true;
+  }
+  await panel.querySelector('form').onsubmit({preventDefault() {}});
+  return {...shown, reloads: __reloads()};
+})()
+""",
+        storage=kept(
+            **{TASK: {"state": "clashed", "fields": {"title": "Mine", "priority": "low"},
+                      "body": "one\nMINE\n"}}
+        ),
+        replies=[
+            {"json": CLASHED},
+            {"json": {**CLASHED, "body": "one\nMINE\nthree\n"}},
+            LANDED,
+        ],
+    )
+    got = answer["value"]
+
+    assert got["hidden"] is False and got["choices"] == 4
+    asked = [c for c in answer["calls"] if "/api/clashes/" in c["url"]]
+    assert json.loads(asked[1]["body"])["keep"] == {"0": "yours"}
+    saved = patches(answer)
+    assert len(saved) == 1
+    assert json.loads(saved[0]["body"]) == {
+        "base_commit": "h" * 40,
+        "fields": {"priority": "low"},
+        "body": "one\nMINE\nthree\n",
+    }
+    assert KEY not in answer["stored"], "the settled edit is still kept"
+    assert got["reloads"] == 1
