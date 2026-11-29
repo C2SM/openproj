@@ -714,6 +714,10 @@ def test_every_write_a_page_makes_is_announced_before_and_after_it(client: TestC
         # Chooses who a shared tailnet device writes as: a cookie, no commit,
         # and so no news of its own to tell apart from anybody else's.
         and url != "'/api/as'"
+        # Reads what a kept edit clashes with, and the body a choice comes to: a
+        # POST only because a kept body can be a whole document. It commits
+        # nothing, so there is no news of it on the stream to tell apart.
+        and "/api/clashes/" not in url
     ]
     # The one path here where "how many fetch call sites does the source hold"
     # and "how many writes can happen per press" genuinely differ: `openDrawing`

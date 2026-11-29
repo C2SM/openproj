@@ -58,6 +58,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import httpx
 import pygit2
 from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
@@ -141,6 +142,7 @@ from .store import (
     StoreLocked,
     StoreSwamped,
     SyncOutcome,
+    clashes,
     swamped,
 )
 
@@ -4219,6 +4221,66 @@ def create_app(
         if written.commit:
             await announce(written.commit, ids)
         return _result(written, base)
+
+    @app.post("/api/clashes/{record_id}")
+    async def clashes_with(record_id: str, request: Request) -> JSONResponse:
+        """What a save of these fields and this body, made against this base,
+        cannot settle against the tip; and, given a side for each clash in the
+        body, the body it comes to. Commits nothing.
+
+        For the record page's resolve panel (design/offline.md): an edit kept in
+        a browser while the network was away, sent later, and refused because
+        somebody changed the same places first. The clashes are the store's
+        own (`store.clashes`), read off the same merge a save makes, so the panel
+        cannot offer a choice the merge never needed or miss one it did.
+
+        A POST because a kept body can be a whole document. It takes the PATCH
+        door's refusals for the same fields, since what it answers is what that
+        door would be handed next, and `head` is the commit to send the
+        resolution against: a save made there takes the chosen values as they
+        are, and if the tip has moved again by then it is merged or refused like
+        any other save.
+        """
+        writer(request)
+        payload = await _sent(request)
+        body = _body_in(payload)
+        base = _base_in(store, payload)
+        path = _path_for(store, base, record_id)
+        if path is None:
+            raise HTTPException(404, f"no record {record_id!r}")
+        fields = {k: v for k, v in _fields_in(payload).items() if k != "id"}
+        _reject_undeclared_fields(fields, RECORD_FIELDS, "a record")
+        _reject_bad_types(fields)
+        keep_in = payload.get("keep") or {}
+        if not isinstance(keep_in, dict) or any(
+            side not in ("stored", "yours") for side in keep_in.values()
+        ):
+            raise HTTPException(422, 'keep names a side per clash, "stored" or "yours"')
+        try:
+            keep = {int(index): side for index, side in keep_in.items()}
+        except ValueError:
+            raise HTTPException(422, "keep is indexed by the number of the clash") from None
+        head = store.head()
+        now = _path_for(store, head, record_id)
+        stored = store.read(head, now) if now else None
+        if stored is None:
+            return JSONResponse({"head": head, "gone": True})
+        was = store.read(base, path) or ""
+        found = clashes(was, _patched(was, fields, body, path), stored, keep)
+        return JSONResponse(
+            jsonable_encoder(
+                {
+                    "head": head,
+                    "gone": False,
+                    "fields": [c._asdict() for c in found.fields],
+                    "lines": [
+                        {"where": c.where, "was": c.was, "stored": c.stored, "yours": c.yours}
+                        for c in found.lines
+                    ],
+                    "body": found.body,
+                }
+            )
+        )
 
     @app.get("/api/cascade/{record_id}")
     def cascade(record_id: str) -> JSONResponse:

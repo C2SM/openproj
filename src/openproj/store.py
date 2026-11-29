@@ -363,21 +363,44 @@ def _merge_frontmatter(base: str, mine: str, theirs: str) -> tuple[str | None, l
     editors shut.
     """
     base_map, mine_map, theirs_map = _load(base), _load(mine), _load(theirs)
-    merged, conflicts = _load(theirs), []
+    merged = _load(theirs)
     for key in {*base_map, *mine_map, *theirs_map}:
         was, ours, yours = base_map.get(key), mine_map.get(key), theirs_map.get(key)
-        if ours == yours:
-            continue
-        if ours == was:  # only they moved it
+        if ours == yours or ours == was:  # agreed, or only they moved it
             continue
         if yours == was:  # only we moved it
             if key in mine_map:
                 merged[key] = ours
             else:
                 merged.pop(key, None)
-            continue
-        conflicts.append(f"  {key}: stored {yours!r} · yours {ours!r}")
+    clashes = field_clashes(base_map, mine_map, theirs_map)
+    conflicts = [f"  {c.key}: stored {c.stored!r} · yours {c.yours!r}" for c in clashes]
     return (None if conflicts else _dump(merged)), conflicts
+
+
+class FieldClash(NamedTuple):
+    """One key both sides moved to different values, and what each made it."""
+
+    key: str
+    was: object
+    stored: object
+    yours: object
+
+
+def field_clashes(base_map: dict, mine_map: dict, theirs_map: dict) -> list[FieldClash]:
+    """The keys a three-way frontmatter merge cannot settle.
+
+    The one definition of a field clash: `_merge_frontmatter` reports these as
+    its conflict lines, and the record page's resolve panel draws the same list
+    with a choice beside each. Sorted, so the two say them in the same order.
+    """
+    found = []
+    for key in sorted({*base_map, *mine_map, *theirs_map}):
+        was, ours, yours = base_map.get(key), mine_map.get(key), theirs_map.get(key)
+        if ours == yours or ours == was or yours == was:
+            continue
+        found.append(FieldClash(key, was, yours, ours))
+    return found
 
 
 def _changes(base: list[str], other: list[str]) -> dict[tuple[int, int], list[str]]:
@@ -428,12 +451,43 @@ def _merge_body(base: str, mine: str, theirs: str) -> tuple[str | None, list[str
     every other write path in this file rests on this function.
     """
     base_lines = base.splitlines(True)
-    mine_lines, theirs_lines = mine.splitlines(True), theirs.splitlines(True)
-    ours, yours = _changes(base_lines, mine_lines), _changes(base_lines, theirs_lines)
+    ours = _changes(base_lines, mine.splitlines(True))
+    yours = _changes(base_lines, theirs.splitlines(True))
+    conflicts = [
+        f"  {c.where}: stored {c.stored.strip()!r} · yours {c.yours.strip()!r}"
+        for c in _line_clashes(base_lines, ours, yours)
+    ]
+    if conflicts:
+        return None, conflicts
+    return _assemble(base_lines, ours, yours), []
 
-    conflicts = []
-    for span, replacement in ours.items():
-        for other_span, other_replacement in yours.items():
+
+class LineClash(NamedTuple):
+    """Two edits to the body that collide, as `_merge_body` defines colliding."""
+
+    where: str
+    ours: tuple[int, int]
+    theirs: tuple[int, int]
+    was: str
+    stored: str
+    yours: str
+
+
+def _line_clashes(
+    base_lines: list[str],
+    ours: dict[tuple[int, int], list[str]],
+    yours: dict[tuple[int, int], list[str]],
+) -> list[LineClash]:
+    """Every pair of edits that overlap or begin on the same line, and differ.
+
+    The test `_merge_body` refuses on, written once: the record page's resolve
+    panel shows these pairs with a choice beside each, and a second spelling of
+    "colliding" there is a panel offering a choice the merge never needed, or
+    missing one it did.
+    """
+    found = []
+    for span, replacement in sorted(ours.items()):
+        for other_span, other_replacement in sorted(yours.items()):
             overlaps = span[0] < other_span[1] and other_span[0] < span[1]
             # Not `span == other_span`: an insertion's span is empty, so an
             # insertion and a replacement that begin on one line are a collision
@@ -451,8 +505,6 @@ def _merge_body(base: str, mine: str, theirs: str) -> tuple[str | None, list[str
             # for, arriving through the one door the guard left open.
             same_edit = (span, replacement) == (other_span, other_replacement)
             if (overlaps or same_start) and not same_edit:
-                stored_text = "".join(other_replacement).strip()
-                yours_text = "".join(replacement).strip()
                 # An empty span is an insertion BEFORE a line, and rendering it
                 # as a range printed `lines 4-3` — a span that reads backwards,
                 # in the one sentence somebody gets when their save is refused.
@@ -461,10 +513,26 @@ def _merge_body(base: str, mine: str, theirs: str) -> tuple[str | None, list[str
                     if span[0] == span[1]
                     else f"lines {span[0] + 1}-{span[1]}"
                 )
-                conflicts.append(f"  {where}: stored {stored_text!r} · yours {yours_text!r}")
-    if conflicts:
-        return None, conflicts
+                lo, hi = min(span[0], other_span[0]), max(span[1], other_span[1])
+                found.append(
+                    LineClash(
+                        where,
+                        span,
+                        other_span,
+                        "".join(base_lines[lo:hi]),
+                        "".join(other_replacement),
+                        "".join(replacement),
+                    )
+                )
+    return found
 
+
+def _assemble(
+    base_lines: list[str],
+    ours: dict[tuple[int, int], list[str]],
+    yours: dict[tuple[int, int], list[str]],
+) -> str:
+    """Apply two sets of edits that do not collide to the base, in order."""
     merged, cursor = [], 0
     for start in range(len(base_lines) + 1):
         for span in (s for s in {*ours, *yours} if s[0] == start):
@@ -474,7 +542,98 @@ def _merge_body(base: str, mine: str, theirs: str) -> tuple[str | None, list[str
             merged.extend(ours.get(span) or yours.get(span) or [])
             cursor = span[1]
     merged.extend(base_lines[cursor:])
-    return "".join(merged), []
+    return "".join(merged)
+
+
+class BodyClash(NamedTuple):
+    """One stretch of the body where the two sides' edits collide, with the
+    text each side made of it. A stretch and not a pair: one edit of yours can
+    collide with two of theirs, and a choice per pair could keep neither."""
+
+    where: str
+    was: str
+    stored: str
+    yours: str
+    ours: frozenset[tuple[int, int]]
+    theirs: frozenset[tuple[int, int]]
+
+
+class Clashes(NamedTuple):
+    """What a three-way merge of one record cannot settle, and, given a side for
+    each clash, the body it comes to."""
+
+    fields: list[FieldClash]
+    lines: list[BodyClash]
+    body: str | None
+
+
+def _stretches(
+    base_lines: list[str],
+    ours: dict[tuple[int, int], list[str]],
+    yours: dict[tuple[int, int], list[str]],
+) -> list[BodyClash]:
+    """`_line_clashes`'s pairs, joined wherever they share an edit."""
+    groups: list[tuple[set, set]] = []
+    for pair in _line_clashes(base_lines, ours, yours):
+        joined = [g for g in groups if pair.ours in g[0] or pair.theirs in g[1]]
+        merged = ({pair.ours}, {pair.theirs})
+        for group in joined:
+            merged[0].update(group[0])
+            merged[1].update(group[1])
+            groups.remove(group)
+        groups.append(merged)
+    found = []
+    for mine, theirs in sorted(groups, key=lambda g: min(g[0] | g[1])):
+        lo = min(span[0] for span in mine | theirs)
+        hi = max(span[1] for span in mine | theirs)
+        window = base_lines[lo:hi]
+
+        def made(edits: dict, spans: set, lo: int = lo, window: list = window) -> str:
+            shifted = {(a - lo, b - lo): edits[(a, b)] for a, b in spans}
+            return _assemble(window, shifted, {})
+
+        found.append(
+            BodyClash(
+                f"before line {lo + 1}" if lo == hi else f"lines {lo + 1}-{hi}",
+                "".join(window),
+                made(yours, theirs),
+                made(ours, mine),
+                frozenset(mine),
+                frozenset(theirs),
+            )
+        )
+    return found
+
+
+def clashes(base: str, mine: str, theirs: str, keep: dict[int, str] | None = None) -> Clashes:
+    """The record page's resolve panel, from the merge a save makes.
+
+    `keep` names a side per body clash, by its index in `lines`: "stored" drops
+    this person's edits from that stretch and "yours" drops the other side's.
+    What is left no longer collides and goes through `_assemble`, the same
+    assembly a clean save gets, so resolving adds no merge of its own: it only
+    decides which edits the merge is handed. `body` is None while any body clash
+    has no side, and the merged body once every one has.
+
+    Fields are not resolved here. The page sends the chosen values as an
+    ordinary save against the tip, where a field it leaves out keeps what is
+    stored.
+    """
+    base_front, base_body = _split(base)
+    mine_front, mine_body = _split(mine)
+    theirs_front, theirs_body = _split(theirs)
+    fields = field_clashes(_load(base_front), _load(mine_front), _load(theirs_front))
+    base_lines = base_body.splitlines(True)
+    ours = _changes(base_lines, mine_body.splitlines(True))
+    yours = _changes(base_lines, theirs_body.splitlines(True))
+    lines = _stretches(base_lines, ours, yours)
+    keep = keep or {}
+    if any(keep.get(index) not in ("stored", "yours") for index in range(len(lines))):
+        return Clashes(fields, lines, None)
+    for index, clash in enumerate(lines):
+        for span in clash.ours if keep[index] == "stored" else clash.theirs:
+            (ours if keep[index] == "stored" else yours).pop(span, None)
+    return Clashes(fields, lines, _assemble(base_lines, ours, yours))
 
 
 def _deleted(path: str) -> str:

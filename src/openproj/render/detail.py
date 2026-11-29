@@ -1246,6 +1246,12 @@ _DETAIL = """
       link in chat, a fresh tab — and the shell's script rewrites it when the tab
       it is in remembers a view. `class="origin"` is that script's hook. -#}
   <p class="back"><a class="origin" href="{{ links.records }}">← all records</a></p>
+  {#- An edit kept in this browser while the network was away, sent later and
+      refused because somebody changed the same places first: what clashed, and
+      a side for each (design/offline.md). First on the page because it is the
+      one thing on it waiting for the reader. Filled by `resolveKept`. -#}
+  {% if editable and not creating %}<section id="resolve" class="resolve"
+    aria-labelledby="resolve-head" hidden></section>{% endif %}
   {% if editable %}
   {#- The switcher is the way in: pressing Write or Write-and-preview opens
       the session it is a view of, so there is no Edit button beside it — two
@@ -2934,6 +2940,181 @@ function settle(answer, fields, body) {
   savedHere(fields);
   announce('saved');
 }
+
+// --- a kept edit that clashed ----------------------------------------------
+//
+// The shell sent an edit this browser kept while the network was away, and the
+// store refused it because somebody changed the same places first. The pill's
+// list sends the reader here, and this panel shows each clash the store found —
+// a field's two values, or a stretch of the shaping document as each side left
+// it — with a side to keep for each. The clashes come from the server
+// (`/api/clashes`), off the merge a save makes, so nothing here decides what
+// collides. The resolution is an ordinary save against the commit the panel
+// was drawn at: if that moves again first, the panel is drawn again.
+const RESOLVE = document.getElementById('resolve');
+
+function keptWord(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (Array.isArray(value)) return value.map(keptWord).join(', ');
+  return typeof value === 'string' ? cardWord(value) : String(value);
+}
+
+function fieldLabel(key) {
+  const control = FORM.querySelector(`[name="${key}"]`);
+  const label = control && control.labels && control.labels[0];
+  return (label && label.textContent.trim()) || key;
+}
+
+function sideChoice(group, index, stored, yours, block) {
+  const set = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  legend.textContent = group;
+  set.append(legend);
+  for (const [side, said, text] of [['stored', 'Keep what is stored', stored],
+                                    ['yours', 'Keep yours', yours]]) {
+    const label = document.createElement('label');
+    const radio = document.createElement('input');
+    radio.setAttribute('type', 'radio');
+    radio.setAttribute('name', `resolve-${index}`);
+    radio.setAttribute('value', side);
+    radio.required = true;
+    const shown = document.createElement(block ? 'pre' : 'span');
+    shown.textContent = text;
+    label.append(radio, ` ${said}: `, shown);
+    set.append(label);
+  }
+  return set;
+}
+
+async function askClashes(entry, keep) {
+  try {
+    const response = await fetch(`/api/clashes/${encodeURIComponent(FORM.dataset.id)}`, {
+      method: 'POST', headers: {'content-type': 'application/json'},
+      body: JSON.stringify({base_commit: entry.base, fields: entry.fields,
+                            body: entry.body, keep: keep || {}}),
+    });
+    const answer = await answerOf(response);
+    if (!response.ok) return {refused: refusal(answer, response.status)};
+    return answer;
+  } catch (error) {
+    return {refused: `the clashes could not be read — ${error.message}`};
+  }
+}
+
+async function resolveKept() {
+  if (!RESOLVE || CREATING) return;
+  const id = FORM.dataset.id;
+  const entry = OUTBOX.all()[id];
+  if (!entry || entry.state === 'waiting') {
+    RESOLVE.hidden = true;
+    return;
+  }
+  const found = await askClashes(entry);
+  const head = document.createElement('h2');
+  head.id = 'resolve-head';
+  head.textContent = 'Your kept edit was not sent';
+  const said = document.createElement('p');
+  const form = document.createElement('form');
+  const go = document.createElement('button');
+  go.type = 'submit';
+  const drop = document.createElement('button');
+  drop.type = 'button';
+  drop.textContent = 'Discard my edit';
+  drop.onclick = () => {
+    OUTBOX.forget(id);
+    RESOLVE.hidden = true;
+    announce('Your kept edit to this record was discarded.');
+  };
+  RESOLVE.replaceChildren(head, said);
+  RESOLVE.hidden = false;
+  if (found.refused) {
+    said.textContent = `${entry.reason || ''} ${found.refused}`.trim();
+    RESOLVE.append(drop);
+    return;
+  }
+  if (found.gone) {
+    said.textContent = 'This record was deleted after your edit was kept, so there '
+      + 'is nothing to apply it to. Restore it in git if it should not have gone.';
+    RESOLVE.append(drop);
+    return;
+  }
+  const clashed = found.fields.length + found.lines.length;
+  if (!clashed) {
+    said.textContent = 'What clashed has changed since, and your edit now goes in '
+      + 'without a clash.';
+    go.textContent = 'Send it';
+    go.type = 'button';
+    go.onclick = () => {
+      OUTBOX.keep(id, entry.name, entry.base, {}, null);
+      RESOLVE.hidden = true;
+      sendKept();
+    };
+    RESOLVE.append(go, ' ', drop);
+    return;
+  }
+  said.textContent = `Somebody changed ${clashed === 1 ? 'the same place' : 'the same places'} `
+    + 'first. Choose a side for each; everything else you kept goes in as it is.';
+  found.fields.forEach((clash, index) => {
+    form.append(sideChoice(fieldLabel(clash.key), `f${index}`,
+                           keptWord(clash.stored), keptWord(clash.yours), false));
+  });
+  found.lines.forEach((clash, index) => {
+    form.append(sideChoice(`Shaping document, ${clash.where}`, `b${index}`,
+                           clash.stored, clash.yours, true));
+  });
+  go.textContent = 'Save my choices';
+  form.append(go, ' ', drop);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const pick = name => {
+      const chosen = [...form.querySelectorAll(`input[name="resolve-${name}"]`)]
+        .find(radio => radio.checked);
+      return chosen ? chosen.value : null;
+    };
+    const keep = {};
+    found.lines.forEach((clash, index) => { keep[index] = pick(`b${index}`); });
+    const fields = {...entry.fields};
+    found.fields.forEach((clash, index) => {
+      if (pick(`f${index}`) === 'stored') delete fields[clash.key];
+    });
+    const settled = entry.body === null ? {body: null, head: found.head}
+                                        : await askClashes(entry, keep);
+    if (settled.refused || (entry.body !== null && typeof settled.body !== 'string')) {
+      said.textContent = settled.refused || 'Choose a side for every clash first.';
+      return;
+    }
+    go.disabled = true;
+    dispatchEvent(new Event('openproj:writing'));
+    let committed = null;
+    try {
+      const response = await fetch(`/api/record/${encodeURIComponent(id)}`, {
+        method: 'PATCH', headers: {'content-type': 'application/json'},
+        body: JSON.stringify({base_commit: settled.head, fields, body: settled.body}),
+      });
+      const answer = await answerOf(response);
+      if (!response.ok) {
+        // Moved again while the panel was open: drawn again from the new tip.
+        announce(refusal(answer, response.status));
+        go.disabled = false;
+        if (response.status === 409) resolveKept();
+        return;
+      }
+      committed = answer.commit;
+      OUTBOX.forget(id);
+      keepView();
+      location.reload();
+    } catch (error) {
+      said.textContent = `Not saved — ${error.message}. Your choices are still here; `
+        + 'press Save my choices again.';
+      go.disabled = false;
+    } finally {
+      dispatchEvent(new CustomEvent('openproj:wrote', {detail: committed}));
+    }
+  };
+  RESOLVE.append(form);
+}
+addEventListener('openproj:outbox', resolveKept);
+resolveKept();
 
 // What this page kept in the shell's `OUTBOX`, so that the send can tell an
 // edit this page holds from one kept by another tab or before a reload. Only the
