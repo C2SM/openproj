@@ -1070,6 +1070,13 @@ const cy = cytoscape({
     { selector: 'edge.dropping', style: {
         'line-color': token('--sev-blocker'), 'target-arrow-color': token('--sev-blocker'),
         'line-style': 'dashed', 'width': 2.5 } },
+    // Kept in this browser for want of a network: dotted rather than dashed, in
+    // the colour the corner's pill wears, because it is neither drawn-and-unsaved
+    // nor in the plan yet. One colour whether it adds or takes away: what it says
+    // is where the change is, and the reload after it lands draws the result.
+    { selector: 'edge.kept', style: {
+        'line-color': token('--sev-warn'), 'target-arrow-color': token('--sev-warn'),
+        'line-style': 'dotted', 'width': 2.5 } },
   ],
 });
 
@@ -1103,6 +1110,8 @@ function paint() {
                                      'target-arrow-color': token('--ok')})
     .selector('edge.dropping').style({'line-color': token('--sev-blocker'),
                                       'target-arrow-color': token('--sev-blocker')})
+    .selector('edge.kept').style({'line-color': token('--sev-warn'),
+                                  'target-arrow-color': token('--sev-warn')})
     .update();
 }
 addEventListener('themechange', paint);
@@ -1842,21 +1851,24 @@ if (CONNECT) {
     }
     const base = document.getElementById('base');
     let written = 0;
+    // Added first and removed second, so a dependency drawn and then marked in
+    // one session comes out as removed rather than as whichever the loops ran
+    // in. `depends_on` is sent whole because a PATCH of a list replaces it —
+    // there is no "and also remove this" on the wire, and inventing one would
+    // be a second way to say the same thing.
+    const fieldsFor = (id, sources) => {
+      const gone = new Set(unwanted.get(id) || []);
+      return {depends_on:
+        [...new Set([...(cy.getElementById(id).data('depends_on') || []), ...sources])]
+          .filter(one => !gone.has(one))};
+    };
     for (const [id, sources] of wanted) {
       const node = cy.getElementById(id);
       // What this card is called on the canvas it was just dragged on, so the
       // sentence in the live region names the thing the reader is looking at
       // instead of the id under it, which is drawn nowhere on this page.
       const name = nameOf(node);
-      const gone = new Set(unwanted.get(id) || []);
-      // Added first and removed second, so a dependency drawn and then marked in
-      // one session comes out as removed rather than as whichever the loops ran
-      // in. `depends_on` is sent whole because a PATCH of a list replaces it —
-      // there is no "and also remove this" on the wire, and inventing one would
-      // be a second way to say the same thing.
-      const fields = {depends_on:
-        [...new Set([...(node.data('depends_on') || []), ...sources])]
-          .filter(one => !gone.has(one))};
+      const fields = fieldsFor(id, sources);
       // Declared before the request and answered in `finally`, because the server
       // announces a commit to the event stream before it answers the request that
       // made it — so this tab can hear about its own write first. Announced even
@@ -1900,6 +1912,27 @@ if (CONNECT) {
         // whose stored value already equals the one being sent, so a record that
         // did land merges with itself and answers 200. This sentence used to
         // promise a refusal the store does not give.
+        //
+        // **Unless the network is what went**: then this record and every one
+        // after it in the batch are kept in this browser and sent when it is
+        // back (`OUTBOX`, the shell). Their edges stop being drawn as pending,
+        // since nothing is left for Save to do with them, and the page reloads
+        // once they land if nothing new has been drawn meanwhile.
+        if (OUTBOX.lost(error)) {
+          const rest = [...wanted].slice([...wanted.keys()].indexOf(id));
+          const kept = rest.every(([one, sources]) => OUTBOX.keep(
+            one, nameOf(cy.getElementById(one)), base.value, fieldsFor(one, sources), null));
+          if (kept) {
+            for (const [one] of rest) {
+              cy.getElementById(one).connectedEdges('.pending, .dropping')
+                .filter(edge => edge.target().id() === one)
+                .removeClass('pending dropping').addClass('kept');
+            }
+            say(`${rest.length} record${rest.length === 1 ? '' : 's'} ${OUTBOX.said}`
+                + (written ? ` — ${written} already saved` : '') + '.');
+            return;
+          }
+        }
         say(`${name}: not saved — ${error.message}`
             + (written ? ` — ${written} already saved` : '')
             + '. Press Save again: it sends the same links, so a record that did '
@@ -1912,6 +1945,14 @@ if (CONNECT) {
     }
     location.reload();
   };
+
+  // Kept edges landed: the drawing is the plan's again once every one has,
+  // unless something new is drawn on the canvas, which a reload would throw away.
+  addEventListener('openproj:sent', () => {
+    if (Object.values(OUTBOX.all()).some(entry => entry.state === 'waiting')) return;
+    if (pending().length || dropping().length) return;
+    location.reload();
+  });
 }
 
 // An edge is a decision like a node is, so in edit mode it answers to a click.

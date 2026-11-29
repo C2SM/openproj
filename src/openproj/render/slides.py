@@ -781,6 +781,15 @@ async function save() {
     // the one being sent, so a save that did land, re-sent unchanged against the
     // same `BASE.value`, merges with itself and answers 200. Predicting a
     // refusal here would be predicting something the store does not do.
+    // The network went: kept in this browser and sent when it is back (`OUTBOX`,
+    // the shell). The editor stays dirty, because nothing is in the plan yet,
+    // and settles when the send lands, below.
+    if (committed === null && OUTBOX.lost(error)
+        && OUTBOX.keep(ID, document.title.split(' · ')[0] || ID, BASE.value,
+                       {slide: sending}, null)) {
+      announce(`Slide: ${OUTBOX.said}.`);
+      return;
+    }
     announce(`Not saved — ${error.message}. Press Save again: it sends the same edit `
          + 'against the same base, so a first save that did land is not written twice.');
   } finally {
@@ -790,6 +799,16 @@ async function save() {
     dispatchEvent(new CustomEvent('openproj:wrote', {detail: committed}));
   }
 }
+
+// A slide kept offline landed: this page is where it was kept, so it moves
+// forward with it exactly as an answered Save does.
+addEventListener('openproj:sent', event => {
+  const {id, answer, entry} = event.detail;
+  if (id !== ID || !entry.fields.slide) return;
+  if (answer.commit && BASE.value === entry.base) BASE.value = answer.commit;
+  BASELINE = JSON.stringify(entry.fields.slide);
+  dirty();
+});
 
 if (MAY_WRITE) {
   SAVE.addEventListener('click', save);

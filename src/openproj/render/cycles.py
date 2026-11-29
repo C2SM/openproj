@@ -475,6 +475,14 @@ async function put(fields, body = null) {
     // would refuse it. `_merge_frontmatter` skips every key whose stored value
     // already equals the one being sent, so a write that did land, re-sent
     // unchanged, merges with itself and answers 200.
+    //
+    // **Unless the network is what went**: then the write is kept in this
+    // browser and sent when it is back (`OUTBOX`, the shell), under the cycle's
+    // own key, and the caller hears `{kept: true}` rather than an answer.
+    if (committed === null && OUTBOX.lost(error)
+        && OUTBOX.keep(`cycle:${NUMBER}`, `Cycle ${NUMBER}`, BASE.value, fields, body)) {
+      return {kept: true};
+    }
     say(`Not saved — ${error.message}. Press Save again: it sends the same values `
         + 'against the same base, so a first save that did land is not written twice.');
     return null;
@@ -555,11 +563,14 @@ async function saveSetup() {
   if (GOAL_DIRTY) fields.goal = GOAL.value.trim();
   // `null` and not the unchanged text: the write path merges a body three ways,
   // and sending one nobody edited makes every roster save a body edit too.
-  if (!(await put(fields, NOTES_DIRTY ? NOTES.value : null))) return false;
+  const answer = await put(fields, NOTES_DIRTY ? NOTES.value : null);
+  if (!answer) return false;
   ROSTER_DIRTY = false;
   NOTES_DIRTY = false;
   GOAL_DIRTY = false;
-  return true;
+  // Kept rather than saved: `flush` says so and does not reload a page the
+  // network may not give back.
+  return answer.kept ? 'kept' : true;
 }
 
 if (NOTES) NOTES.oninput = () => {
@@ -665,13 +676,17 @@ async function flush(quiet) {
   // "Saved 1 change" about the same two edits — and a save you have to reconcile
   // against its own receipt is a save you do not believe.
   let saved = 0;
+  // Changes kept in this browser for want of a network (`OUTBOX`, the shell).
+  let kept = 0;
   if (ROSTER_DIRTY || NOTES_DIRTY || GOAL_DIRTY) {
     // Counted before the save clears the flags. The roster and the notes go in
     // one PUT and are two edits to `mark()`, so a receipt saying "1" after
     // changing both is the reconciliation problem this counter exists to avoid.
     const edits = (ROSTER_DIRTY ? 1 : 0) + (NOTES_DIRTY ? 1 : 0) + (GOAL_DIRTY ? 1 : 0);
-    if (!(await saveSetup())) { mark(); return false; }
-    saved += edits;
+    const setup = await saveSetup();
+    if (!setup) { mark(); return false; }
+    if (setup === 'kept') kept += edits;
+    else saved += edits;
   }
   // One record per commit: a batch that fails half way is still a readable
   // history rather than one commit nobody can unpick.
@@ -738,6 +753,23 @@ async function flush(quiet) {
         // `_merge_frontmatter` skips every key whose stored value already equals
         // the one being sent, so the re-send merges with itself and answers 200.
         // It is NOT refused, and this sentence used to promise that it would be.
+        // The network went: this bet and every one still pending are kept in
+        // this browser, each against its own row's base, and sent when it is
+        // back. The loop ends here because every write after this one would
+        // fail the same way.
+        if (OUTBOX.lost(error)) {
+          const rest = [...PENDING];
+          const held = rest.every(([one, wanted]) => OUTBOX.keep(
+            one, named(one), (betRow(one) && betRow(one).dataset.base) || BASE.value,
+            wanted, null));
+          if (held) {
+            for (const [one, wanted] of rest) {
+              PENDING.delete(one);
+              kept += Object.keys(wanted).length;
+            }
+            break;
+          }
+        }
         say(`${named(id)}: not saved — ${error.message}`
             + (saved ? ` — ${saved} already saved` : '')
             + '. Press Save again: the retry sends the same values, so a row that '
@@ -760,13 +792,26 @@ async function flush(quiet) {
     if (clashed) betRefresh();
     return false;
   }
+  if (kept) {
+    say(`${kept} change${kept === 1 ? '' : 's'} ${OUTBOX.said}`
+        + (saved ? `; ${saved} saved` : '') + '.');
+    return 'kept';
+  }
   receipt = `${quiet ? 'Autosaved' : 'Saved'} ${saved} change${saved === 1 ? '' : 's'}`;
   say(receipt);
   return true;
 }
 
+// A bet kept offline landed. Its row's base moves with it, or the next change
+// to that row is a three-way merge of this person against their own edit.
+addEventListener('openproj:sent', event => {
+  const {id, answer, entry} = event.detail;
+  const row = betRow(id);
+  if (row && answer.commit && row.dataset.base === entry.base) row.dataset.base = answer.commit;
+});
+
 SAVE.onclick = async () => {
-  if (await flush(false)) {
+  if (await flush(false) === true) {
     // Reloaded because capacity, load and the scheduled-until column are all
     // derived from what was just written, and the receipt is handed across the
     // reload so that pressing Save says something rather than blinking.
@@ -1835,6 +1880,8 @@ document.getElementById('no').onclick = () => {
 // the same rates. All of it is corrected on the cycle's own page afterwards.
 document.getElementById('yes').onclick = async () => {
   const number = Number(field('number').value);
+  const offline = OUTBOX.needs(`Starting cycle ${number}`);
+  if (offline) { announce(offline); return; }
   dispatchEvent(new Event('openproj:writing'));
   let committed = null;
   try {
@@ -2187,6 +2234,8 @@ function report(message, bad) {
 }
 
 async function chooseIcon(name) {
+  const offline = OUTBOX.needs('Changing your icon');
+  if (offline) { report(offline, true); return false; }
   // The whole request: one key, and the login is the server's own. There is
   // nothing here to name somebody else with, and nothing to name a file with
   // either — the path is `people/<your login>.md` and it is built on the server

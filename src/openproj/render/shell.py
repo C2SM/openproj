@@ -4766,6 +4766,9 @@ function refusal(answer, status) {
 // `turn` counts keeps, so a send that comes back while a newer edit was kept
 // in the meantime removes only what it sent and leaves the newer edit waiting.
 const OUTBOX_KEY = 'openproj:outbox';
+// A cycle's kept write is filed under this prefix and its number, and goes out
+// as `PUT /api/cycle/<n>`; everything else is a record id.
+const OUTBOX_CYCLE = 'cycle:';
 const OUTBOX = {
   // A rejected fetch, which no status ever is. Not every error, because the
   // `catch` this is asked from also receives a page's own failure AFTER a
@@ -4813,6 +4816,19 @@ const OUTBOX = {
   },
   // What a page says when it has just kept an edit.
   said: 'kept in this browser, and sent when the network is back',
+  // For a write that cannot be kept — a create, a delete, a new kind, an
+  // upload — asked BEFORE it is sent. When this browser says it is offline the
+  // write is not sent at all, so "nothing was sent" is true by construction.
+  // Asked after a failure instead, it could be wrong exactly when it matters: a
+  // create whose answer was lost may have made the record, and a second press
+  // makes two. Null when the browser thinks it is online, and then the write
+  // goes and its `catch` says what it always said.
+  needs(what) {
+    return navigator.onLine === false
+      ? `${what} needs the network, and this browser is offline. Nothing was sent; `
+        + 'do it again once the network is back.'
+      : null;
+  },
 };
 
 // How much window is left for the one box on a page that is meant to fill it,
@@ -6063,7 +6079,57 @@ async function sendEach() {
 // 'sent', 'next' (refused, try the others) or 'stop' (the network or the
 // server is still away, or the session is gone, and the rest would only fail
 // the same way).
+// What one answer does to the store and the page, for either door. Returns the
+// same three words as the doors, and the commit a landed write made.
+async function heardBack(id, entry, response, made) {
+  const answer = await answerOf(response);
+  if (response.status === 401) {
+    outboxSignedOut = true;
+    return {went: 'stop', committed: null};
+  }
+  outboxSignedOut = false;
+  // The server's trouble and not the edit's: a 503 is a plan whose pushes are
+  // stuck, and the same edit will be taken once they are not.
+  if (response.status >= 500) return {went: 'stop', committed: null};
+  const all = OUTBOX.all();
+  const now = all[id];
+  const same = now && now.turn === entry.turn;
+  if (!response.ok) {
+    // Kept, and not asked again: the same edit against the same base gets the
+    // same answer. It waits for a person, in the list under the pill.
+    if (same) {
+      now.state = response.status === 409 ? 'clashed' : 'refused';
+      now.reason = refusal(answer, response.status);
+      OUTBOX.store(all);
+      dispatchEvent(new Event('openproj:outbox'));
+    }
+    return {went: 'next', committed: null};
+  }
+  const committed = answer.commit || null;
+  if (same) {
+    delete all[id];
+    OUTBOX.store(all);
+    // Before `openproj:sent`, so a page redrawing on that hears the entry gone.
+    dispatchEvent(new Event('openproj:outbox'));
+  }
+  // A page that reads one base for the whole plan moves forward with what was
+  // just committed from it, or its next save collides with this one. Only when
+  // it is still on the base the edit was kept against, or on a commit this
+  // round made: a page rendered since then never showed the edit, and moving
+  // it past one would let its next save overwrite the edit without a merge.
+  const base = document.getElementById('base');
+  if (base && committed && (base.value === entry.base || made.has(base.value))) {
+    base.value = committed;
+  }
+  if (committed) made.add(committed);
+  dispatchEvent(new CustomEvent('openproj:sent', {detail: {id, answer, entry}}));
+  return {went: 'sent', committed};
+}
+
+// One door per route, each announcing its own write: the shell's census pairs
+// every `fetch` with the `openproj:writing` in front of it.
 async function sendOne(id, entry, made) {
+  if (id.startsWith(OUTBOX_CYCLE)) return sendCycle(id, entry, made);
   dispatchEvent(new Event('openproj:writing'));
   let committed = null;
   try {
@@ -6071,48 +6137,28 @@ async function sendOne(id, entry, made) {
       method: 'PATCH', headers: {'content-type': 'application/json'},
       body: JSON.stringify({base_commit: entry.base, fields: entry.fields, body: entry.body}),
     });
-    const answer = await answerOf(response);
-    if (response.status === 401) {
-      outboxSignedOut = true;
-      return 'stop';
-    }
-    outboxSignedOut = false;
-    // The server's trouble and not the edit's: a 503 is a plan whose pushes are
-    // stuck, and the same edit will be taken once they are not.
-    if (response.status >= 500) return 'stop';
-    const all = OUTBOX.all();
-    const now = all[id];
-    const same = now && now.turn === entry.turn;
-    if (!response.ok) {
-      // Kept, and not asked again: the same edit against the same base gets the
-      // same answer. It waits for a person, in the list under the pill.
-      if (same) {
-        now.state = response.status === 409 ? 'clashed' : 'refused';
-        now.reason = refusal(answer, response.status);
-        OUTBOX.store(all);
-        dispatchEvent(new Event('openproj:outbox'));
-      }
-      return 'next';
-    }
-    committed = answer.commit;
-    if (same) {
-      delete all[id];
-      OUTBOX.store(all);
-      // Before `openproj:sent`, so a page redrawing on that hears the entry gone.
-      dispatchEvent(new Event('openproj:outbox'));
-    }
-    // A page that reads one base for the whole plan moves forward with what was
-    // just committed from it, or its next save collides with this one. Only when
-    // it is still on the base the edit was kept against, or on a commit this
-    // round made: a page rendered since then never showed the edit, and moving
-    // it past one would let its next save overwrite the edit without a merge.
-    const base = document.getElementById('base');
-    if (base && committed && (base.value === entry.base || made.has(base.value))) {
-      base.value = committed;
-    }
-    if (committed) made.add(committed);
-    dispatchEvent(new CustomEvent('openproj:sent', {detail: {id, answer, entry}}));
-    return 'sent';
+    const heard = await heardBack(id, entry, response, made);
+    committed = heard.committed;
+    return heard.went;
+  } catch (error) {
+    return 'stop';
+  } finally {
+    dispatchEvent(new CustomEvent('openproj:wrote', {detail: committed}));
+  }
+}
+
+async function sendCycle(id, entry, made) {
+  dispatchEvent(new Event('openproj:writing'));
+  let committed = null;
+  try {
+    const number = id.slice(OUTBOX_CYCLE.length);
+    const response = await fetch(`/api/cycle/${encodeURIComponent(number)}`, {
+      method: 'PUT', headers: {'content-type': 'application/json'},
+      body: JSON.stringify({base_commit: entry.base, fields: entry.fields, body: entry.body}),
+    });
+    const heard = await heardBack(id, entry, response, made);
+    committed = heard.committed;
+    return heard.went;
   } catch (error) {
     return 'stop';
   } finally {
@@ -6166,7 +6212,9 @@ function drawOutbox() {
   for (const [id, entry] of all) {
     const line = document.createElement('p');
     const link = document.createElement('a');
-    link.href = {{ links.record|tojson }} + encodeURIComponent(id);
+    link.href = id.startsWith(OUTBOX_CYCLE)
+      ? {{ (links.cycle or '')|tojson }} + encodeURIComponent(id.slice(OUTBOX_CYCLE.length))
+      : {{ links.record|tojson }} + encodeURIComponent(id);
     link.textContent = entry.name || id;
     // Two presses, and no `confirm()`: discarding is the one thing here that
     // loses writing for good, and a modal dialog stops the page's scripts.

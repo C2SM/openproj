@@ -1715,19 +1715,39 @@ def test_the_sweep_above_reads_every_spelling_of_the_same_refusal():
 DROPPED = {"reject": "Failed to fetch"}
 
 
-def test_a_dropped_connection_saving_the_cycle_setup_says_so(pages):
+def test_a_dropped_connection_saving_the_cycle_setup_keeps_it_in_this_browser(pages):
     """C1's assertions, against the failure that has no status at all.
 
-    Same three things a refused save owes: Save back, the edit still there and
-    still counted, and a sentence where the reader is looking. Without the
-    `catch` the rejection escaped through `put`, `saveSetup` and `flush`, which
-    `drive()` reports as the write never settling.
+    Without the `catch` the rejection escaped through `put`, `saveSetup` and
+    `flush`, which `drive()` reports as the write never settling. Since
+    design/offline.md a rejected fetch is kept in this browser under the cycle's
+    key and sent when the network is back, and the page says so instead of
+    asking for the press a person in a tunnel would make for an hour.
     """
     answer = drive(pages["cycle"], SAVE_THE_ROSTER, [DROPPED])
     got = answer["value"]
 
     assert got["threw"] is None, "the rejection came back as an exception nobody catches"
-    assert got["disabled"] is False, "Save never came back, so the page cannot be saved again"
+    # Nothing is left to save: what was unsaved is kept, and goes by itself.
+    assert got["disabled"] is True
+    assert got["state"] == "1 change kept in this browser, and sent when the network is back.", (
+        got["state"]
+    )
+    kept = json.loads(answer["stored"]["openproj:outbox"])
+    assert list(kept) == ["cycle:41"], kept
+    assert kept["cycle:41"]["fields"]["availability"] == {"ann": 0.5, "bo": 1.0}
+
+
+def test_a_dropped_cycle_setup_in_a_browser_that_keeps_nothing_says_press_again(pages):
+    """Nowhere to keep it, so the page says what it said before there was: the
+    edit is still there and still counted, and pressing Save again is safe."""
+    answer = run_js(
+        pages["cycle"], SAVE_THE_ROSTER, page=True, replies=[DROPPED], storage="denied"
+    )
+    got = answer["value"]
+
+    assert answer["settled"]
+    assert got["disabled"] is False
     assert got["unsaved"] == "1 unsaved change", "the edit is still there and still unsaved"
     assert "Failed to fetch" in got["state"], got["state"]
     # It must not claim what reached the server. A fetch rejects when the ANSWER
@@ -1737,14 +1757,32 @@ def test_a_dropped_connection_saving_the_cycle_setup_says_so(pages):
     assert "Press Save again" in got["state"], got["state"]
 
 
-def test_a_dropped_connection_on_a_bet_names_the_row_it_stopped_on(pages):
-    """The bets table writes one record per commit, so a rejection mid-batch is
-    the one place where "nothing happened" and "some of it happened" look the
-    same on screen. The row it stopped on has to be named."""
+def test_a_dropped_connection_on_a_bet_keeps_it_against_its_own_row(pages):
+    """The bets table writes one record per commit, each against the commit its
+    own row was read at. A bet the network lost is kept with that same base."""
     answer = drive(pages["cycle"], BET_ON_SOMETHING, [DROPPED])
     got = answer["value"]
 
     assert got["threw"] is None
+    # Nothing is left to save: what was unsaved is kept, and goes by itself.
+    assert got["disabled"] is True
+    assert got["state"] == "1 change kept in this browser, and sent when the network is back.", (
+        got["state"]
+    )
+    kept = json.loads(answer["stored"]["openproj:outbox"])
+    assert kept[got["id"]]["fields"] == {"cycle": 41}
+    assert kept[got["id"]]["name"] == got["named"], "kept under the name the row is drawn with"
+
+
+def test_a_dropped_bet_in_a_browser_that_keeps_nothing_names_the_row(pages):
+    """A rejection mid-batch is the one place where "nothing happened" and "some
+    of it happened" look the same on screen, so the row it stopped on is named."""
+    answer = run_js(
+        pages["cycle"], BET_ON_SOMETHING, page=True, replies=[DROPPED], storage="denied"
+    )
+    got = answer["value"]
+
+    assert answer["settled"]
     assert got["disabled"] is False, "the edit is still unsaved, so Save is still live"
     # By the name the row is drawn with. The bets table draws `<a>{{ row.title }}</a>`
     # in its name cell, and this sentence used to answer with `task-0a1001`.
@@ -1967,9 +2005,24 @@ def test_a_refused_reorder_says_what_the_server_said(deck_page, rule_refusals):
     )
 
 
+def test_a_reorder_on_a_dead_connection_is_kept_in_this_browser(deck_page):
+    """The order the network lost is kept under the cycle's key and sent when it
+    is back. Every later move replaces the kept order on the base it was first
+    kept against, so what goes out is one order, not the three values for one
+    key that a second move against a `BASE` that never advances used to make."""
+    answer = drive(deck_page, REORDER_THE_DECK, [DROPPED])
+    said = answer["value"]["said"]
+
+    assert answer["value"]["order"] == ["title", OTHER, TASK, DONE]
+    assert said == "Slide order, 3 slides: kept in this browser, and sent when the network is back."
+    kept = json.loads(answer["stored"]["openproj:outbox"])
+    assert kept["cycle:41"]["fields"] == {"deck_order": [OTHER, TASK, DONE]}
+
+
 def test_a_reorder_on_a_dead_connection_does_not_claim_the_rail_is_wrong(deck_page):
     """The `catch` this page had none of, and the one sentence on it that had to
-    be got right rather than merely written.
+    be got right rather than merely written, in a browser with nowhere to keep
+    the order.
 
     A rejection here is the only failure on this page a presenter meets in front
     of a room, and there are two of them under one symptom: the PUT never left,
@@ -1979,7 +2032,7 @@ def test_a_reorder_on_a_dead_connection_does_not_claim_the_rail_is_wrong(deck_pa
     a second move builds a DIFFERENT order against a `BASE` that never advances,
     which is the one shape `_merge_frontmatter` refuses.
     """
-    answer = drive(deck_page, REORDER_THE_DECK, [DROPPED])
+    answer = run_js(deck_page, REORDER_THE_DECK, page=True, replies=[DROPPED], storage="denied")
     said = answer["value"]["said"]
 
     assert answer["value"]["order"] == ["title", OTHER, TASK, DONE], (

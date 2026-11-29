@@ -1627,6 +1627,12 @@ popServes({
     // `reparent` says the same thing after the same failure.
     if (!fresh) announce('Saved, but the table could not be read back — reload to see it');
   },
+  // A menu write kept in this browser for want of a network: the row shows the
+  // value with the kept mark, as a cell edit kept the same way does.
+  kept: (id, fields) => {
+    if (DATA.rows[id]) Object.assign(DATA.rows[id], fields);
+    draw();
+  },
 });
 
 // `ContextMenu` and Shift+F10 arrive here too — they deliver a `contextmenu`
@@ -2200,6 +2206,26 @@ async function saveCells(cell, value, extra) {
     // `_merge_frontmatter` skips every key whose stored value already equals the
     // one being sent, so a write that did land merges with itself and answers
     // 200. This used to promise a refusal the store does not give.
+    // The network went: each selected record is kept in this browser with the
+    // same answer and sent when it is back (`OUTBOX`, the shell). One entry per
+    // record, because a kept edit is one record's; so the batch that would have
+    // been one commit lands as one per record, and a record whose kept edit
+    // clashes no longer stops the others, which is the right trade for writing
+    // that is already late.
+    const owned = id => {
+      const own = {...sending};
+      if (holds(DATA.rows[id] || {}, NO_PR_FIELD)) delete own[WAIVERS[NO_PR_FIELD]];
+      return own;
+    };
+    if (!landed && OUTBOX.lost(error)
+        && ids.every(id => OUTBOX.keep(id, titleOf(id), BASE.value, owned(id), null))) {
+      for (const id of ids) Object.assign(DATA.rows[id], owned(id));
+      announce(`${ids.length} ${(FIELD_LABELS[field] || field).toLowerCase()} `
+        + `cell${ids.length === 1 ? '' : 's'} ${OUTBOX.said}.`);
+      unpick(false);
+      draw();
+      return;
+    }
     announce(landed
       ? `${ids.length} cell${ids.length === 1 ? '' : 's'} saved, but the page could `
         + `not read the plan back — ${error.message}. The write went through; `
@@ -2990,6 +3016,9 @@ function stage(field, value) {
 }
 
 async function createDraft() {
+  // The row stays exactly as typed: nothing about it is lost by not sending.
+  const offline = OUTBOX.needs('Creating a record');
+  if (offline) { refused([offline]); return; }
   // The check is drawn `disabled` while this runs, so a mouse cannot reach it a
   // second time — but `disabled` is a property of one element and this is a
   // statement about the page: Enter on the control, a second listener, a script,
@@ -3382,6 +3411,15 @@ async function reparent(childId, parentId) {
     // `_merge_frontmatter` skips every key whose stored value already equals the
     // one being sent — so a drag that did land merges with itself and answers
     // 200 rather than being refused. Repeating it cannot move the row twice.
+    // The network went: the move is kept in this browser and sent when it is
+    // back (`OUTBOX`, the shell). The row goes where it was dropped, with the
+    // kept mark, since the tree is drawn from `parent` and nothing else.
+    if (committed === null && OUTBOX.lost(error)
+        && OUTBOX.keep(childId, childName, BASE.value, {parent: parentId}, null)) {
+      if (DATA.rows[childId]) DATA.rows[childId].parent = parentId;
+      announce(`${childName}: ${OUTBOX.said}.`);
+      return;
+    }
     announce(`${childName} was not moved — ${error.message}. Drag it again: it `
              + 'sends the same parent against the same base, so a drop that did '
              + 'land is not made twice.');

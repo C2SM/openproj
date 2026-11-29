@@ -2503,6 +2503,12 @@ function attachUploads(surface, status) {
       announce(status.textContent);
       return;
     }
+    const offline = OUTBOX.needs(`Uploading ${file.name || 'an image'}`);
+    if (offline) {
+      status.textContent = offline;
+      announce(offline);
+      return;
+    }
     status.textContent = `uploading ${file.name || 'image'}…`;
     // A placeholder first, so a slow upload does not look like nothing happened
     // and the text cannot be typed over the spot it is going to land in.
@@ -3186,6 +3192,9 @@ async function openDrawing(surface, status, entry) {
         + `or ask for the ceiling to be raised`);
       return;
     }
+    // The drawing stays open and unsaved in the editor; nothing is lost.
+    const offline = OUTBOX.needs('Saving a drawing');
+    if (offline) { say(offline); return; }
     say('saving…');
     // An upload is a commit like any other, so the shell's banner is told
     // before it starts and told its sha afterwards — both save paths commit,
