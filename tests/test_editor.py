@@ -8629,9 +8629,12 @@ def test_a_connection_that_drops_leaves_no_placeholder_and_no_sentence_that_is_s
     assert "saving" not in got["saving"]["said"], (
         f"the live region is still saying the save is happening: {got['saving']['said']!r}"
     )
-    assert "not saved" in got["saving"]["said"] and ("Press Save again" in got["saving"]["said"]), (
-        got["saving"]["said"]
-    )
+    # A rejected fetch is a network that went, so the edit is kept in this
+    # browser and sent when it is back (`OUTBOX`, design/offline.md) rather than
+    # left for the person to press again.
+    assert "not saved yet" in got["saving"]["said"] and (
+        "kept in this browser" in got["saving"]["said"]
+    ), got["saving"]["said"]
     assert got["saving"]["enabled"], "the way out of a dropped connection is the same button"
 
 

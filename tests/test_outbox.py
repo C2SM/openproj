@@ -1,0 +1,302 @@
+"""Edits kept in this browser while the network is away (design/offline.md).
+
+A save that gets no answer at all is kept in `localStorage` with the commit it
+was made against, and the shell sends it again when the network is back. The
+claims are about a page's own scripts meeting a rejected fetch and then a
+server, so they are asked of the page itself in `tests/js/drive.js`: what was
+stored, what was sent, and what the corner says.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pygit2
+import pytest
+from fastapi.testclient import TestClient
+from test_injection import run_js
+from test_store import commit_directly
+from test_web import ANN, PROJECT, SECRET, SEED, TASK
+
+from openproj.auth import sign_session
+from openproj.web import SESSION_COOKIE, create_app
+
+KEY = "openproj:outbox"
+DROPPED = {"reject": "Failed to fetch"}
+LANDED = {"json": {"outcome": "committed", "commit": "c0ffee", "pushed": False}}
+CLASH = {
+    "status": 409,
+    "json": {"outcome": "conflict", "commit": None, "conflict": "title moved", "head": "0" * 40},
+}
+
+
+@pytest.fixture(scope="module")
+def pages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    repo: Path = tmp_path_factory.mktemp("outbox") / "plan.git"
+    pygit2.init_repository(str(repo), bare=True, initial_head="main")
+    commit_directly(repo, SEED, "seed the corpus")
+    with TestClient(create_app(repo, auth="dev", secret=SECRET)) as client:
+        client.cookies.set(SESSION_COOKIE, sign_session(ANN, SECRET))
+        routes = {
+            "records": "/",
+            "table": "/table",
+            # The plain textarea, because the shim is a DOM and not a browser.
+            "detail": f"/detail/{TASK}?editor=plain",
+        }
+        return {name: client.get(route).text for name, route in routes.items()}
+
+
+def kept(**entries: dict) -> dict[str, str]:
+    """A `localStorage` holding these entries, as a page left them."""
+    held = {
+        record: {
+            "base": "b" * 40,
+            "fields": {"title": "kept"},
+            "body": None,
+            "since": 1,
+            "turn": 1,
+            "name": record,
+            "state": "waiting",
+            **entry,
+        }
+        for record, entry in entries.items()
+    }
+    return {KEY: json.dumps(held)}
+
+
+def drive(html: str, expression: str, **options) -> dict:
+    answer = run_js(html, expression, page=True, **options)
+    assert answer["settled"], "the page never settled"
+    assert not [e for e in answer["errors"] if e.startswith("expression:")], answer["errors"]
+    return answer
+
+
+# Waits for the send the shell starts at load, then says what the corner shows.
+AFTER_THE_SEND = """
+(async () => {
+  await (outboxSending || Promise.resolve());
+  const pill = document.getElementById('outbox');
+  return {hidden: pill.hidden, said: document.getElementById('outboxgo').textContent,
+          state: pill.dataset.state || '',
+          list: document.getElementById('outboxlist').textContent};
+})()
+"""
+
+
+def patches(answer: dict) -> list[dict]:
+    return [call for call in answer["calls"] if call["method"] == "PATCH"]
+
+
+def test_an_edit_kept_in_this_browser_is_sent_once_the_page_can_reach_the_server(pages):
+    """The whole point: the next page load that reaches the server sends what was
+    kept, as the same PATCH a save makes, against the base it was kept with."""
+    answer = drive(
+        pages["records"],
+        AFTER_THE_SEND,
+        storage=kept(**{TASK: {"fields": {"title": "renamed in a tunnel"}}}),
+        replies=[LANDED],
+    )
+
+    sent = patches(answer)
+    assert [call["url"] for call in sent] == [f"/api/record/{TASK}"]
+    assert json.loads(sent[0]["body"]) == {
+        "base_commit": "b" * 40,
+        "fields": {"title": "renamed in a tunnel"},
+        "body": None,
+    }
+    assert KEY not in answer["stored"], "a sent edit is still kept, so it will be sent again"
+    assert answer["value"]["hidden"] is True, "the corner still says something is waiting"
+
+
+def test_a_lapsed_session_keeps_the_edits_and_asks_for_a_sign_in(pages):
+    """A 401 on the resend is the session, not the edit. Emptying the queue there
+    would lose the work of everybody whose cookie expired during a long drop."""
+    answer = drive(
+        pages["records"],
+        AFTER_THE_SEND,
+        storage=kept(**{TASK: {}, PROJECT: {}}),
+        replies=[{"status": 401, "json": {"detail": "sign in to make changes"}}],
+    )
+
+    assert len(patches(answer)) == 1, "the second edit was sent into the same refusal"
+    held = json.loads(answer["stored"][KEY])
+    assert sorted(held) == sorted([TASK, PROJECT])
+    assert {entry["state"] for entry in held.values()} == {"waiting"}
+    assert answer["value"]["said"] == "Signed out — sign in to send 2 kept edits"
+    assert "Sign in" in answer["value"]["list"]
+
+
+def test_a_clash_is_kept_for_a_person_and_not_sent_again(pages):
+    """The same edit against the same base gets the same 409, so it waits in the
+    list under the pill with the store's own report, and the timer leaves it."""
+    answer = drive(
+        pages["records"],
+        """
+(async () => {
+  await (outboxSending || Promise.resolve());
+  const first = document.getElementById('outboxgo').textContent;
+  __interval();
+  await (outboxSending || Promise.resolve());
+  return {first, list: document.getElementById('outboxlist').textContent,
+          state: document.getElementById('outbox').dataset.state};
+})()
+""",
+        storage=kept(**{TASK: {}}),
+        replies=[CLASH, LANDED],
+    )
+
+    assert len(patches(answer)) == 1, "a clashed edit was sent again by the timer"
+    held = json.loads(answer["stored"][KEY])
+    assert held[TASK]["state"] == "clashed"
+    assert held[TASK]["reason"] == "title moved"
+    assert answer["value"]["first"] == "1 of 1 kept edit not sent"
+    assert answer["value"]["state"] == "stuck"
+    assert "title moved" in answer["value"]["list"]
+
+
+def test_a_server_fault_leaves_the_edit_waiting_for_the_next_try(pages):
+    """A 503 is the plan's pushes being stuck, not the edit being wrong: it stays
+    waiting, and the next tick of the timer sends it."""
+    answer = drive(
+        pages["records"],
+        """
+(async () => {
+  await (outboxSending || Promise.resolve());
+  const between = localStorage.getItem('openproj:outbox');
+  __interval();
+  await (outboxSending || Promise.resolve());
+  return {between: JSON.parse(between)};
+})()
+""",
+        storage=kept(**{TASK: {}}),
+        replies=[{"status": 503, "json": {"detail": "the pushes are stuck"}}, LANDED],
+    )
+
+    assert len(patches(answer)) == 2
+    assert answer["value"]["between"][TASK]["state"] == "waiting"
+    assert KEY not in answer["stored"], "the second try landed and the edit is still kept"
+
+
+def test_an_edit_kept_while_its_send_was_in_the_air_is_not_lost(pages):
+    """The send read the entry, and before its answer came back a page kept a
+    newer edit to the same record. The answer removes what it sent and only
+    that: `turn` is what tells the two apart."""
+    answer = drive(
+        pages["records"],
+        f"""
+(async () => {{
+  OUTBOX.keep({TASK!r}, 'x', 'c'.repeat(40), {{priority: 'high'}}, null);
+  await (outboxSending || Promise.resolve());
+  return null;
+}})()
+""",
+        storage=kept(**{TASK: {}}),
+        replies=[LANDED],
+    )
+
+    held = json.loads(answer["stored"][KEY])
+    assert held[TASK]["fields"] == {"title": "kept", "priority": "high"}
+    assert held[TASK]["turn"] == 2
+    assert held[TASK]["state"] == "waiting"
+
+
+def test_edits_to_one_record_are_kept_as_one_with_the_oldest_base(pages):
+    """Newest value per field, and the base the first edit was kept against: a
+    newer base than the page ever showed would let the merge take this browser's
+    value over a change nobody here has seen."""
+    answer = drive(
+        pages["records"],
+        f"""
+(() => {{
+  OUTBOX.keep({TASK!r}, 'x', 'one'.padEnd(40, '1'), {{title: 'a'}}, null);
+  OUTBOX.keep({TASK!r}, 'x', 'two'.padEnd(40, '2'), {{title: 'b', priority: 'low'}}, 'text');
+  OUTBOX.keep({TASK!r}, 'x', 'two'.padEnd(40, '2'), {{priority: 'high'}}, null);
+  return OUTBOX.all();
+}})()
+""",
+    )
+
+    entry = answer["value"][TASK]
+    assert entry["base"] == "one".ljust(40, "1")
+    assert entry["fields"] == {"title": "b", "priority": "high"}
+    assert entry["body"] == "text", "a later keep without a body erased the kept one"
+    assert entry["turn"] == 3
+
+
+def test_an_edit_made_past_a_clash_replaces_it(pages):
+    """A page that has moved past a clash shows what is stored, so an edit made
+    there is a decision against that, and it replaces the clashed edit rather
+    than joining it on a base that would clash for ever."""
+    answer = drive(
+        pages["records"],
+        f"""
+(() => {{
+  OUTBOX.keep({TASK!r}, 'x', 'new'.padEnd(40, '0'), {{priority: 'low'}}, null);
+  return OUTBOX.all();
+}})()
+""",
+        storage=kept(**{TASK: {"state": "clashed", "reason": "title moved"}}),
+    )
+
+    entry = answer["value"][TASK]
+    assert entry["base"] == "new".ljust(40, "0")
+    assert entry["fields"] == {"priority": "low"}
+    assert entry["state"] == "waiting"
+
+
+def test_a_record_page_save_with_no_network_is_kept_and_settles_when_sent(pages):
+    """The record page's Save, end to end: a rejected PATCH keeps the edit, and
+    the send that lands later moves the page forward exactly as an answered save
+    would, so the save after it does not collide with it."""
+    answer = drive(
+        pages["detail"],
+        """
+(async () => {
+  const title = FORM.querySelector('[name=title]');
+  title.value = 'renamed in a tunnel';
+  title.dispatchEvent(new Event('input', {bubbles: true}));
+  await save();
+  const said = document.getElementById('state').textContent;
+  const unsavedThen = window.unsaved();
+  await sendKept();
+  return {said, unsavedThen, unsavedNow: window.unsaved(), base: BASE.value};
+})()
+""",
+        replies=[DROPPED, LANDED],
+    )
+    got = answer["value"]
+
+    sent = patches(answer)
+    assert len(sent) == 2
+    assert sent[0]["body"] == sent[1]["body"], "the kept edit is not the edit that was saved"
+    assert got["said"] == "not saved yet — kept in this browser, and sent when the network is back."
+    assert got["unsavedThen"] is True, "a kept edit is not in the plan yet"
+    assert got["unsavedNow"] is False, "the page did not take the sent edit as saved"
+    assert got["base"] == "c0ffee"
+    assert KEY not in answer["stored"]
+
+
+def test_a_table_cell_kept_offline_loses_its_mark_once_sent(pages):
+    """The row keeps the typed value with a mark while it waits, and the mark goes
+    when the send lands."""
+    answer = drive(
+        pages["table"],
+        """
+(async () => {
+  const cell = document.querySelector('#rows tbody td.edit');
+  await saveCell(cell, 'renamed in a tunnel');
+  const waiting = document.querySelectorAll('#rows .kept').length;
+  await sendKept();
+  return {waiting, after: document.querySelectorAll('#rows .kept').length,
+          said: document.getElementById('state').textContent};
+})()
+""",
+        replies=[DROPPED, LANDED],
+    )
+    got = answer["value"]
+
+    assert got["waiting"] == 1
+    assert got["after"] == 0, "the row still says its value is only in this browser"
+    assert KEY not in answer["stored"]
+    assert got["said"] == "1 kept edit sent", got["said"]

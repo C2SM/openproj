@@ -1766,12 +1766,16 @@ DROP_A_CELL_SAVE = """
 """
 
 
-def test_a_dropped_connection_saving_a_cell_says_so_beside_the_table(pages):
+def test_a_dropped_connection_saving_a_cell_keeps_the_edit_beside_the_table(pages):
     """The table's single-cell save. `reparent`, one screen down in the same
     file, already had this `catch`; `saveCell` did not, so the rejection escaped
     unhandled and the cell simply went back to the value the page holds — which
     is exactly what a save that LANDED also looks like here. Nothing on the
     screen could tell the two apart.
+
+    Since design/offline.md a rejected fetch is kept in this browser and sent
+    when the network is back, so the row keeps the value and wears a mark saying
+    where it is, and the sentence says so by the row's name.
     """
     answer = drive(pages["table"], DROP_A_CELL_SAVE, [DROPPED])
     got = answer["value"]
@@ -1780,19 +1784,43 @@ def test_a_dropped_connection_saving_a_cell_says_so_beside_the_table(pages):
     # Which row, said the way the table draws it. The first editable cell in this
     # corpus is the project's own title, and it is pinned rather than looked up
     # so that the expected sentence below is written out and not derived from the
-    # page that is under test.
+    # page that is under test. Named before the row took the edit: the edit IS
+    # its title here, and "ann: title kept" would name the row by the new value.
     assert (got["record"], got["field"]) == (PROJECT, "title"), got
-    assert got["state"].startswith(f"{PROJECT_TITLE}: title not saved — Failed to fetch."), (
-        "which row was not saved, by the name it is drawn under"
-    )
+    assert got["state"] == (
+        f"{PROJECT_TITLE}: title kept in this browser, and sent when the network is back."
+    ), got["state"]
     assert PROJECT not in got["state"], (
         f"the row's filename is not what this sentence is about: {got['state']!r}"
+    )
+    kept = json.loads(answer["stored"]["openproj:outbox"])
+    assert list(kept) == [PROJECT]
+    assert kept[PROJECT]["fields"] == {"title": "ann"}
+    assert kept[PROJECT]["body"] is None, "a cell never sends a body, kept or not"
+    assert kept[PROJECT]["state"] == "waiting"
+    assert any('class="kept"' in str(markup) for markup in answer["written"]), (
+        "the row does not say its value is only in this browser"
     )
     # Not into the conflict box. That box means the store refused a swap and
     # names what moved; a dropped connection knows neither, and a page that put
     # it there would be inventing a report.
     assert got["conflict"]["hidden"] is True
     assert got["conflict"]["text"] == ""
+
+
+def test_a_dropped_cell_save_in_a_browser_that_keeps_nothing_says_not_saved(pages):
+    """A private window or a blocked-storage policy throws on `localStorage`, so
+    there is nowhere to keep the edit, and the page must not claim it did. It says
+    what it said before there was anywhere to keep one."""
+    answer = run_js(
+        pages["table"], DROP_A_CELL_SAVE, page=True, replies=[DROPPED], storage="denied"
+    )
+    got = answer["value"]
+
+    assert got["state"].startswith(f"{PROJECT_TITLE}: title not saved — Failed to fetch."), (
+        got["state"]
+    )
+    assert "kept" not in got["state"]
 
 
 def test_the_harness_can_really_make_a_fetch_reject(pages):

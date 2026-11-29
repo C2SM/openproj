@@ -720,8 +720,14 @@ async function run(html, expression, options) {
     // was made: what a test needs to know is that it went out and came back with
     // nothing, and dropping it would make a rejected write indistinguishable
     // from one that was never sent.
+    //
+    // A `TypeError` of the PAGE's realm, not this file's: a page that asks
+    // `error instanceof TypeError` is asking its own intrinsic, and one made out
+    // here answers false where every browser answers true (`AGENTS.md`, "a shim
+    // is a realm"). Looked up at call time, by when `context` exists.
     if (next.reject !== undefined) {
-      return Promise.reject(new TypeError(String(next.reject)));
+      const PageTypeError = vm.runInContext('TypeError', context);
+      return Promise.reject(new PageTypeError(String(next.reject)));
     }
     const status = next.status === undefined ? 200 : next.status;
     const text = next.text !== undefined

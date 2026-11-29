@@ -1143,6 +1143,26 @@ pre.mermaid[data-processed] svg { height: auto; }
 }
 #who button:hover, #who a:hover { color: var(--accent); }
 #who .warn { color: var(--warn); }
+/* Edits kept in this browser. The `#pile` banner's pair of tokens, because it is
+   the same kind of news one step closer to the reader: saves that are not in the
+   plan yet. No token of its own, so nothing to keep right in three blocks. The
+   list hangs under the pill rather than pushing the nav open. */
+#outbox { position: relative; }
+#outboxgo {
+  border: 0; border-left: 3px solid var(--sev-warn); background: var(--sev-warn-soft);
+  color: var(--fg); font: inherit; font-size: 13px; font-weight: 600;
+  padding: .2rem .6rem; border-radius: 0 4px 4px 0; cursor: pointer;
+}
+#outboxgo:disabled { cursor: default; }
+#outbox[data-state="stuck"] #outboxgo { border-left-color: var(--sev-blocker); }
+#outboxlist {
+  position: absolute; right: 0; top: calc(100% + .3rem); z-index: 30;
+  width: min(28rem, 90vw); padding: .4rem .8rem; font-size: 13px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.12);
+}
+#outboxlist p { margin: .4rem 0; overflow-wrap: anywhere; }
+#outboxlist button { font: inherit; }
 #theme {
   width: 28px; height: 28px; border-radius: 50%;
   border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg);
@@ -2630,6 +2650,15 @@ tr.nothing .hint { margin: 0 0 .75rem; }
 {%- for item in nav %}<a href="{{ item.href }}" data-keys="go-{{ item.key }}"
   {%- if item.current %} aria-current="page"{% endif %}>{{ item.label }}</a>
 {% endfor %}<span class="corner">
+{#- Edits kept in this browser while the network is away (design/offline.md).
+    First in the corner, because it is the one thing in it that is news, and in
+    the nav rather than the footer because the footer is off-screen on most
+    pages and the point is that you cannot miss it. Drawn hidden and filled by
+    `drawOutbox`; live pages only, since a rendered file never keeps a save. -#}
+{% if live %}<div id="outbox" hidden><button type="button" id="outboxgo"
+  aria-expanded="false" aria-controls="outboxlist"></button>
+<div id="outboxlist" role="region" aria-label="Edits kept in this browser" hidden></div></div>
+{% endif -%}
 {#- Who you are, and the only way in from the page. Reads are public here by
     design, so nothing forces a sign-in and nothing ever offered one: `/login`
     existed and was reachable only by typing it into the address bar, and a write
@@ -4715,6 +4744,77 @@ function refusal(answer, status) {
     || 'refused';
 }
 
+// --- saves kept while the network is away ------------------------------------
+//
+// A save to one record that got no answer is kept in this browser with the
+// commit it was made against, and sent again when the network is back
+// (design/offline.md, track one). Sending it again is safe for the reason every
+// write path's `catch` already gives: the same fields against the same base
+// merge with themselves, so a save whose answer was lost after it landed
+// answers 200 a second time rather than committing twice.
+//
+// Here and not in the live block below, because a page's `catch` calls `keep`
+// and every page's script is on the page whether or not a server is behind it.
+// Only the sending is live-only: a rendered file has nothing to send to.
+//
+// **One entry per record, the newest value per field.** Sending each keystroke's
+// save in turn would write every intermediate value into the plan's history.
+// The base stays the OLDEST one kept: the later edits were typed on a page that
+// had not moved either, and a newer base than the page ever showed would make
+// the merge take this browser's value over a change nobody here has seen.
+//
+// `turn` counts keeps, so a send that comes back while a newer edit was kept
+// in the meantime removes only what it sent and leaves the newer edit waiting.
+const OUTBOX_KEY = 'openproj:outbox';
+const OUTBOX = {
+  // A rejected fetch, which no status ever is. Not every error, because the
+  // `catch` this is asked from also receives a page's own failure AFTER a
+  // commit landed, and a commit that landed is not a save to keep. By name and
+  // not `instanceof`, which is false for an error made in another realm.
+  lost(error) { return Boolean(error) && error.name === 'TypeError'; },
+  all() { return remembered.map(OUTBOX_KEY); },
+  store(all) {
+    if (Object.keys(all).length) return remembered.set(OUTBOX_KEY, JSON.stringify(all));
+    remembered.forget(OUTBOX_KEY);
+    return true;
+  },
+  // Whether the edit is now held. False is a browser that refused the write
+  // (a private window, a full quota), and then the caller says "not saved" as
+  // it always did: claiming an edit is kept in a store that threw is the one
+  // lie this must not tell.
+  keep(id, name, base, fields, body) {
+    const all = OUTBOX.all();
+    let held = all[id] && typeof all[id] === 'object' ? all[id] : null;
+    // An edit made on a page that has moved past a clash replaces the clashed
+    // entry rather than joining it. That page shows what is stored now, so its
+    // base is the one the person decided against; joining it to the old base
+    // would clash again for ever, and carrying the old fields onto the new base
+    // would quietly write values back over the ones on screen.
+    if (held && held.state !== 'waiting' && held.base !== base) held = null;
+    const entry = held || {base, fields: {}, body: null, since: Date.now(), turn: 0};
+    entry.fields = {...entry.fields, ...fields};
+    if (body !== null && body !== undefined) entry.body = body;
+    entry.name = name || entry.name || id;
+    entry.turn = (entry.turn || 0) + 1;
+    // On the same base a clashed edit goes back to waiting as it was, and if the
+    // clash still stands it is refused and shown again.
+    entry.state = 'waiting';
+    delete entry.reason;
+    all[id] = entry;
+    if (!OUTBOX.store(all)) return false;
+    dispatchEvent(new Event('openproj:outbox'));
+    return true;
+  },
+  forget(id) {
+    const all = OUTBOX.all();
+    delete all[id];
+    OUTBOX.store(all);
+    dispatchEvent(new Event('openproj:outbox'));
+  },
+  // What a page says when it has just kept an edit.
+  said: 'kept in this browser, and sent when the network is back',
+};
+
 // How much window is left for the one box on a page that is meant to fill it,
 // answered the same way by the three views that have one: the graph's canvas, the
 // table's rows, the timeline's plot. The box says which it is with `data-fills`.
@@ -5897,6 +5997,214 @@ addEventListener('openproj:landed', () => { if (!pile.hidden) readPile(); });
 // Back from the back/forward cache, the numbers are as old as the visit away
 // was long — and the interval was frozen with the page, so ask now.
 addEventListener('pageshow', event => { if (event.persisted) readPile(); });
+</script>
+<script>
+// Sending what `OUTBOX` kept, and saying so in the corner.
+//
+// Asked again on a timer as well as on `online`, because `online` is the
+// browser's guess from the network interface and says nothing about a captive
+// portal or a train between two masts. The event is the quick path and the
+// timer is the floor under it.
+const OUTBOX_RETRY_MS = 15000;
+const OUTBOX_PILL = document.getElementById('outbox');
+const OUTBOX_GO = document.getElementById('outboxgo');
+const OUTBOX_LIST = document.getElementById('outboxlist');
+let outboxSending = null;
+// A 401 on a resend: the session lapsed while the network was away. The queue
+// stays exactly as it is and the corner asks for a sign-in, because a refusal
+// for being signed out is not a refusal of the edit.
+let outboxSignedOut = false;
+
+function sendKept() {
+  if (!outboxSending) outboxSending = (async () => {
+    try {
+      // One sender across every tab of this browser. Without the lock two tabs
+      // hearing the same `online` send the same entry twice, which merges with
+      // itself and is harmless, but is two commits' worth of noise in the log
+      // where one was meant.
+      if (navigator.locks && navigator.locks.request) {
+        await navigator.locks.request(OUTBOX_KEY, sendEach);
+      } else {
+        await sendEach();
+      }
+    } catch (error) {
+      // `sendOne` catches its own; this is the lock refusing, and the timer
+      // asks again.
+    } finally {
+      outboxSending = null;
+      drawOutbox();
+    }
+  })();
+  return outboxSending;
+}
+
+async function sendEach() {
+  // Commits this round made, so that `#base` follows a chain of them.
+  const made = new Set();
+  let sent = 0;
+  for (const id of Object.keys(OUTBOX.all())) {
+    // Read again per entry: another tab may have sent or discarded it, or kept
+    // a newer edit to it, while the one before was in the air.
+    const entry = OUTBOX.all()[id];
+    if (!entry || entry.state !== 'waiting') continue;
+    const went = await sendOne(id, entry, made);
+    if (went === 'stop') break;
+    if (went === 'sent') sent++;
+  }
+  if (sent) announce(`${sent} kept edit${sent === 1 ? '' : 's'} sent`);
+}
+
+// 'sent', 'next' (refused, try the others) or 'stop' (the network or the
+// server is still away, or the session is gone, and the rest would only fail
+// the same way).
+async function sendOne(id, entry, made) {
+  dispatchEvent(new Event('openproj:writing'));
+  let committed = null;
+  try {
+    const response = await fetch(`/api/record/${encodeURIComponent(id)}`, {
+      method: 'PATCH', headers: {'content-type': 'application/json'},
+      body: JSON.stringify({base_commit: entry.base, fields: entry.fields, body: entry.body}),
+    });
+    const answer = await answerOf(response);
+    if (response.status === 401) {
+      outboxSignedOut = true;
+      return 'stop';
+    }
+    outboxSignedOut = false;
+    // The server's trouble and not the edit's: a 503 is a plan whose pushes are
+    // stuck, and the same edit will be taken once they are not.
+    if (response.status >= 500) return 'stop';
+    const all = OUTBOX.all();
+    const now = all[id];
+    const same = now && now.turn === entry.turn;
+    if (!response.ok) {
+      // Kept, and not asked again: the same edit against the same base gets the
+      // same answer. It waits for a person, in the list under the pill.
+      if (same) {
+        now.state = response.status === 409 ? 'clashed' : 'refused';
+        now.reason = refusal(answer, response.status);
+        OUTBOX.store(all);
+        dispatchEvent(new Event('openproj:outbox'));
+      }
+      return 'next';
+    }
+    committed = answer.commit;
+    if (same) {
+      delete all[id];
+      OUTBOX.store(all);
+      // Before `openproj:sent`, so a page redrawing on that hears the entry gone.
+      dispatchEvent(new Event('openproj:outbox'));
+    }
+    // A page that reads one base for the whole plan moves forward with what was
+    // just committed from it, or its next save collides with this one. Only when
+    // it is still on the base the edit was kept against, or on a commit this
+    // round made: a page rendered since then never showed the edit, and moving
+    // it past one would let its next save overwrite the edit without a merge.
+    const base = document.getElementById('base');
+    if (base && committed && (base.value === entry.base || made.has(base.value))) {
+      base.value = committed;
+    }
+    if (committed) made.add(committed);
+    dispatchEvent(new CustomEvent('openproj:sent', {detail: {id, answer, entry}}));
+    return 'sent';
+  } catch (error) {
+    return 'stop';
+  } finally {
+    dispatchEvent(new CustomEvent('openproj:wrote', {detail: committed}));
+  }
+}
+
+function outboxSentence(entries, waiting, stuck) {
+  const plural = n => (n === 1 ? '' : 's');
+  if (stuck) return `${stuck} of ${entries} kept edit${plural(entries)} not sent`;
+  if (outboxSignedOut) return `Signed out — sign in to send ${waiting} kept edit${plural(waiting)}`;
+  if (!entries) return 'Offline — saves are kept in this browser';
+  return `${navigator.onLine === false ? 'Offline' : 'Not sent yet'} — `
+    + `${waiting} edit${plural(waiting)} waiting in this browser`;
+}
+
+function entrySentence(entry) {
+  if (entry.state === 'clashed') {
+    return `not sent: ${entry.reason}. Open the record to see what is stored; `
+      + 'a save made there replaces this edit.';
+  }
+  if (entry.state === 'refused') return `not sent: ${entry.reason}`;
+  return `waiting, kept ${new Date(entry.since).toLocaleString()}`;
+}
+
+function drawOutbox() {
+  const all = Object.entries(OUTBOX.all());
+  const waiting = all.filter(([, entry]) => entry.state === 'waiting').length;
+  const stuck = all.length - waiting;
+  if (!all.length && navigator.onLine !== false) {
+    OUTBOX_PILL.hidden = true;
+    OUTBOX_LIST.hidden = true;
+    OUTBOX_GO.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  OUTBOX_PILL.hidden = false;
+  OUTBOX_PILL.dataset.state = stuck ? 'stuck' : 'waiting';
+  OUTBOX_GO.textContent = outboxSentence(all.length, waiting, stuck);
+  OUTBOX_GO.disabled = !all.length;
+  // Built as elements: a record's name is plan text, and plan text reaches the
+  // page through `textContent` or `esc` and no other way.
+  OUTBOX_LIST.replaceChildren();
+  if (outboxSignedOut) {
+    const line = document.createElement('p');
+    const link = document.createElement('a');
+    link.href = '/login?' + new URLSearchParams({next: location.pathname + location.search});
+    link.textContent = 'Sign in';
+    line.append(link, ' and the kept edits are sent at once.');
+    OUTBOX_LIST.append(line);
+  }
+  for (const [id, entry] of all) {
+    const line = document.createElement('p');
+    const link = document.createElement('a');
+    link.href = '/detail/' + encodeURIComponent(id);
+    link.textContent = entry.name || id;
+    // Two presses, and no `confirm()`: discarding is the one thing here that
+    // loses writing for good, and a modal dialog stops the page's scripts.
+    const drop = document.createElement('button');
+    drop.type = 'button';
+    drop.textContent = 'Discard';
+    drop.onclick = () => {
+      if (drop.dataset.armed !== 'yes') {
+        drop.dataset.armed = 'yes';
+        drop.textContent = 'Press again to discard';
+        return;
+      }
+      OUTBOX.forget(id);
+      announce(`${entry.name || id}: kept edit discarded`);
+    };
+    drop.onblur = () => {
+      drop.dataset.armed = '';
+      drop.textContent = 'Discard';
+    };
+    line.append(link, ' ', entrySentence(entry), ' ', drop);
+    OUTBOX_LIST.append(line);
+  }
+}
+
+OUTBOX_GO.addEventListener('click', () => {
+  const open = OUTBOX_LIST.hidden;
+  OUTBOX_LIST.hidden = !open;
+  OUTBOX_GO.setAttribute('aria-expanded', String(open));
+});
+OUTBOX_LIST.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  OUTBOX_LIST.hidden = true;
+  OUTBOX_GO.setAttribute('aria-expanded', 'false');
+  OUTBOX_GO.focus();
+});
+const outboxWaits = () => Object.values(OUTBOX.all()).some(entry => entry.state === 'waiting');
+addEventListener('openproj:outbox', drawOutbox);
+addEventListener('offline', drawOutbox);
+addEventListener('online', () => { drawOutbox(); sendKept(); });
+// Another tab kept, sent or discarded something.
+addEventListener('storage', event => { if (event.key === OUTBOX_KEY) drawOutbox(); });
+setInterval(() => { if (!document.hidden && outboxWaits()) sendKept(); }, OUTBOX_RETRY_MS);
+drawOutbox();
+if (outboxWaits()) sendKept();
 </script>
 {% endif %}
 {% if mermaid %}
