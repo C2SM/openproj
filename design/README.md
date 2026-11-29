@@ -20,6 +20,7 @@ the `Dockerfile`.
 | `EDITOR.md`          | the library audit behind the markdown editor, and the dated decisions that followed it               |
 | `drawings.md`        | the drawing subsystem: the spike, the five helpers, and why a PNG never touches the merge            |
 | `deferred-push.md`   | why a commit lands locally before it goes out, and what the page says while it has not               |
+| `offline.md`         | working without the network: the hosted tab's queue, a server on the laptop, and the switch between |
 | `context-menus.md`   | the right-click menu and the popup it opens: two boxes, one host contract, five cuts                 |
 | `views-and-kinds.md` | the two settings a plan switches views and kinds off with, and what was kept always on               |
 | `cycle-calendar.md`  | why the date picker is a widget and not a rule, the library audit behind it, and the timeline's half |
