@@ -30,15 +30,20 @@ class ForgeToken:
     """Pushes as `user` with `token` as the password.
 
     The user is the token's owner: Forgejo and Gitea check that the two belong
-    together, and refuse a token presented under any other name. Nothing beyond
-    `callbacks()`, so the store's optional GitHub calls (`offer_pull_request`,
-    `api_headers`) find nothing and a parked branch is left on the remote for a
-    person to see, which is what the store already does for a credential
-    without them.
+    together, and refuse a token presented under any other name. GitHub takes
+    any name beside a token, which is how a laptop's openproj pushes there with
+    a fine-grained one (design/offline.md).
+
+    `remote` is the deployment's own `OPENPROJ_REMOTE`, and it is what lets a
+    parked branch become a pull request (`offer_pull_request`): on the laptop
+    the person is right there, but the pull request is what makes a parked
+    commit survive the laptop. The token is sent only to that host, the one the
+    deployment names, never to one a plan file names.
     """
 
     user: str
     token: str = field(repr=False)
+    remote: str = ""
 
     NEEDS = ("OPENPROJ_REMOTE_USER", "OPENPROJ_REMOTE_TOKEN")
 
@@ -51,13 +56,45 @@ class ForgeToken:
         if cls.missing(environ):
             return None
         return cls(
-            environ["OPENPROJ_REMOTE_USER"].strip(), environ["OPENPROJ_REMOTE_TOKEN"].strip()
+            environ["OPENPROJ_REMOTE_USER"].strip(),
+            environ["OPENPROJ_REMOTE_TOKEN"].strip(),
+            environ.get("OPENPROJ_REMOTE", "").strip(),
         )
 
     def callbacks(self):
         import pygit2
 
         return pygit2.RemoteCallbacks(credentials=pygit2.UserPass(self.user, self.token))
+
+    def offer_pull_request(self, branch: str, title: str, body: str) -> None:
+        """Open a pull request from a parked branch onto main, on the remote's
+        own host: GitHub's REST API for github.com, and Forgejo's and Gitea's
+        shared one for anything else. Raises on a refusal; the store logs it,
+        because the branch is already on the remote by the time this is asked.
+        """
+        from urllib.parse import urlsplit
+
+        from .github import plan_repository
+
+        wanted = {"title": title, "head": branch, "base": "main", "body": body}
+        if repository := plan_repository(self.remote):
+            url = f"https://api.github.com/repos/{repository}/pulls"
+            headers = {
+                "Authorization": f"Bearer {self.token}",
+                "Accept": "application/vnd.github+json",
+            }
+        else:
+            parts = urlsplit(self.remote)
+            path = parts.path.strip("/").removesuffix(".git").split("/")
+            if parts.scheme != "https" or len(path) != 2 or not all(path):
+                raise ValueError(
+                    "the plan's remote is not an https address of one repository, so "
+                    "there is nowhere to open the pull request"
+                )
+            url = f"https://{parts.netloc}/api/v1/repos/{path[0]}/{path[1]}/pulls"
+            headers = {"Authorization": f"token {self.token}"}
+        with httpx.Client(timeout=10.0) as client:
+            client.post(url, headers=headers, json=wanted).raise_for_status()
 
 
 # How long a host has to say which forge it is. A page waits on the first answer,

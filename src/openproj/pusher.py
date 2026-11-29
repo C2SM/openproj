@@ -177,6 +177,12 @@ class Pusher:
             # keeps the backlog and retries.
             _LOG.exception("the pusher's pass failed; treating the remote as unreachable")
             return _UNREACHABLE
+        try:
+            # Settled parked branches go from the remote on the same thread
+            # that owns every other conversation with it (`Store.unpark`).
+            self._store.unpark()
+        except Exception:
+            _LOG.exception("deleting settled parked branches failed; the next pass tries again")
         self._forked = outcome.state == "diverged"
         if outcome.state != "idle" and self._deliver is not None:
             try:

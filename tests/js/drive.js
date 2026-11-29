@@ -37,6 +37,7 @@
 //                            order, the quiet day once the list runs out.
 //          {prStates: {...}} what `/api/pr-states` answers; nothing to offer
 //                            by default.
+//          {parked: [...]}   what `/api/parked` answers; nothing by default.
 //          {me: {...}}       what `/api/me` answers; a stranger on a GitHub
 //                            server, `{org: 'kilnlab'}`, by default.
 //          {storage: {...}}  localStorage starts holding these; "denied" makes
@@ -687,6 +688,19 @@ async function run(html, expression, options) {
     // on a plan that names repositories: the third read of its kind, answered
     // here for the reason the two above are — scripted, it took the reply a test
     // wrote for its save. Nothing disagrees with GitHub unless the test says so.
+    // And `/api/parked`, which a laptop's corner asks on every health reading
+    // and its record page once: answered here for the reason the reads above
+    // are, so how many of them happen does not decide which reply a save gets.
+    // Nothing parked unless the test says so.
+    if (String(url) === '/api/parked') {
+      const body = options.parked || [];
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve(body),
+        text: () => Promise.resolve(JSON.stringify(body)),
+      });
+    }
     if (String(url) === '/api/pr-states') {
       const body = options.prStates || {records: {}, pending: false};
       return Promise.resolve({

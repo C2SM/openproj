@@ -2099,3 +2099,62 @@ def test_the_poll_leaves_a_forked_store_alone(store: Store, remote_path: Path):
 
     assert len(said) == seen, "the poll kept asking a remote only a person can fix"
     assert head(remote_path) == rewritten  # and nothing was replayed onto it
+
+
+# --------------------------------------------------------------------------- #
+# Settling a parked commit (design/offline.md, track two)
+# --------------------------------------------------------------------------- #
+
+
+def parked_one(store: Store, remote_path: Path) -> str:
+    """A commit of ann's parked because a terminal changed the same field first."""
+    store.write(
+        path=OTHER,
+        content=record(id="task-c00002", title="Downgrade numpy", owner="bo", status="in_progress"),
+        base_commit=store.head(),
+        author="bo",
+        message="task-c00002: status todo -> wip",
+    )
+    assert store.sync().state == "landed"
+    pushed_from_a_terminal(remote_path, {PATH: record(owner="bo")}, "task-c00001: owner -> bo")
+    mine = store.write(
+        path=PATH,
+        content=record(owner="cy"),
+        base_commit=store.head(),
+        author="ann",
+        message="task-c00001: owner ann -> cy",
+    )
+    assert store.sync().parked == [(mine.commit, f"openproj/stranded-{mine.commit}")]
+    return mine.commit
+
+
+def test_a_parked_commit_is_read_as_the_edit_it_was(store: Store, remote_path: Path):
+    """The record page's resolve panel settles a parked commit the way it
+    settles a kept edit, so the store answers in that shape: the commit it was
+    made on, and the fields it moved with the values it gave them."""
+    sha = parked_one(store, remote_path)
+
+    assert store.parked_paths(sha) == [PATH]
+    base, fields, body = store.parked_edit(sha, PATH)
+    assert base == str(pygit2.Repository(str(remote_path))[sha].parents[0].id)
+    assert fields == {"owner": "cy"}
+    assert body is None, "the parked commit did not change the body"
+    assert store.parked_edit("0" * 40, PATH) is None
+
+
+def test_a_settled_parked_commit_s_branch_goes_from_the_remote(
+    store: Store, remote_path: Path
+):
+    """Its branch is the durable copy and its pull request the visibility; once a
+    person has saved what it should have said, both go, and the branch is
+    deleted on the pusher's thread like every other conversation with the remote."""
+    sha = parked_one(store, remote_path)
+    assert stranded_branch(remote_path, sha) == sha
+
+    assert store.settle_parked(sha) is True
+    assert stranded_branch(remote_path, sha) == sha, "deleted before the pusher's pass"
+    store.unpark()
+
+    assert stranded_branch(remote_path, sha) is None
+    assert store.parked_branches() == []
+    assert store.settle_parked(sha) is False, "settled twice"

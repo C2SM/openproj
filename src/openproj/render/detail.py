@@ -2987,11 +2987,14 @@ function sideChoice(group, index, stored, yours, block) {
 }
 
 async function askClashes(entry, keep) {
+  // A parked commit is named and the server reads it; a kept edit is sent.
+  const asking = entry.parked
+    ? {parked: entry.parked, keep: keep || {}}
+    : {base_commit: entry.base, fields: entry.fields, body: entry.body, keep: keep || {}};
   try {
     const response = await fetch(`/api/clashes/${encodeURIComponent(FORM.dataset.id)}`, {
       method: 'POST', headers: {'content-type': 'application/json'},
-      body: JSON.stringify({base_commit: entry.base, fields: entry.fields,
-                            body: entry.body, keep: keep || {}}),
+      body: JSON.stringify(asking),
     });
     const answer = await answerOf(response);
     if (!response.ok) return {refused: refusal(answer, response.status)};
@@ -3001,18 +3004,46 @@ async function askClashes(entry, keep) {
   }
 }
 
+// A commit this laptop's server parked on a stranded branch because it clashed
+// on the way to the remote: the other thing this panel settles. Asked of the
+// server, which knows what it parked; on the team's openproj the list is empty.
+// Only a laptop's server parks anything a person here can settle, so it is
+// asked only once `/api/me` has said this is one.
+let ON_A_LAPTOP = false;
+
+async function parkedHere(id) {
+  if (!ON_A_LAPTOP) return null;
+  try {
+    const response = await fetch('/api/parked');
+    if (!response.ok) return null;
+    const all = await response.json();
+    const found = (Array.isArray(all) ? all : []).find(one => (one.records || []).includes(id));
+    return found ? {parked: found.sha, branch: found.branch, state: 'parked'} : null;
+  } catch (error) {
+    return null;
+  }
+}
+
 async function resolveKept() {
   if (!RESOLVE || CREATING) return;
   const id = FORM.dataset.id;
-  const entry = OUTBOX.all()[id];
-  if (!entry || entry.state === 'waiting') {
+  let entry = OUTBOX.all()[id];
+  if (!entry || entry.state === 'waiting') entry = await parkedHere(id);
+  if (!entry) {
     RESOLVE.hidden = true;
     return;
   }
   const found = await askClashes(entry);
+  // What "yours" is: a kept edit's own fields and body, or what the server
+  // read out of the parked commit.
+  if (entry.parked) {
+    entry = {...entry, fields: found.yours_fields || {}, body: found.yours_body ?? null};
+  }
   const head = document.createElement('h2');
   head.id = 'resolve-head';
-  head.textContent = 'Your kept edit was not sent';
+  head.textContent = entry.parked
+    ? `A change made on this laptop was parked on ${entry.branch}`
+    : 'Your kept edit was not sent';
   const said = document.createElement('p');
   const form = document.createElement('form');
   const go = document.createElement('button');
@@ -3020,8 +3051,20 @@ async function resolveKept() {
   const drop = document.createElement('button');
   drop.type = 'button';
   drop.textContent = 'Discard my edit';
-  drop.onclick = () => {
-    OUTBOX.forget(id);
+  // Two presses, as in the pill's list: for a parked commit this deletes the
+  // only copy of it the remote holds.
+  drop.onblur = () => { drop.dataset.armed = ''; drop.textContent = 'Discard my edit'; };
+  drop.onclick = async () => {
+    if (drop.dataset.armed !== 'yes') {
+      drop.dataset.armed = 'yes';
+      drop.textContent = 'Press again to discard';
+      return;
+    }
+    if (entry.parked) {
+      await settleParked(entry.parked);
+    } else {
+      OUTBOX.forget(id);
+    }
     RESOLVE.hidden = true;
     announce('Your kept edit to this record was discarded.');
   };
@@ -3100,7 +3143,8 @@ async function resolveKept() {
         return;
       }
       committed = answer.commit;
-      OUTBOX.forget(id);
+      if (entry.parked) await settleParked(entry.parked);
+      else OUTBOX.forget(id);
       keepView();
       location.reload();
     } catch (error) {
@@ -3113,7 +3157,28 @@ async function resolveKept() {
   };
   RESOLVE.append(form);
 }
+// The parked commit is settled: its branch goes from the remote on the pusher's
+// next pass, which on GitHub closes its pull request too. Announced like a
+// write, because it is one on the remote's side.
+async function settleParked(sha) {
+  dispatchEvent(new Event('openproj:writing'));
+  try {
+    await fetch(`/api/parked/${encodeURIComponent(sha)}/settled`, {
+      method: 'POST', headers: {'content-type': 'application/json'}, body: '{}',
+    });
+  } catch (error) {
+    // The branch stays parked and the panel will offer it again; nothing lost.
+  } finally {
+    dispatchEvent(new CustomEvent('openproj:wrote', {detail: null}));
+  }
+}
+
 addEventListener('openproj:outbox', resolveKept);
+addEventListener('openproj:me', event => {
+  if (!event.detail || event.detail.auth !== 'local') return;
+  ON_A_LAPTOP = true;
+  resolveKept();
+});
 resolveKept();
 
 // What this page kept in the shell's `OUTBOX`, so that the send can tell an

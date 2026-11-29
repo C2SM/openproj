@@ -371,3 +371,54 @@ def test_a_forgejo_reference_is_read_as_landed_dropped_or_open(said: dict, state
         state,
         None,
     )
+
+
+@pytest.mark.parametrize(
+    ("remote", "url", "authorization"),
+    [
+        (
+            "https://github.com/org/plan.git",
+            "https://api.github.com/repos/org/plan/pulls",
+            "Bearer t0ken",
+        ),
+        (
+            "https://git.example.org/me/plan-d.git",
+            "https://git.example.org/api/v1/repos/me/plan-d/pulls",
+            "token t0ken",
+        ),
+    ],
+)
+def test_a_token_opens_the_parked_branch_s_pull_request_on_the_remote_s_own_host(
+    monkeypatch: pytest.MonkeyPatch, remote: str, url: str, authorization: str
+):
+    """A laptop pushes with a token, not the App, and its parked branch still
+    becomes a pull request: on GitHub through its API, on a Forgejo through the
+    one Forgejo and Gitea share. Only to the host the deployment named."""
+    from openproj import forge
+
+    sent = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(201, json={"number": 7})
+
+    real = httpx.Client
+    monkeypatch.setattr(
+        forge.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(answer), **kw)
+    )
+    forge.ForgeToken("me", "t0ken", remote).offer_pull_request(
+        "openproj/stranded-abc", "Parked: abc", "why"
+    )
+
+    assert [str(request.url) for request in sent] == [url]
+    assert sent[0].headers["authorization"] == authorization
+    assert json.loads(sent[0].content) == {
+        "title": "Parked: abc", "head": "openproj/stranded-abc", "base": "main", "body": "why"
+    }
+
+
+def test_a_token_with_no_remote_to_name_opens_nothing():
+    from openproj.forge import ForgeToken
+
+    with pytest.raises(ValueError, match="nowhere to open"):
+        ForgeToken("me", "t0ken", "").offer_pull_request("b", "t", "x")
