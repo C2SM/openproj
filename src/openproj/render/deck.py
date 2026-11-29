@@ -966,6 +966,18 @@ async function save() {
     // So it sends the reader to the one thing that can answer the question. This
     // page is drawn from the plan's own `deck_order`, so what a reload comes back
     // with IS what was stored.
+    //
+    // **When the network is what went**, the order is kept in this browser and
+    // sent when it is back (`OUTBOX`, the shell), under the cycle's key. That
+    // also answers the three-values problem above: every later move replaces
+    // the kept order and keeps the base it was first kept against, so what goes
+    // out is one order against the base this page was drawn from. And if the
+    // lost answer had in fact committed it, the same order merges with itself.
+    if (OUTBOX.lost(error)
+        && OUTBOX.keep(`cycle:${NUMBER}`, `Cycle ${NUMBER}`, BASE, {deck_order: ids}, null)) {
+      announce(`Slide order, ${ids.length} slides: ${OUTBOX.said}.`);
+      return;
+    }
     announce(`That order was not confirmed — ${error.message}. This rail may or `
              + 'may not match the plan now: reload this deck, which is drawn from '
              + 'the plan, to see the order that was stored.');

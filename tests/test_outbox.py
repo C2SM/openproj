@@ -43,6 +43,7 @@ def pages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
             "table": "/table",
             # The plain textarea, because the shim is a DOM and not a browser.
             "detail": f"/detail/{TASK}?editor=plain",
+            "slide": f"/detail/{TASK}?view=slide",
         }
         return {name: client.get(route).text for name, route in routes.items()}
 
@@ -314,3 +315,71 @@ def test_a_table_cell_kept_offline_loses_its_mark_once_sent(pages):
     assert got["after"] == 0, "the row still says its value is only in this browser"
     assert KEY not in answer["stored"]
     assert got["said"] == "1 kept edit sent", got["said"]
+
+
+def test_a_kept_cycle_write_goes_out_to_the_cycle_route(pages):
+    """A cycle's setup and a deck's order are kept under `cycle:<n>`, and what is
+    sent for them is the `PUT` the cycle page makes, not a PATCH of a record."""
+    answer = drive(
+        pages["records"],
+        AFTER_THE_SEND,
+        storage=kept(**{"cycle:41": {"fields": {"deck_order": [TASK]}}}),
+        replies=[LANDED],
+    )
+
+    sent = [call for call in answer["calls"] if call["method"] == "PUT"]
+    assert [call["url"] for call in sent] == ["/api/cycle/41"]
+    assert json.loads(sent[0]["body"])["fields"] == {"deck_order": [TASK]}
+    assert not patches(answer)
+    assert KEY not in answer["stored"]
+
+
+def test_a_create_in_a_browser_that_is_offline_sends_nothing_and_says_so(pages):
+    """A create cannot be kept: replayed after a lost answer it makes a second
+    record. So it is not sent at all while the browser says it is offline, which
+    is the one moment "nothing was sent" is true, and the typed row stays."""
+    answer = drive(
+        pages["table"],
+        """
+(async () => {
+  navigator.onLine = false;
+  openDraft(); chooseKind('task');
+  stage('title', 'Written in a tunnel');
+  await createDraft();
+  return {said: DRAFT ? DRAFT.said : null, typed: DRAFT ? DRAFT.fields.title : null};
+})()
+""",
+    )
+    got = answer["value"]
+
+    assert not [call for call in answer["calls"] if call["method"] == "POST"], answer["calls"]
+    assert got["typed"] == "Written in a tunnel"
+    assert got["said"] == [
+        "Creating a record needs the network, and this browser is offline. Nothing "
+        "was sent; do it again once the network is back."
+    ], got["said"]
+
+
+def test_a_slide_the_network_lost_is_kept_and_settles_when_sent(pages):
+    """The slide editor keeps a dropped save as the record's `slide` field, and
+    takes the send that lands as its new baseline, as an answered Save does."""
+    answer = drive(
+        pages["slide"],
+        """
+(async () => {
+  await save();
+  const said = (document.getElementById('state') || document.getElementById('announce'))
+    .textContent;
+  await sendKept();
+  return {said, baseline: JSON.parse(BASELINE)};
+})()
+""",
+        replies=[DROPPED, LANDED],
+    )
+    got = answer["value"]
+
+    sent = patches(answer)
+    assert len(sent) == 2 and sent[0]["body"] == sent[1]["body"]
+    assert "slide" in json.loads(sent[0]["body"])["fields"]
+    assert got["said"] == "Slide: kept in this browser, and sent when the network is back."
+    assert KEY not in answer["stored"]

@@ -541,6 +541,7 @@ const POP_SCHEMA = {{ schema|tojson }};
 //     rows: id => DATA.rows[id],    // the row view model — `rows.py:_row`
 //     extras: row => [ … ],         // this view's own items
 //     wrote: (answer, id) => …,     // what to do after a write lands
+//     kept: (id, fields) => …,      // what to show for a write kept offline
 //     all: () => [row, …],          // every record, for the parent picker
 //     shows: id => true,            // whether that record is on screen NOW
 //   });
@@ -3012,6 +3013,8 @@ function popLost(flight, error, retry) {
 // sentence a lost answer gets cannot be the PATCH one — "try it again" against a
 // create is advice to make a second record.
 async function popCreate(fields, title, landed) {
+  const offline = OUTBOX.needs('Creating a record');
+  if (offline) { popSay(offline); return false; }
   const flight = popStart();
   if (!flight) return false;
   // Before the request, for the reason written in `popWrite`.
@@ -3906,6 +3909,21 @@ async function popWrite(id, fields, said) {
     // and `_merge_frontmatter` skips every key whose stored value already equals
     // the one being sent, so a write that did land merges with itself and
     // answers 200.
+    //
+    // The network went: kept in this browser and sent when it is back (`OUTBOX`,
+    // the shell), which is the "try it again" below done for the person. The box
+    // closes as on a write that landed, and a host that can show the value
+    // without the server does, through `kept`.
+    if (!flight.landed && OUTBOX.lost(error)) {
+      const row = POP_HOST && POP_HOST.rows ? POP_HOST.rows(id) : null;
+      const name = (row && row.title) || id;
+      if (OUTBOX.keep(id, name, flight.base.value, fields, null)) {
+        if (POP_GEN === flight.gen) popDone();
+        if (POP_HOST && POP_HOST.kept) POP_HOST.kept(id, fields);
+        announce(`${name}: ${OUTBOX.said}.`);
+        return true;
+      }
+    }
     return popLost(flight, error, 'Try it again: it sends the same value against '
       + 'the same base, so a write that did land is not written twice.');
   } finally {
@@ -3948,6 +3966,8 @@ async function popWrite(id, fields, said) {
 // record page's deletion gives up the same thing, and a banner about a write
 // that really was somebody else's is news rather than noise.
 async function popDelete(asking) {
+  const offline = OUTBOX.needs('Deleting a record');
+  if (offline) { popSay(offline); return false; }
   const flight = popStart();
   if (!flight) return false;
   const gone = asking.deletes.length;

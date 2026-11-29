@@ -8574,14 +8574,15 @@ def test_the_end_date_is_a_field_the_row_is_re_read_after(page: str):
 DROPPED = {"reject": "Failed to fetch"}
 
 
-def test_a_bulk_save_on_a_dead_connection_says_so_and_keeps_the_selection(page: str):
+def test_a_bulk_save_on_a_dead_connection_keeps_every_selected_record(page: str):
     """The one gesture on this page where "nothing happened" and "fifty records
     changed" look identical on screen.
 
     With no `catch` the rejection escaped unhandled and the selection sat there
-    exactly as it had before the press: every row still picked, every cell still
-    showing the old value, nothing said. The repeat is what the selection is for,
-    so it stays up — the opposite of the landed path, which drops it.
+    exactly as it had before the press. Since design/offline.md each selected
+    record is kept in this browser with the same answer and sent when the network
+    is back, one entry per record; the rows show the value, and the selection
+    goes, because nothing is left to press again.
     """
     answer = drive_table(
         page,
@@ -8596,6 +8597,7 @@ def test_a_bulk_save_on_a_dead_connection_says_so_and_keeps_the_selection(page: 
         f"  {SETTLE}"
         "  return {said: document.getElementById('state').textContent,"
         "          conflict: document.getElementById('row-conflict').hidden,"
+        f"          shown: [DATA.rows['{TASK}'].priority, DATA.rows['{OTHER}'].priority],"
         "          picked: [...PICKED].sort()};"
         "})()",
         replies=[DROPPED],
@@ -8603,22 +8605,16 @@ def test_a_bulk_save_on_a_dead_connection_says_so_and_keeps_the_selection(page: 
     got = answer["value"]
 
     assert got["said"] == (
-        "2 cells not saved — Failed to fetch. Press it again: it sends the same "
-        "values against the same base, so a write that did land is not repeated."
+        "2 priority cells kept in this browser, and sent when the network is back."
     ), got["said"]
-    assert got["picked"] == sorted([OTHER, TASK]), (
-        "the selection is what the repeat needs, so it is left up on this branch"
-    )
+    kept = json.loads(answer["stored"]["openproj:outbox"])
+    assert sorted(kept) == sorted([TASK, OTHER])
+    assert {entry["fields"]["priority"] for entry in kept.values()} == {"low"}
+    assert got["shown"] == ["low", "low"], "the rows do not show what was kept"
+    assert got["picked"] == []
     # Not into the conflict box: that box means the store refused a swap and
     # names what moved, and a dropped connection knows neither.
     assert got["conflict"] is True
-    # And it does not promise what the store does not do. `_merge_frontmatter`
-    # skips every key whose stored value already equals the one being sent, so a
-    # repeat of the SAME write merges and answers 200 — it is not refused, and a
-    # sentence saying it would be is a sentence telling somebody to expect an
-    # error that never comes.
-    assert "refused" not in got["said"], got["said"]
-    assert "nothing was sent" not in got["said"].lower(), got["said"]
 
 
 def test_a_create_on_a_dead_connection_keeps_the_row_and_does_not_say_reload(page: str):

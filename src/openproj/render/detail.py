@@ -2550,6 +2550,12 @@ for (const article of document.querySelectorAll('article.record')) {
   ask.onkeydown = event => { if (event.key === 'Escape') resting(); };
 
   going.onclick = async () => {
+    const offline = OUTBOX.needs('Changing the kind');
+    if (offline) {
+      why.hidden = false;
+      why.textContent = offline;
+      return;
+    }
     going.disabled = true;
     dispatchEvent(new Event('openproj:writing'));
     let committed = null;
@@ -2634,6 +2640,12 @@ for (const article of document.querySelectorAll('article.record')) {
 
   ask.querySelector('button.really').onclick = async () => {
     const acts = ask.querySelector('.acts');
+    const offline = OUTBOX.needs('Deleting a record');
+    if (offline) {
+      why.hidden = false;
+      why.textContent = offline;
+      return;
+    }
     acts.hidden = true;
     // The base commit the page was rendered against, the same one every other
     // write here sends: a delete is a compare-and-swap like the rest, and the
@@ -3136,6 +3148,16 @@ async function createRecord() {
   // The create form's Save is an explicit save as well, so it aligns too — here,
   // after every refusal above, for the rule `save()` keeps: a save that was
   // refused has not edited the document.
+  // Before the tables are aligned, so a create that does not go leaves the
+  // document exactly as typed.
+  const offline = OUTBOX.needs('Creating a record');
+  if (offline) {
+    PROBLEMS.hidden = false;
+    const line = document.createElement('li');
+    line.textContent = offline;
+    PROBLEMS.replaceChildren(line);
+    return;
+  }
   alignForSave(SURFACE);
   // The shell's banner is told before the request goes and the sha after,
   // because the server announces a commit to the event stream before it
@@ -4847,6 +4869,11 @@ _PROMOTE = """
     // Disabled first and never re-enabled on success. Promotion mints a record,
     // so a second press is a second pitch — and the page navigates away rather
     // than staying on a note that now has to be reloaded to look right.
+    const offline = OUTBOX.needs('Promoting');
+    if (offline) {
+      SAID.textContent = offline;
+      return;
+    }
     GO.disabled = true;
     SAID.textContent = '';
     try {
