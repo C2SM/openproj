@@ -1728,7 +1728,8 @@ def test_a_dropped_connection_saving_the_cycle_setup_keeps_it_in_this_browser(pa
     got = answer["value"]
 
     assert got["threw"] is None, "the rejection came back as an exception nobody catches"
-    assert got["disabled"] is False, "Save never came back, so the page cannot be saved again"
+    # Nothing is left to save: what was unsaved is kept, and goes by itself.
+    assert got["disabled"] is True
     assert got["state"] == "1 change kept in this browser, and sent when the network is back.", (
         got["state"]
     )
@@ -1763,7 +1764,8 @@ def test_a_dropped_connection_on_a_bet_keeps_it_against_its_own_row(pages):
     got = answer["value"]
 
     assert got["threw"] is None
-    assert got["disabled"] is False
+    # Nothing is left to save: what was unsaved is kept, and goes by itself.
+    assert got["disabled"] is True
     assert got["state"] == "1 change kept in this browser, and sent when the network is back.", (
         got["state"]
     )

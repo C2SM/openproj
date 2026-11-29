@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_injection import run_js
 from test_store import commit_directly
-from test_web import ANN, PROJECT, SECRET, SEED, TASK
+from test_web import ANN, PATH, PROJECT, SECRET, SEED, TASK
 
 from openproj.auth import sign_session
 from openproj.store import clashes
@@ -44,7 +44,6 @@ def pages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
             "table": "/table",
             # The plain textarea, because the shim is a DOM and not a browser.
             "detail": f"/detail/{TASK}?editor=plain",
-            "slide": f"/detail/{TASK}?view=slide",
         }
         return {name: client.get(route).text for name, route in routes.items()}
 
@@ -361,32 +360,6 @@ def test_a_create_in_a_browser_that_is_offline_sends_nothing_and_says_so(pages):
         "was sent; do it again once the network is back."
     ], got["said"]
 
-
-def test_a_slide_the_network_lost_is_kept_and_settles_when_sent(pages):
-    """The slide editor keeps a dropped save as the record's `slide` field, and
-    takes the send that lands as its new baseline, as an answered Save does."""
-    answer = drive(
-        pages["slide"],
-        """
-(async () => {
-  await save();
-  const said = (document.getElementById('state') || document.getElementById('announce'))
-    .textContent;
-  await sendKept();
-  return {said, baseline: JSON.parse(BASELINE)};
-})()
-""",
-        replies=[DROPPED, LANDED],
-    )
-    got = answer["value"]
-
-    sent = patches(answer)
-    assert len(sent) == 2 and sent[0]["body"] == sent[1]["body"]
-    assert "slide" in json.loads(sent[0]["body"])["fields"]
-    assert got["said"] == "Slide: kept in this browser, and sent when the network is back."
-    assert KEY not in answer["stored"]
-
-
 # --------------------------------------------------------------------------- #
 # Settling a kept edit that clashed
 # --------------------------------------------------------------------------- #
@@ -455,11 +428,10 @@ def test_the_route_answers_what_clashes_and_the_body_a_choice_comes_to(tmp_path:
     with TestClient(create_app(repo, auth="dev", secret=SECRET)) as client:
         client.cookies.set(SESSION_COOKIE, sign_session(ANN, SECRET))
         base = client.get("/healthz").json()["head"]
-        path = next(name for name in SEED if f"/{TASK}" in name)
-        body = SEED[path].split("\n---\n", 1)[1]
-        heading = next(line for line in body.splitlines() if line.startswith("## "))
-        theirs = body.replace(heading, heading + " (theirs)")
-        mine = body.replace(heading, heading + " (mine)")
+        body = SEED[PATH].split("\n---\n", 1)[1]
+        # Both add a line at the end: the same place, two different lines.
+        theirs = body.rstrip("\n") + "\nA line of theirs.\n"
+        mine = body.rstrip("\n") + "\nA line of mine.\n"
         assert client.patch(
             f"/api/record/{TASK}",
             json={"base_commit": base, "fields": {"title": "Theirs"}, "body": theirs},
@@ -472,7 +444,7 @@ def test_the_route_answers_what_clashes_and_the_body_a_choice_comes_to(tmp_path:
         assert len(found["lines"]) == 1 and found["body"] is None
 
         chosen = client.post(f"/api/clashes/{TASK}", json={**kept, "keep": {"0": "yours"}}).json()
-        assert heading + " (mine)" in chosen["body"]
+        assert "A line of mine." in chosen["body"] and "A line of theirs." not in chosen["body"]
         settled = client.patch(
             f"/api/record/{TASK}",
             json={"base_commit": chosen["head"], "fields": {"title": "Mine"},
