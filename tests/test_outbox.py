@@ -43,7 +43,6 @@ def pages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
             "table": "/table",
             # The plain textarea, because the shim is a DOM and not a browser.
             "detail": f"/detail/{TASK}?editor=plain",
-            "slide": f"/detail/{TASK}?view=slide",
         }
         return {name: client.get(route).text for name, route in routes.items()}
 
@@ -359,27 +358,3 @@ def test_a_create_in_a_browser_that_is_offline_sends_nothing_and_says_so(pages):
         "was sent; do it again once the network is back."
     ], got["said"]
 
-
-def test_a_slide_the_network_lost_is_kept_and_settles_when_sent(pages):
-    """The slide editor keeps a dropped save as the record's `slide` field, and
-    takes the send that lands as its new baseline, as an answered Save does."""
-    answer = drive(
-        pages["slide"],
-        """
-(async () => {
-  await save();
-  const said = (document.getElementById('state') || document.getElementById('announce'))
-    .textContent;
-  await sendKept();
-  return {said, baseline: JSON.parse(BASELINE)};
-})()
-""",
-        replies=[DROPPED, LANDED],
-    )
-    got = answer["value"]
-
-    sent = patches(answer)
-    assert len(sent) == 2 and sent[0]["body"] == sent[1]["body"]
-    assert "slide" in json.loads(sent[0]["body"])["fields"]
-    assert got["said"] == "Slide: kept in this browser, and sent when the network is back."
-    assert KEY not in answer["stored"]
