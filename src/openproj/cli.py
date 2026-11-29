@@ -71,7 +71,7 @@ from .model import (
 # The ways `serve` can know who somebody is. One tuple, read by the parser's
 # `choices` and by `_serve`'s refusal, because the environment spelling never
 # passes through `choices` at all.
-AUTH_MODES = ("dev", "github", "tailscale")
+AUTH_MODES = ("dev", "github", "tailscale", "local")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -224,7 +224,20 @@ def _parser() -> argparse.ArgumentParser:
         default=os.environ.get("OPENPROJ_AUTH"),
         help="how a person is known: `dev` signs everybody in, for a machine only you can "
         "reach; `github` is sign-in plus org membership; `tailscale` asks the tailnet who "
-        "the client is and maps it through OPENPROJ_TAILSCALE_USERS (default: OPENPROJ_AUTH)",
+        "the client is and maps it through OPENPROJ_TAILSCALE_USERS; `local` is your own "
+        "laptop's server, writing as --as and listening on the loopback only "
+        "(default: OPENPROJ_AUTH)",
+    )
+    # Who a laptop's server writes as. The plan's login and never a guess from
+    # `git config`, for the reason `openproj new --as` gives: the plan is written
+    # in logins, and a git identity names somebody else as often as not.
+    serve.add_argument(
+        "--as",
+        dest="local_login",
+        default=os.environ.get("OPENPROJ_AS"),
+        metavar="LOGIN",
+        help="with --auth local: the plan login every commit is authored as "
+        "(default: OPENPROJ_AS)",
     )
     # No default. Membership of the org is the write permission, and a default
     # of one team's org made every other deployment that team's — silently, with
@@ -1190,9 +1203,9 @@ def _serve(args) -> int:
             else f"OPENPROJ_AUTH={args.auth!r} is not a way to sign in"
         )
         print(
-            f"refusing to start: {said}. Pass --auth dev, --auth github or --auth "
-            "tailscale, or set OPENPROJ_AUTH — `dev` lets anybody who can reach the "
-            "port write.",
+            f"refusing to start: {said}. Pass --auth dev, --auth github, --auth "
+            "tailscale or --auth local, or set OPENPROJ_AUTH — `dev` lets anybody who "
+            "can reach the port write.",
             file=sys.stderr,
         )
         return 2
@@ -1223,6 +1236,24 @@ def _serve(args) -> int:
                 file=sys.stderr,
             )
             return 2
+    if args.auth == "local":
+        if not args.local_login:
+            print(
+                "refusing to start: --auth local writes every commit as one person, and "
+                "nothing says who. Pass --as with your login in the plan, or set OPENPROJ_AS.",
+                file=sys.stderr,
+            )
+            return 2
+        # Anybody who reaches the port writes as that person, so it is reached
+        # from this machine or not at all.
+        if args.host not in ("127.0.0.1", "::1", "localhost"):
+            print(
+                f"refusing to start: --auth local writes as {args.local_login} for whoever "
+                f"reaches the port, and --host {args.host} lets other machines reach it. "
+                "It listens on 127.0.0.1 or ::1 only.",
+                file=sys.stderr,
+            )
+            return 2
     if args.auth == "github" and not args.org:
         print(
             "refusing to start: --auth github needs the org whose members may write. "
@@ -1235,21 +1266,29 @@ def _serve(args) -> int:
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2
-    app = create_app(
-        args.repo,
-        auth=args.auth,
-        org=args.org or "",
-        secret=os.environ.get("OPENPROJ_SECRET", "dev-secret"),
-        client_id=os.environ.get("OPENPROJ_CLIENT_ID", ""),
-        client_secret=os.environ.get("OPENPROJ_CLIENT_SECRET", ""),
-        # A remote and its credential both come from the environment, so a
-        # development run needs neither and a deployment sets both or is refused.
-        remote=os.environ.get("OPENPROJ_REMOTE", ""),
-        credentials=credentials,
-        plan_url=os.environ.get("OPENPROJ_PLAN_URL", "").strip(),
-        tailscale_users=tailscale_users,
-        tailscale_socket=os.environ.get("OPENPROJ_TAILSCALE_SOCKET", SOCKET),
-    )
+    try:
+        app = create_app(
+            args.repo,
+            auth=args.auth,
+            org=args.org or "",
+            secret=os.environ.get("OPENPROJ_SECRET", "dev-secret"),
+            client_id=os.environ.get("OPENPROJ_CLIENT_ID", ""),
+            client_secret=os.environ.get("OPENPROJ_CLIENT_SECRET", ""),
+            # A remote and its credential both come from the environment, so a
+            # development run needs neither and a deployment sets both or is refused.
+            remote=os.environ.get("OPENPROJ_REMOTE", ""),
+            credentials=credentials,
+            plan_url=os.environ.get("OPENPROJ_PLAN_URL", "").strip(),
+            tailscale_users=tailscale_users,
+            tailscale_socket=os.environ.get("OPENPROJ_TAILSCALE_SOCKET", SOCKET),
+            **({"dev_login": args.local_login} if args.auth == "local" else {}),
+        )
+    except ValueError as error:
+        # `create_app`'s own refusals — a development secret under GitHub sign-in,
+        # a laptop's openproj older than the plan — said as a sentence and not as
+        # a traceback.
+        print(error, file=sys.stderr)
+        return 2
     # After `create_app`, so a path that is no repository at all is refused by
     # the store in its own words rather than warned about here and then refused.
     checkout = _not_a_bare_clone(args.repo)

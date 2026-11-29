@@ -903,6 +903,8 @@ class Store:
         remote: str | None = None,
         credentials: object | None = None,
         addresses: dict[str, str] | None = None,
+        durable: bool = False,
+        trailer: str = "",
     ) -> None:
         """`credentials` is anything with a `callbacks()` returning pygit2's, or
         None for a remote that needs none — a `file://` path, or no remote at all,
@@ -937,6 +939,17 @@ class Store:
             ) from exc
         self._remote = remote
         self._credentials = credentials
+        # Whether this disk outlives the process. The pile ceiling below exists
+        # because Cloud Run's filesystem is memory and the first idle recycle
+        # discards whatever has not reached the remote; on a laptop the backlog
+        # is as durable as the clone, and the ceiling would refuse every save
+        # ten minutes into a tunnel (design/offline.md).
+        self._durable = durable
+        # A line every commit this store makes ends with: `Saved-offline:` on a
+        # laptop's server. A constant chosen at startup and never anything off
+        # the wire, because a trailer built from input is a forged
+        # `Co-authored-by:` waiting to happen.
+        self._trailer = trailer
         if remote:
             existing = {r.name for r in self._repo.remotes}
             if _ORIGIN in existing:
@@ -1861,6 +1874,8 @@ class Store:
         keeps going back — its own backoff re-poke stops with the process, and
         a poke on a drained-or-draining pile is a few ref reads.
         """
+        if self._durable:
+            return
         refusal = swamped(self.condition())
         if refusal is not None:
             self.dirty.set()
@@ -1901,7 +1916,9 @@ class Store:
             parent = self.head()
             tree = self._insert(self._repo, self._tree(parent), name.split("/"), blob)
             who = self._signature(author)
-            self._repo.create_commit(_BRANCH, who, _bot(), f"upload {name}", tree, [parent])
+            self._repo.create_commit(
+                _BRANCH, who, _bot(), self._signed(f"upload {name}"), tree, [parent]
+            )
             self._freshen(parent, self.head())
             # Through `_finish`, so an upload pokes the pusher and joins the
             # same backlog as every other commit. The name and "it is new" are
@@ -2023,7 +2040,7 @@ class Store:
                 return WriteResult(commit=parent, outcome="committed", pushed=False), str(blob)
             tree = self._insert(self._repo, self._tree(parent), path.split("/"), blob)
             who = self._signature(author)
-            self._repo.create_commit(_BRANCH, who, _bot(), message, tree, [parent])
+            self._repo.create_commit(_BRANCH, who, _bot(), self._signed(message), tree, [parent])
             self._freshen(parent, self.head())
             written = self._finish(self.head(), "committed")
         return written, str(blob)
@@ -2180,9 +2197,14 @@ class Store:
         # then a per-person audit trail for free, while a future push credential
         # stays a bot that no human's departure invalidates.
         who = self._signature(author)
-        oid = self._repo.create_commit(_BRANCH, who, _bot(), message, tree, [parent])
+        oid = self._repo.create_commit(_BRANCH, who, _bot(), self._signed(message), tree, [parent])
         self._freshen(parent, str(oid))
         return str(oid)
+
+    def _signed(self, message: str) -> str:
+        """The message with this store's trailer, as git expects one: after a
+        blank line, at the very end, so `git log --format='%(trailers)'` reads it."""
+        return f"{message.rstrip()}\n\n{self._trailer}" if self._trailer else message
 
     def address(self, login: str) -> str:
         """The email a commit by `login` carries, in the author field and in a
