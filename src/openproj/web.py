@@ -4273,9 +4273,27 @@ def create_app(
         """
         writer(request)
         payload = await _sent(request)
-        body = _body_in(payload)
-        base = _base_in(store, payload)
-        path = _path_for(store, base, record_id)
+        parked = payload.get("parked")
+        yours: dict[str, object] = {}
+        if parked is not None:
+            # A commit this server parked: its own parent is the base, and what
+            # it says is "yours" (`Store.parked_edit`). The page saves from the
+            # fields and body this answers, since it never held them.
+            path = _path_for(store, store.head(), record_id)
+            edit = store.parked_edit(str(parked), path) if path else None
+            if edit is None:
+                raise HTTPException(404, f"{record_id!r} has no parked change {parked!r}")
+            base, parked_fields, body = edit
+            # As a browser would send them: a date read out of YAML is a `date`,
+            # and the doors below are written for what arrives off the wire.
+            parked_fields = jsonable_encoder(parked_fields)
+            payload = {**payload, "fields": parked_fields}
+            path = _path_for(store, base, record_id) or path
+            yours = {"yours_fields": parked_fields, "yours_body": body}
+        else:
+            body = _body_in(payload)
+            base = _base_in(store, payload)
+            path = _path_for(store, base, record_id)
         if path is None:
             raise HTTPException(404, f"no record {record_id!r}")
         fields = {k: v for k, v in _fields_in(payload).items() if k != "id"}
@@ -4308,9 +4326,42 @@ def create_app(
                         for c in found.lines
                     ],
                     "body": found.body,
+                    **yours,
                 }
             )
         )
+
+    @app.get("/api/parked")
+    def parked() -> JSONResponse:
+        """Every commit this server parked on a stranded branch and has not seen
+        settled, with the records each changed: what the record page's resolve
+        panel and a laptop's corner read (design/offline.md)."""
+        return JSONResponse(
+            [
+                {
+                    "sha": sha,
+                    "branch": branch,
+                    "records": sorted(
+                        {
+                            Path(path).stem.split("--", 1)[0]
+                            for path in store.parked_paths(sha)
+                            if path.endswith(".md")
+                        }
+                    ),
+                }
+                for sha, branch in store.parked_branches()
+            ]
+        )
+
+    @app.post("/api/parked/{sha}/settled")
+    async def parked_settled(sha: str, request: Request) -> JSONResponse:
+        """A person saved what a parked commit should have said. Its branch goes
+        from the remote on the pusher's next pass, which closes its pull request
+        on GitHub; nothing is committed here."""
+        writer(request)
+        if not store.settle_parked(sha):
+            raise HTTPException(404, f"no parked commit {sha!r}")
+        return JSONResponse({"settled": sha})
 
     @app.get("/api/cascade/{record_id}")
     def cascade(record_id: str) -> JSONResponse:

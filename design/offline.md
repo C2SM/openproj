@@ -229,6 +229,34 @@ the train is the whole use case.
 5. The switch, the fragment hand-off with its confirmation, the local pill.
 6. The resolve page on the laptop, drawings included.
 
+## As built, and where it moved from the plan
+
+Built in six pull requests in the order above, #317 to #323, on 2026-11-29.
+Where the plan and the code part, the code is the record and the reasons are
+here.
+
+- **The resolve page is the record page.** A panel at the top of it, not a page
+  of its own: the pill's list already linked there, it already shows what is
+  stored, and a new page route would have needed the view switches every page
+  route has. The clashes come from `store.clashes`, which `_merge_frontmatter`
+  and `_merge_body` now read their own conflict lines from.
+- **A clash is a stretch, not a pair.** One edit of yours can collide with two
+  of theirs; offered a side per pair, "stored" for one and "yours" for the
+  other kept neither.
+- **There is no `/import` page.** "Work offline" opens the same page on the
+  laptop with `#kept=<edits>`, and the shell's sender, on every page, asks
+  before applying them, and only when `/api/me` says the server is a laptop's.
+- **A bulk edit is kept as one entry per record**, and lands as one commit per
+  record rather than one for the batch: a late write that clashes on one record
+  no longer holds the others back.
+- **"Needs the network" is asked before a create is sent**, from
+  `navigator.onLine`, so "nothing was sent" is true by construction. Asked after
+  a failure it would be false exactly when a create's answer was lost and the
+  record made.
+- **The ceiling follows `--auth local`**, as noted above.
+- **Not built: a parked drawing.** A PNG has no fields and no lines to choose
+  between, and keeping one side of it needs a panel of its own.
+
 ## How it is tested
 
 The claim is about two servers and the network between them, so the test has

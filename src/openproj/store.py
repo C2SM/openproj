@@ -968,6 +968,9 @@ class Store:
         # the instance anyway (see `_STRANDED`), and an offer for a branch a
         # previous life parked falls back to pointing at that pass's log.
         self._parked_reasons: dict[str, list[str]] = {}
+        # Parked commits a person has settled, whose remote branches the
+        # pusher deletes on its next pass (`settle_parked`, `unpark`).
+        self._settling: set[str] = set()
         # Every sha this process has parked, and the branch each went to —
         # kept for the LIFE of the process, deliberately not dropped by
         # `_settle` the way the refs and the reasons are. This is the polled
@@ -1262,6 +1265,79 @@ class Store:
             parked=parked,
             refusal=refusal,
         )
+
+    def parked_paths(self, sha: str) -> list[str]:
+        """The files a parked commit changed against its own parent, which is
+        what the record page's resolve panel asks to know whether a parked
+        commit is about the record on screen."""
+        if sha not in self._parked_branches:
+            return []
+        repo = pygit2.Repository(str(self._path))
+        commit = repo[sha]
+        if not commit.parents:
+            return []
+        mine, was = _tree_blobs(repo, sha), _tree_blobs(repo, str(commit.parents[0].id))
+        return sorted(path for path in {*mine, *was} if mine.get(path) != was.get(path))
+
+    def parked_edit(self, sha: str, path: str) -> tuple[str, dict, str | None] | None:
+        """A parked commit's change to one record, in the shape a kept edit
+        has: the commit it was made on, the fields it moved with the values it
+        gave them, and its body if it changed the body. None for a commit that
+        is not parked or did not change this file."""
+        if sha not in self._parked_branches:
+            return None
+        repo = pygit2.Repository(str(self._path))
+        commit = repo[sha]
+        if not commit.parents:
+            return None
+        base = str(commit.parents[0].id)
+        mine, was = self.read(sha, path), self.read(base, path)
+        if mine is None or mine == was:
+            return None
+        mine_front, mine_body = _split(mine)
+        was_front, was_body = _split(was or "")
+        moved, held = _load(mine_front), _load(was_front)
+        fields = {key: value for key, value in moved.items() if held.get(key) != value}
+        return base, fields, (mine_body if mine_body != was_body else None)
+
+    def settle_parked(self, sha: str) -> bool:
+        """A person settled a parked commit by saving what it should have said
+        (design/offline.md). Its branch goes from the remote, which on GitHub
+        closes its pull request too; the pusher does that on its next pass,
+        because every conversation with the remote is that thread's. Without a
+        remote there is nothing to delete and it is settled at once."""
+        if sha not in self._parked_branches:
+            return False
+        if not self._remote:
+            self._parked_branches.pop(sha, None)
+            self._parked_reasons.pop(sha, None)
+            return True
+        self._settling.add(sha)
+        self.dirty.set()
+        return True
+
+    def unpark(self) -> None:
+        """Delete the remote branch of every parked commit a person settled.
+        The pusher's, on a fresh handle like `sync`; a failure leaves them for
+        the next pass, since an unreachable remote is the ordinary case on the
+        laptop this exists for."""
+        settling = set(self._settling)
+        if not settling or not self._remote:
+            return
+        repo = pygit2.Repository(str(self._path))
+        gone = [f":refs/heads/openproj/stranded-{sha}" for sha in sorted(settling)]
+        try:
+            repo.remotes[_ORIGIN].push(gone, callbacks=self._callbacks())
+        except Exception:  # noqa: BLE001 - the next pass tries again
+            _LOG.info("could not delete %d settled parked branches yet", len(gone))
+            return
+        for sha in settling:
+            self._settling.discard(sha)
+            self._parked_branches.pop(sha, None)
+            self._parked_reasons.pop(sha, None)
+            local = repo.references.get(f"{_STRANDED}{sha}")
+            if local is not None:
+                local.delete()
 
     def parked_branches(self) -> list[tuple[str, str]]:
         """Every sha this process has parked, and the branch each went to —

@@ -6474,9 +6474,20 @@ function behind(mine, theirs) {
 // for writing to the team's openproj. The numbers are the health poll's.
 function onTheLaptop(me) {
   LAPTOP.hidden = false;
+  // Parked commits a person still has to settle, from `/api/parked`: health's
+  // `parked` counts only those whose branch has not reached the remote yet,
+  // and falls to nothing the moment it has, while the commit still needs one.
+  let waiting = [];
+  const ask = async () => {
+    try {
+      const response = await fetch('/api/parked');
+      const all = response.ok ? await response.json() : [];
+      waiting = Array.isArray(all) ? all : [];
+    } catch (error) { /* offline from itself never happens; keep the last list */ }
+  };
   const draw = health => {
     const unsent = (health && health.unpushed) || 0;
-    const parked = (health && health.parked) || 0;
+    const parked = Math.max((health && health.parked) || 0, waiting.length);
     const words = ['On this laptop'];
     if (parked) words.push(`${parked} to resolve`);
     words.push(unsent ? `${unsent} not sent` : 'all sent');
@@ -6486,6 +6497,13 @@ function onTheLaptop(me) {
                  + 'uv tool upgrade openproj');
     }
     LAPTOP.textContent = words.join(' · ');
+    const first = waiting.find(one => (one.records || []).length);
+    if (first) {
+      const open = document.createElement('a');
+      open.href = {{ links.record|tojson }} + encodeURIComponent(first.records[0]);
+      open.textContent = 'resolve';
+      LAPTOP.append(' · ', open);
+    }
     if (me.hosted && !unsent && !parked) {
       const back = document.createElement('a');
       back.href = hereElsewhere(me.hosted);
@@ -6494,7 +6512,11 @@ function onTheLaptop(me) {
     }
   };
   draw(lastHealth);
-  addEventListener('openproj:health', event => draw(event.detail));
+  ask().then(() => draw(lastHealth));
+  addEventListener('openproj:health', async event => {
+    await ask();
+    draw(event.detail);
+  });
 }
 
 addEventListener('openproj:me', event => {

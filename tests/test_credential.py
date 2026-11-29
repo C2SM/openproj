@@ -407,17 +407,28 @@ def test_a_remote_off_github_starts_with_a_token_and_is_refused_without_one(
     assert "OPENPROJ_INSTALLATION_ID" not in str(refusal.value)
 
 
-def test_a_parked_branch_on_a_forge_is_left_on_the_remote_without_a_word(tmp_path: Path):
-    """Opening a pull request is the App's alone. With a forge token the store has
-    nobody to tell, and the pusher thread must not die finding that out."""
+def test_a_parked_branch_a_forge_token_cannot_announce_is_left_without_dying(tmp_path: Path):
+    """A forge token opens a parked branch's pull request on its remote's host
+    (`ForgeToken.offer_pull_request`, for a laptop's openproj). A remote that
+    names no repository it could open one on, a `file://` one here, is a
+    refusal like any other announcement's: logged, and the pusher thread must
+    not die finding that out."""
+    import pygit2
+
     from openproj.forge import ForgeToken
     from openproj.store import Store
 
     repo = _bare(tmp_path)
-    store = Store(repo, remote=f"file://{tmp_path}/remote.git", credentials=ForgeToken("j", "t"))
-    store._parked_reasons["f" * 40] = ["refused"]
+    made = pygit2.Repository(str(repo))
+    author = pygit2.Signature("ann", "ann@example.invalid")
+    tree = made.TreeBuilder().write()
+    made.create_commit("refs/heads/main", author, author, "a parked change", tree, [])
+    remote = f"file://{tmp_path}/remote.git"
+    store = Store(repo, remote=remote, credentials=ForgeToken("j", "t", remote))
+    parked = store.head()
+    store._parked_reasons[parked] = ["refused"]
 
-    store._offer_pull_requests(store._repo, ["f" * 40])
+    store._offer_pull_requests(store._repo, [parked])
 
-    assert "f" * 40 not in store._parked_reasons, "a settled branch would be offered again"
+    assert parked not in store._parked_reasons, "a settled branch would be offered again"
     store.close()

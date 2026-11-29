@@ -509,3 +509,53 @@ def test_the_record_page_settles_a_clashed_edit_with_the_sides_chosen(pages):
     }
     assert KEY not in answer["stored"], "the settled edit is still kept"
     assert got["reloads"] == 1
+
+
+def test_the_record_page_settles_a_commit_a_laptop_parked(pages):
+    """On a laptop's server the same panel settles a commit the pusher parked on a
+    stranded branch: "yours" is what the server read out of it, the save goes
+    against the tip, and the parked commit is then marked settled so its branch
+    goes from the remote."""
+    sha = "a" * 40
+    parked = {"json": [{"sha": sha, "branch": f"openproj/stranded-{sha}", "records": [TASK]}]}
+    found = {
+        "head": "h" * 40,
+        "gone": False,
+        "fields": [{"key": "owner", "was": "ann", "stored": "bo", "yours": "cy"}],
+        "lines": [],
+        "body": None,
+        "yours_fields": {"owner": "cy", "priority": "low"},
+        "yours_body": None,
+    }
+    answer = drive(
+        pages["detail"],
+        """
+(async () => {
+  const panel = document.getElementById('resolve');
+  for (let i = 0; i < 2000 && !panel.querySelector('form'); i++) await Promise.resolve();
+  const heading = panel.querySelector('h2').textContent;
+  for (const radio of panel.querySelectorAll('input[type=radio]')) {
+    if (radio.value === 'yours') radio.checked = true;
+  }
+  await panel.querySelector('form').onsubmit({preventDefault() {}});
+  return {heading, reloads: __reloads()};
+})()
+""",
+        me={"auth": "local", "login": "ann", "member": True, "hosted": "", "team_version": None},
+        parked=parked["json"],
+        replies=[{"json": found}, LANDED, {"json": {"settled": sha}}],
+    )
+    got = answer["value"]
+
+    assert got["heading"] == f"A change made on this laptop was parked on openproj/stranded-{sha}"
+    asked = [c for c in answer["calls"] if "/api/clashes/" in c["url"]]
+    assert json.loads(asked[0]["body"]) == {"parked": sha, "keep": {}}
+    saved = patches(answer)
+    assert json.loads(saved[0]["body"]) == {
+        "base_commit": "h" * 40,
+        "fields": {"owner": "cy", "priority": "low"},
+        "body": None,
+    }
+    settled = [c for c in answer["calls"] if c["url"].endswith("/settled")]
+    assert [c["url"] for c in settled] == [f"/api/parked/{sha}/settled"]
+    assert got["reloads"] == 1

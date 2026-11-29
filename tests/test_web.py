@@ -5949,6 +5949,9 @@ def test_every_write_route_refuses_in_words_while_the_plan_is_forked(forked: For
         # document; it reads the store at two commits and writes nothing, so
         # the save it leads to is the PATCH above, which is driven.
         ("POST", "/api/clashes/{record_id}"),
+        # Marks a parked commit settled, which the pusher answers by deleting a
+        # branch on the remote; no commit is made and no store write is opened.
+        ("POST", "/api/parked/{sha}/settled"),
     }
     answers = wedged_writes(forked.client, forked.note)
     driven = {
