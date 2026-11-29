@@ -795,7 +795,12 @@ def test_a_served_table_for_a_reader_offers_no_editor_and_still_reads(
     records, config, _ = load_repo(seed_root)
     index = build_index(records, config, date(2026, 8, 17))
     page = render_table(index, ROUTES, base_commit="deadbee")
-    body = script(page)
+    # Without the shell's sender of edits kept in this browser, which is on every
+    # live page and a reader's on purpose: a session that lapsed during a long
+    # drop renders this page, and it is where the kept edits ask for a sign-in.
+    # It sends what the browser already holds and draws nothing to write with.
+    body = script(re.sub(r'<script id="outbox-send">.*?</script>', "", page, flags=re.S))
+    assert '<script id="outbox-send">' in page
 
     # No door in: not the grid claim, not the gate panel, not the combobox, not
     # the commit an editor would save against, not the row that creates one.

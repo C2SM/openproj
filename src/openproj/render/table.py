@@ -1127,6 +1127,12 @@ function landingMark(id) {
     return ` <span class="stranded" role="img"` +
       ` aria-label="${esc(said)}" title="${esc(said)}"></span>`;
   }
+  // Before the unlanded mark: an edit kept in this browser is further from the
+  // plan than one that is on the server and not on GitHub yet.
+  if (KEPT.has(id)) {
+    const said = 'Kept in this browser — sent when the network is back.';
+    return ` <span class="kept" role="img" aria-label="${said}" title="${said}"></span>`;
+  }
   for (const held of UNLANDED.values()) {
     if (held !== id) continue;
     const said = 'Saved here — not on GitHub yet.';
@@ -1704,6 +1710,13 @@ let MOVING = null;
 // simply stay empty.
 const UNLANDED = new Map();
 const STRANDED = new Map();
+// And the rows with an edit kept in this browser for want of a network (`OUTBOX`,
+// the shell). Read off the store here rather than per row, because `landingMark`
+// runs for every row on every draw and the store is one JSON parse.
+let KEPT = new Set(Object.keys(OUTBOX.all()));
+const keptChanged = () => { KEPT = new Set(Object.keys(OUTBOX.all())); };
+addEventListener('openproj:outbox', keptChanged);
+addEventListener('storage', event => { if (event.key === OUTBOX_KEY) keptChanged(); });
 
 // Which fields a row's own kind does not read. `_row` already withholds their
 // VALUES, so the cells were empty; what they still carried was an editor. A
@@ -2328,6 +2341,20 @@ async function saveCell(cell, value, extra) {
     // every key whose stored value already equals the one being sent, so a save
     // that did land merges with itself and answers 200.
     //
+    // **Unless the network is what went**: then the edit is kept in this browser
+    // and sent for it when the network is back (`OUTBOX`, the shell), and the row
+    // goes on showing the value with a mark saying where it is. The "edit it
+    // again" below is the same resend done by hand.
+    // Named before the row takes the edit, which may be its title.
+    const id = cell.dataset.record;
+    const name = titleOf(id);
+    if (!landed && OUTBOX.lost(error)
+        && OUTBOX.keep(id, name, BASE.value, sending, null)) {
+      Object.assign(DATA.rows[id], sending);
+      draw();
+      announce(`${name}: ${field} ${OUTBOX.said}.`);
+      return;
+    }
     // The row by title, like every other sentence this table says about one: the
     // cell is still on screen with the value in it, and "Edit it again" is an
     // instruction about that row and not about a file.
@@ -3475,6 +3502,24 @@ addEventListener('openproj:landed', event => {
 // project walked up the tree. The route hands back the very payload the page was
 // rendered with, so the table after a write is built exactly like the table
 // before it.
+// A kept edit was sent. The row already shows the value; what is stale is what
+// the server derives from it, so the rows are read again, the same re-read a
+// save that changes a date does — and not over an open editor, for the landing
+// poll's reason below.
+addEventListener('openproj:sent', async event => {
+  const {id, answer} = event.detail;
+  if (!DATA.rows[id]) return;
+  markSaved(answer, id);
+  if (WRITING || CREATING || tbody.querySelector('td input, td select')) return;
+  // The mark first, from what is already here: the row's value is the one sent,
+  // so nothing about it waits on the re-read below.
+  draw();
+  try {
+    if (await refreshRows()) await refreshProblems();
+  } catch (error) { /* the landing poll reads them again */ }
+  draw();
+});
+
 async function refreshRows() {
   // Which marks this read may clear: the ones that existed when it was ASKED.
   // A save that answers while the request is in the air is not in the
@@ -4804,11 +4849,15 @@ td .sev-mark { margin-left: .25rem; }
    tests/cascade.py against the served page. The one resolution inside the pair
    is deliberate: `.stranded`'s colour ties `.unlanded, .stranded` at (0,1,0)
    and wins on ORDER, so it must stay below the shared rule. */
-.unlanded, .stranded {
+.unlanded, .stranded, .kept {
   display: inline-block; width: 7px; height: 7px; margin-left: .3rem;
   border: 1px solid var(--muted); border-radius: 50%; cursor: help;
 }
 .stranded { border-color: var(--sev-blocker); background: var(--sev-blocker); }
+/* Kept in this browser: hollow like `.unlanded`, since nothing is wrong yet, in
+   the warning colour the corner's pill wears, since it is not in the plan at all.
+   Below the shared rule for `.stranded`'s reason: a tie at (0,1,0) won on order. */
+.kept { border-color: var(--sev-warn); }
 /* And the column keeps a floor the smaller face took away. It is as wide as its
    widest id and nothing more — that is the fit — so a font a step smaller made
    it 114px, and the draft row lives in this column: three mark buttons and a
@@ -5275,10 +5324,10 @@ tr.draft > td.draft-none {
      back last on the line while it holds one, with the id and the grip still
      folded. (1,2,3) over the mechanism's (0,1,4) and the column's floor at
      (1,1,1). */
-  #rows > tbody > tr > td[data-col="id"]:has(.unlanded, .stranded) {
+  #rows > tbody > tr > td[data-col="id"]:has(.unlanded, .stranded, .kept) {
     display: block; order: 4; min-width: 0;
   }
-  #rows > tbody > tr > td[data-col="id"] > :not(.unlanded, .stranded) { display: none; }
+  #rows > tbody > tr > td[data-col="id"] > :not(.unlanded, .stranded, .kept) { display: none; }
   /* The tree's indent moves from the title cell to the card, so the line under
      the title starts where the title does. (1,1,2) over the mechanism's own
      padding at (0,2,3). */

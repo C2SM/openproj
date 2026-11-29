@@ -2876,6 +2876,99 @@ function savedHere(fields) {
   if (VIEW === 'view') freshen();
 }
 
+// What a save that landed does to this page, whether it was answered at once
+// or sent later from the shell's `OUTBOX`. One copy, because the two must agree
+// about the base, the baseline and the draft, or the save after a kept one
+// collides with it.
+function settle(answer, fields, body) {
+  const committed = answer.commit;
+  const box = document.getElementById('conflict');
+  // A save that landed from this page answers a kept edit the shell could not
+  // send: the list under the pill says so, and this is where it comes true.
+  const held = OUTBOX.all()[FORM.dataset.id];
+  if (held && held.state !== 'waiting') OUTBOX.forget(FORM.dataset.id);
+  // **In place only when this page already holds what was committed**, and
+  // there are two ways it may not. A MERGE wrote somebody else's paragraph
+  // into the file beside ours, and it is not in the box: taking what was sent
+  // as the baseline would make the next save, against this very commit,
+  // write the box verbatim and take their paragraph out without a conflict.
+  // And a page that has been in a ROOM keeps a document of its own under the
+  // box, which this commit went round; on the next reconnect the room adds
+  // HEAD to a document that already holds the same lines, and commits both
+  // copies. Both are what the reload was quietly curing, so both still reload
+  // — into the view and onto the line, which is what `keepView` is for.
+  if (answer.outcome === 'merged' || COEDIT.joined()) {
+    // A keystroke made while this was in the air goes across as a draft on
+    // the base it was typed on, so saving it merges it with what landed
+    // instead of writing over the paragraph that did.
+    if (SURFACE.text() === (body === null ? ORIGINAL_BODY : body)) forgetDraft();
+    else writeDraft();
+    keepView();
+    location.reload();
+    return;
+  }
+  // Where you are, and no reload: see `STALE` in `_VIEWS`. The base and the
+  // body move together, as `BASELINE`'s comment requires, and the body is the
+  // one this request SENT — a keystroke made while it was in the air is not
+  // committed, and the counter has to go on saying so.
+  BASE.value = committed;
+  BASELINE = committed;
+  if (body !== null) ORIGINAL_BODY = body;
+  // And a draft of that keystroke is rewritten on the new base, or restoring
+  // it later would say somebody else had changed the record — this person did.
+  if (SURFACE.text() === ORIGINAL_BODY) forgetDraft();
+  else writeDraft();
+  box.hidden = true;
+  savedHere(fields);
+  announce('saved');
+}
+
+// What this page kept in the shell's `OUTBOX`, so that the send can tell an
+// edit this page holds from one kept by another tab or before a reload. Only the
+// first may settle in place: `savedHere` makes what was sent the baseline, and
+// over a form that never showed those values the next Save would send the old
+// ones back as a change.
+const KEPT_HERE = {fields: new Set(), body: false};
+
+// By the title the plan holds, not the one being typed: the list under the pill
+// names records the way every other page does.
+function recordName() {
+  try {
+    return JSON.parse(ORIGINAL.title) || FORM.dataset.id;
+  } catch (error) {
+    return FORM.dataset.id;
+  }
+}
+
+addEventListener('openproj:sent', event => {
+  const {id, answer, entry} = event.detail;
+  if (CREATING || id !== FORM.dataset.id) return;
+  const ours = BASE.value === entry.base
+    && Object.keys(entry.fields).every(name => KEPT_HERE.fields.has(name))
+    && (entry.body === null || KEPT_HERE.body);
+  KEPT_HERE.fields.clear();
+  KEPT_HERE.body = false;
+  if (ours) {
+    settle(answer, entry.fields, entry.body);
+    return;
+  }
+  // Not this page's to settle, and never a reload over unsaved work. A page
+  // opened again while the edit waited holds it as a restored draft, which is
+  // the sent body exactly and is not unsaved work any more.
+  let onlyTheSent = false;
+  try {
+    onlyTheSent = !Object.keys(changed()).length && SURFACE.text() === entry.body;
+  } catch (error) { /* a field that does not read is unsaved work */ }
+  if (!window.unsaved() || onlyTheSent) {
+    forgetDraft();
+    keepView();
+    location.reload();
+    return;
+  }
+  announce('An edit to this record kept in this browser was just sent. '
+           + 'Save or discard what is here, then reload to see it.');
+});
+
 async function save() {
   // One button, two verbs: a record that exists is PATCHed with what changed;
   // a record that does not exist yet is POSTed whole. The branch is the entire
@@ -2943,40 +3036,7 @@ async function save() {
     }
     if (!response.ok) { announce(refusal(answer, response.status)); return; }
     committed = answer.commit;
-    // **In place only when this page already holds what was committed**, and
-    // there are two ways it may not. A MERGE wrote somebody else's paragraph
-    // into the file beside ours, and it is not in the box: taking what was sent
-    // as the baseline would make the next save, against this very commit,
-    // write the box verbatim and take their paragraph out without a conflict.
-    // And a page that has been in a ROOM keeps a document of its own under the
-    // box, which this commit went round; on the next reconnect the room adds
-    // HEAD to a document that already holds the same lines, and commits both
-    // copies. Both are what the reload was quietly curing, so both still reload
-    // — into the view and onto the line, which is what `keepView` is for.
-    if (answer.outcome === 'merged' || COEDIT.joined()) {
-      // A keystroke made while this was in the air goes across as a draft on
-      // the base it was typed on, so saving it merges it with what landed
-      // instead of writing over the paragraph that did.
-      if (SURFACE.text() === (body === null ? ORIGINAL_BODY : body)) forgetDraft();
-      else writeDraft();
-      keepView();
-      location.reload();
-      return;
-    }
-    // Where you are, and no reload: see `STALE` in `_VIEWS`. The base and the
-    // body move together, as `BASELINE`'s comment requires, and the body is the
-    // one this request SENT — a keystroke made while it was in the air is not
-    // committed, and the counter has to go on saying so.
-    BASE.value = committed;
-    BASELINE = committed;
-    if (body !== null) ORIGINAL_BODY = body;
-    // And a draft of that keystroke is rewritten on the new base, or restoring
-    // it later would say somebody else had changed the record — this person did.
-    if (SURFACE.text() === ORIGINAL_BODY) forgetDraft();
-    else writeDraft();
-    box.hidden = true;
-    savedHere(fields);
-    announce('saved');
+    settle(answer, fields, body);
   } catch (error) {
     // The same missing `catch` as the uploader's, and worse, because this is the
     // path everybody walks. `announce('saving…')` above puts a word in the live
@@ -2993,6 +3053,19 @@ async function save() {
     // value already equals the one being sent, and `_merge_body` does the same
     // with the prose, so a save that did land merges with itself and answers 200.
     // It is NOT refused, and this sentence used to promise that it would be.
+    //
+    // **Unless the network is what went.** Then the same edit is kept in this
+    // browser and sent for you when it is back (`OUTBOX`, the shell), which is
+    // the press-again above done by the page instead of by a person in a tunnel.
+    // The draft goes on holding the body, so the box survives a reload either way.
+    if (committed === null && OUTBOX.lost(error)
+        && OUTBOX.keep(FORM.dataset.id, recordName(), BASE.value, fields, body)) {
+      for (const name of Object.keys(fields)) KEPT_HERE.fields.add(name);
+      if (body !== null) KEPT_HERE.body = true;
+      writeDraft();
+      announce(`not saved yet — ${OUTBOX.said}.`);
+      return;
+    }
     announce(`not saved — ${error.message}. Press Save again: it sends the same `
              + 'edit against the same base, so a save that did land is not '
              + 'written twice.');

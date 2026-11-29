@@ -941,13 +941,14 @@ def test_a_write_from_the_cycle_page_is_not_reported_back_as_somebody_else_s(
     the request that made it."""
     page = client.get("/cycle/37").text
 
-    assert page.count("dispatchEvent(new Event('openproj:writing'));") == 4, (
+    assert page.count("dispatchEvent(new Event('openproj:writing'));") == 5, (
         "the cycle record, each record in the batch, and the asset upload and the "
         "drawing save the shared editor helpers carry onto this page — the source "
         "for both of the latter two ships here whether or not this page ever wires "
-        "`attachDrawing` to a surface"
+        "`attachDrawing` to a surface — and the shell's sender of edits kept in "
+        "this browser while the network was away"
     )
-    assert page.count("dispatchEvent(new CustomEvent('openproj:wrote'") == 4
+    assert page.count("dispatchEvent(new CustomEvent('openproj:wrote'") == 5
     assert "window.SHOWING = ['cycle-' + NUMBER]" in page, (
         "so a write that lands here reads as landing here"
     )
@@ -8638,9 +8639,12 @@ def test_a_connection_that_drops_leaves_no_placeholder_and_no_sentence_that_is_s
     assert "saving" not in got["saving"]["said"], (
         f"the live region is still saying the save is happening: {got['saving']['said']!r}"
     )
-    assert "not saved" in got["saving"]["said"] and ("Press Save again" in got["saving"]["said"]), (
-        got["saving"]["said"]
-    )
+    # A rejected fetch is a network that went, so the edit is kept in this
+    # browser and sent when it is back (`OUTBOX`, design/offline.md) rather than
+    # left for the person to press again.
+    assert "not saved yet" in got["saving"]["said"] and (
+        "kept in this browser" in got["saving"]["said"]
+    ), got["saving"]["said"]
     assert got["saving"]["enabled"], "the way out of a dropped connection is the same button"
 
 
