@@ -4335,22 +4335,51 @@ def create_app(
     def parked() -> JSONResponse:
         """Every commit this server parked on a stranded branch and has not seen
         settled, with the records each changed: what the record page's resolve
-        panel and a laptop's corner read (design/offline.md)."""
-        return JSONResponse(
-            [
+        panel and a laptop's corner read (design/offline.md).
+
+        A drawing is nobody's file, so a parked redraw is listed under every
+        record whose body draws it, which is where it is seen and settled.
+        `stored` is the blob the redraw has to name to win, None once the
+        drawing is gone from the plan."""
+        commit, index, _ = plan_now()
+        entries = []
+        for sha, branch in store.parked_branches():
+            paths = store.parked_paths(sha)
+            records = {Path(path).stem.split("--", 1)[0] for path in paths if path.endswith(".md")}
+            drawings = [
+                path
+                for path in paths
+                if path.startswith(f"{DRAWING_DIR}/") and path.endswith(DRAWING_SUFFIX)
+            ]
+            for record_id, record in index.records.items():
+                text = record.body + (record.slide.body if record.slide else "")
+                if any(path in text for path in drawings):
+                    records.add(record_id)
+            entries.append(
                 {
                     "sha": sha,
                     "branch": branch,
-                    "records": sorted(
-                        {
-                            Path(path).stem.split("--", 1)[0]
-                            for path in store.parked_paths(sha)
-                            if path.endswith(".md")
-                        }
-                    ),
+                    "records": sorted(records),
+                    "drawings": [
+                        {"id": Path(path).stem, "stored": store.blob_id(commit, path)}
+                        for path in drawings
+                    ],
                 }
-                for sha, branch in store.parked_branches()
-            ]
+            )
+        return JSONResponse(entries)
+
+    @app.get("/api/parked/{sha}/drawings/{name}")
+    def parked_drawing(sha: str, name: str) -> Response:
+        """The drawing as a parked commit left it, beside the stored one on the
+        record page. Only a path that commit changed, so this reads no other
+        commit and no other file."""
+        path = _drawing_path(name)
+        data = store.read_asset(sha, path) if path in store.parked_paths(sha) else None
+        if data is None:
+            raise HTTPException(404, "no such parked drawing")
+        # A sha and a path name these bytes for good
+        return Response(
+            data, media_type="image/png", headers={"cache-control": "private, max-age=86400"}
         )
 
     @app.post("/api/parked/{sha}/settled")

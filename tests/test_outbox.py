@@ -559,3 +559,82 @@ def test_the_record_page_settles_a_commit_a_laptop_parked(pages):
     settled = [c for c in answer["calls"] if c["url"].endswith("/settled")]
     assert [c["url"] for c in settled] == [f"/api/parked/{sha}/settled"]
     assert got["reloads"] == 1
+
+
+def test_the_record_page_settles_a_drawing_a_laptop_parked(pages):
+    """A parked redraw is listed under the record that draws it. Its two sides are
+    shown as pictures, and "yours" is put back through the drawing's own save,
+    naming the stored blob, before the parked commit is settled."""
+    sha = "d" * 40
+    parked = [
+        {
+            "sha": sha,
+            "branch": f"openproj/stranded-{sha}",
+            "records": [TASK],
+            "drawings": [{"id": "draw-a1b2c3", "stored": "e" * 40}],
+        }
+    ]
+    answer = drive(
+        pages["detail"],
+        """
+(async () => {
+  const panel = document.getElementById('resolve');
+  for (let i = 0; i < 2000 && !panel.querySelector('form'); i++) await Promise.resolve();
+  const heading = panel.querySelector('h2').textContent;
+  const pictures = [...panel.querySelectorAll('img')].map(img => img.getAttribute('src'));
+  for (const radio of panel.querySelectorAll('input[type=radio]')) {
+    if (radio.value === 'yours') radio.checked = true;
+  }
+  await panel.querySelector('form').onsubmit({preventDefault() {}});
+  return {heading, pictures, reloads: __reloads()};
+})()
+""",
+        me={"auth": "local", "login": "ann", "member": True, "hosted": "", "team_version": None},
+        parked=parked,
+        replies=[{"text": "PNG-MINE"}, LANDED, {"json": {"settled": sha}}],
+    )
+    got = answer["value"]
+
+    branch = f"openproj/stranded-{sha}"
+    assert got["heading"] == f"A drawing changed on this laptop was parked on {branch}"
+    mine = f"/api/parked/{sha}/drawings/draw-a1b2c3.png"
+    assert got["pictures"] == ["/drawings/draw-a1b2c3.png", mine]
+    assert not [c for c in answer["calls"] if "/api/clashes/" in c["url"]], "a PNG has no clashes"
+    put = [c for c in answer["calls"] if c["method"] == "PUT"]
+    assert [(c["url"], c["body"]) for c in put] == [("/api/drawing/draw-a1b2c3", "PNG-MINE")]
+    settled = [c["url"] for c in answer["calls"] if c["url"].endswith("/settled")]
+    assert settled == [f"/api/parked/{sha}/settled"]
+    assert got["reloads"] == 1
+
+
+def test_keeping_the_stored_drawing_only_settles_the_parked_commit(pages):
+    sha = "d" * 40
+    parked = [
+        {
+            "sha": sha,
+            "branch": f"openproj/stranded-{sha}",
+            "records": [TASK],
+            "drawings": [{"id": "draw-a1b2c3", "stored": "e" * 40}],
+        }
+    ]
+    answer = drive(
+        pages["detail"],
+        """
+(async () => {
+  const panel = document.getElementById('resolve');
+  for (let i = 0; i < 2000 && !panel.querySelector('form'); i++) await Promise.resolve();
+  for (const radio of panel.querySelectorAll('input[type=radio]')) {
+    if (radio.value === 'stored') radio.checked = true;
+  }
+  await panel.querySelector('form').onsubmit({preventDefault() {}});
+  return __reloads();
+})()
+""",
+        me={"auth": "local", "login": "ann", "member": True, "hosted": "", "team_version": None},
+        parked=parked,
+        replies=[{"json": {"settled": sha}}],
+    )
+
+    writes = [(c["method"], c["url"]) for c in answer["calls"] if c["method"] != "GET"]
+    assert writes == [("POST", f"/api/parked/{sha}/settled")]
+    assert answer["value"] == 1

@@ -2978,8 +2978,14 @@ function sideChoice(group, index, stored, yours, block) {
     radio.setAttribute('name', `resolve-${index}`);
     radio.setAttribute('value', side);
     radio.required = true;
-    const shown = document.createElement(block ? 'pre' : 'span');
-    shown.textContent = text;
+    // A drawing is shown, not quoted: `block` 'image' makes `text` its address.
+    const shown = document.createElement(block === 'image' ? 'img' : block ? 'pre' : 'span');
+    if (block === 'image') {
+      shown.setAttribute('src', text);
+      shown.setAttribute('alt', side === 'stored' ? 'The stored drawing' : 'Your drawing');
+    } else {
+      shown.textContent = text;
+    }
     label.append(radio, ` ${said}: `, shown);
     set.append(label);
   }
@@ -3018,7 +3024,8 @@ async function parkedHere(id) {
     if (!response.ok) return null;
     const all = await response.json();
     const found = (Array.isArray(all) ? all : []).find(one => (one.records || []).includes(id));
-    return found ? {parked: found.sha, branch: found.branch, state: 'parked'} : null;
+    return found ? {parked: found.sha, branch: found.branch, state: 'parked',
+                    drawings: found.drawings || []} : null;
   } catch (error) {
     return null;
   }
@@ -3031,6 +3038,11 @@ async function resolveKept() {
   if (!entry || entry.state === 'waiting') entry = await parkedHere(id);
   if (!entry) {
     RESOLVE.hidden = true;
+    return;
+  }
+  // A redraw is committed alone, so a parked one has no record fields to ask about
+  if (entry.parked && entry.drawings && entry.drawings.length) {
+    resolveDrawings(entry);
     return;
   }
   const found = await askClashes(entry);
@@ -3157,6 +3169,88 @@ async function resolveKept() {
   };
   RESOLVE.append(form);
 }
+// A redraw this laptop parked because the drawing changed on the remote first.
+// Two PNGs have no lines to merge, so it is one or the other, and "yours" goes
+// in through the drawing's own save, naming the stored blob it replaces.
+function resolveDrawings(entry) {
+  const head = document.createElement('h2');
+  head.id = 'resolve-head';
+  head.textContent = `A drawing changed on this laptop was parked on ${entry.branch}`;
+  const said = document.createElement('p');
+  const form = document.createElement('form');
+  const go = document.createElement('button');
+  go.type = 'submit';
+  go.textContent = 'Save my choices';
+  RESOLVE.replaceChildren(head, said);
+  RESOLVE.hidden = false;
+  const kept = entry.drawings.filter(one => one.stored);
+  if (!kept.length) {
+    said.textContent = 'This drawing was deleted after you changed it, so there is '
+      + 'nothing to put your version on. Restore it in git if it should not have gone.';
+    go.type = 'button';
+    go.textContent = 'Discard my drawing';
+    go.onclick = async () => {
+      await settleParked(entry.parked);
+      RESOLVE.hidden = true;
+      announce('Your parked drawing was discarded.');
+    };
+    RESOLVE.append(go);
+    return;
+  }
+  said.textContent = 'Somebody changed the same drawing first. Keep one of the two; '
+    + 'the other is gone once you save.';
+  const yours = one => `/api/parked/${encodeURIComponent(entry.parked)}/drawings/`
+    + `${encodeURIComponent(one.id)}.png`;
+  kept.forEach((one, index) => {
+    form.append(sideChoice(`Drawing ${one.id}`, `d${index}`,
+                           `/drawings/${encodeURIComponent(one.id)}.png`, yours(one), 'image'));
+  });
+  form.append(go);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const picks = kept.map((one, index) => [...form.querySelectorAll(
+      `input[name="resolve-d${index}"]`)].find(radio => radio.checked));
+    if (picks.some(pick => !pick)) {
+      said.textContent = 'Choose a side for every drawing first.';
+      return;
+    }
+    go.disabled = true;
+    dispatchEvent(new Event('openproj:writing'));
+    let committed = null;
+    try {
+      for (const [index, one] of kept.entries()) {
+        if (picks[index].value !== 'yours') continue;
+        const mine = await fetch(yours(one));
+        if (!mine.ok) throw new Error('your drawing could not be read back');
+        const response = await fetch(`/api/drawing/${encodeURIComponent(one.id)}`, {
+          method: 'PUT',
+          headers: {'content-type': 'image/png', 'if-match': `"${one.stored}"`},
+          body: await mine.blob(),
+        });
+        const answer = await answerOf(response);
+        if (!response.ok) {
+          // Redrawn again while the panel was open: offered again from the new one
+          announce(refusal(answer, response.status));
+          go.disabled = false;
+          if (response.status === 409) resolveKept();
+          return;
+        }
+        committed = answer.commit;
+      }
+      await settleParked(entry.parked);
+      keepView();
+      location.reload();
+    } catch (error) {
+      said.textContent = `Not saved — ${error.message}. Your choices are still here; `
+        + 'press Save my choices again.';
+      go.disabled = false;
+    } finally {
+      dispatchEvent(new CustomEvent('openproj:wrote', {detail: committed}));
+    }
+  };
+  RESOLVE.append(form);
+}
+
 // The parked commit is settled: its branch goes from the remote on the pusher's
 // next pass, which on GitHub closes its pull request too. Announced like a
 // write, because it is one on the remote's side.
