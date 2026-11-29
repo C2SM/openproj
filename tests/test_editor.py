@@ -3166,14 +3166,23 @@ def test_a_draft_at_load_forces_a_session_and_the_room_refusal_still_fires(
     room refusal. Restore-before-connect is the ordering that keeps the
     refusal alive: the surface holds the draft when the room is joined, so
     `welcomed` sees two histories and refuses to guess.
+
+    The draft is written on the commit the page renders. One written on any
+    other commit does not join the room at all, because the room would save it
+    against its own base and revert whatever landed in between (plan-d,
+    `73c25a2`; `test_a_draft_against_a_plan_that_moved_in_git_is_merged_and_not_
+    written_over_it` in `tests/test_coedit.py`). The refusal here is for the
+    other way two histories meet: the plan has not moved, the room has.
     """
     key = f"openproj:draft:2:{TASK}"
-    draft = {"base": "1" * 40, "text": "Größer als geplant — ein Entwurf №8\n"}
+    rendered = client.get(f"/detail/{TASK}{PLAIN}").text
+    drafted_on = re.search(r'name="base_commit" value="([0-9a-f]{40})"', rendered).group(1)
+    draft = {"base": drafted_on, "text": "Größer als geplant — ein Entwurf №8\n"}
     seed = (
         f"try {{ localStorage.setItem({json.dumps(key)}, "
         f"{json.dumps(json.dumps(draft))}); }} catch (e) {{}}"
     )
-    page = _before_the_page_runs(client.get(f"/detail/{TASK}{PLAIN}").text, seed)
+    page = _before_the_page_runs(rendered, seed)
     page = page.replace("<head>", "<head><script>" + _SOCKETS + _STUB_PREVIEW + "</script>", 1)
 
     got = measured_in(
