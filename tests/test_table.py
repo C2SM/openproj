@@ -6565,20 +6565,21 @@ def test_a_drop_on_a_dead_connection_takes_its_own_sentence_back_down(page: str,
     assert "…" not in got["said"], (
         f"the page is still saying the move is happening: {got['said']!r}"
     )
-    # The row named as it is drawn, and the error's own words after the dash.
-    # `TASK in said` passed just as well over `task-c00001 was not moved`, which
-    # is the sentence this branch stopped writing.
-    assert got["said"].startswith(f"{TASK_TITLE} was not moved — "), got["said"]
+    # The row named as it is drawn. Since design/offline.md the move the network
+    # lost is kept in this browser and sent when it is back, so the sentence says
+    # that rather than asking for the drag again.
+    assert got["said"] == (
+        f"{TASK_TITLE}: kept in this browser, and sent when the network is back."
+    ), got["said"]
     assert TASK not in got["said"], (
         f"the row's filename is not what the sentence is about: {got['said']!r}"
-    )
-    assert "Drag it again" in got["said"], (
-        f"and it does not say what to do about it: {got['said']!r}"
     )
     assert got["waiting"] is None and got["dimmed"] is False, (
         "the row is still drawn as though the write were in the air"
     )
-    assert got["parent"] == PITCH, f"the row moved on a write that never landed: {got['parent']!r}"
+    # Where it was dropped, because the move is kept and the tree is drawn from
+    # `parent`; it was left where it started while the drop said "not moved".
+    assert got["parent"] == PROJECT, f"the kept move is not drawn: {got['parent']!r}"
 
 
 # Drag a column wider, which is what ends the automatic fit, then resize the
