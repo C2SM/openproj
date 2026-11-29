@@ -1,4 +1,4 @@
-"""`openproj` — init, check, new, rekind, render, serve, schedule and demo, on a plan repository.
+"""`openproj` — init, check, new, rekind, render, serve, offline, schedule and demo, on a plan.
 
 The CLI can do everything the web view can. That is deliberate: if the service is
 down, being upgraded, or never comes back, the plan is still readable, still
@@ -38,6 +38,7 @@ import time
 from datetime import date
 from pathlib import Path
 from typing import get_args, get_origin
+from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML
 
@@ -253,6 +254,41 @@ def _parser() -> argparse.ArgumentParser:
     # listening to the network.
     serve.add_argument("--host", default=os.environ.get("OPENPROJ_HOST", "127.0.0.1"))
     serve.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
+
+    offline = commands.add_parser(
+        "offline", help="keep a copy of a plan on this laptop, to work on without a network"
+    )
+    what = offline.add_subparsers(dest="offline_command", required=True)
+    setup = what.add_parser(
+        "setup",
+        help="clone the plan, store the push token, and run a local server as a service",
+    )
+    setup.add_argument("--plan", required=True, help="the plan repository's https URL")
+    setup.add_argument(
+        "--as",
+        dest="local_login",
+        required=True,
+        metavar="LOGIN",
+        help="your login in the plan; every commit made offline is authored as it",
+    )
+    setup.add_argument(
+        "--user",
+        default=os.environ.get("OPENPROJ_REMOTE_USER"),
+        help="the account the token belongs to: required for a Forgejo or Gitea token, "
+        "any name for a GitHub one (default: OPENPROJ_REMOTE_USER)",
+    )
+    setup.add_argument("--port", type=int, default=None, help="default: 8765")
+    setup.add_argument(
+        "--hosted",
+        default=None,
+        help="the team's openproj, opened once with ?local=<port> so it offers the switch",
+    )
+    setup.add_argument("--name", default=None, help="default: the last part of --plan")
+    setup.add_argument(
+        "--no-service", action="store_true", help="write everything but install no service"
+    )
+    run = what.add_parser("run", help="run a plan's local server, as the service does")
+    run.add_argument("name", help="the name `offline setup` filed the plan under")
 
     demo = commands.add_parser("demo", help="serve the bundled demo corpus, offline")
     demo.add_argument(
@@ -1440,6 +1476,133 @@ def _schedule(repo: Path, as_json: bool, today: date | None) -> int:
     return 0
 
 
+def _offline_setup(args) -> int:
+    """`openproj offline setup`: a clone, an env file and a service (offline.py).
+
+    The token comes from OPENPROJ_REMOTE_TOKEN or from a prompt that does not
+    echo, never from an argument, for `_serve`'s reason: an argument is in `ps`
+    for every process on the machine and in shell history long after.
+    """
+    import getpass
+    import webbrowser
+
+    import pygit2
+
+    from . import offline
+    from .forge import ForgeToken
+
+    try:
+        url = offline.https_only(args.plan)
+        name = args.name or offline.name_of(url)
+        if not offline._NAME.match(name):
+            raise ValueError(f"{name!r} is not a name a plan can be filed under")
+    except ValueError as error:
+        print(f"refusing: {error}", file=sys.stderr)
+        return 2
+    host = (urlsplit(url).hostname or "").lower()
+    user = (args.user or "").strip() or ("x-access-token" if host == "github.com" else "")
+    if not user:
+        print(
+            f"refusing: a token for {host} is presented under its owner's name. Pass "
+            "--user with the account the token belongs to.",
+            file=sys.stderr,
+        )
+        return 2
+    token = os.environ.get("OPENPROJ_REMOTE_TOKEN", "").strip()
+    if not token and sys.stdin.isatty():
+        token = getpass.getpass(
+            f"A token that can push to {url} (fine-grained, this repository only, "
+            "contents and pull requests: read and write): "
+        ).strip()
+    if not token:
+        print(
+            "refusing: no token. Set OPENPROJ_REMOTE_TOKEN, or run this at a terminal "
+            "and paste one when asked.",
+            file=sys.stderr,
+        )
+        return 2
+    where = offline.places(name)
+    port = args.port or offline.PORT
+    if where.clone.exists():
+        try:
+            held = pygit2.Repository(str(where.clone))
+            origin = held.remotes["origin"].url if "origin" in held.remotes.names() else ""
+        except pygit2.GitError:
+            origin = ""
+        if origin != url:
+            print(
+                f"refusing: {where.clone} is already there and is not a clone of {url}. "
+                "Move it away, or pass --name to file this plan under another name.",
+                file=sys.stderr,
+            )
+            return 2
+        print(f"kept the clone already at {where.clone}")
+    else:
+        where.clone.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            pygit2.clone_repository(
+                url, str(where.clone), bare=True, callbacks=ForgeToken(user, token).callbacks()
+            )
+        except pygit2.GitError as error:
+            # The library's own sentence, which names the host and the refusal and
+            # never the token.
+            print(f"refusing: could not clone {url}: {error}", file=sys.stderr)
+            return 2
+        print(f"cloned {url} into {where.clone}")
+    settings = {
+        "OPENPROJ_AUTH": "local",
+        "OPENPROJ_AS": args.local_login,
+        "OPENPROJ_REPO": str(where.clone),
+        "OPENPROJ_REMOTE": url,
+        "OPENPROJ_REMOTE_USER": user,
+        "OPENPROJ_REMOTE_TOKEN": token,
+        "PORT": str(port),
+    }
+    if args.hosted:
+        settings["OPENPROJ_HOSTED_URL"] = args.hosted.rstrip("/")
+    offline.write_private(where.env, offline.env_text(settings))
+    print(f"wrote {where.env}, readable by you alone")
+    if args.no_service:
+        print(f"no service installed; start it with: openproj offline run {name}")
+    else:
+        print(f"installed {offline.install(name, where)}")
+    print(f"when the network goes, open http://127.0.0.1:{port}/")
+    if args.hosted:
+        # Opening the hosted page from here once is how it learns this laptop has
+        # a copy: it stores the port, and offers "Work offline" from then on.
+        target = f"{args.hosted.rstrip('/')}/?local={port}"
+        print(f"opening {target} so the team's openproj offers the switch")
+        webbrowser.open(target)
+    return 0
+
+
+def _offline_run(args) -> int:
+    """What the service runs: the env file `setup` wrote, then `serve`."""
+    from . import offline
+
+    try:
+        where = offline.places(args.name)
+        settings = offline.read_env(where.env)
+    except (OSError, ValueError) as error:
+        print(
+            f"refusing to start: no offline copy called {args.name!r} ({error}). "
+            "Run `openproj offline setup` first.",
+            file=sys.stderr,
+        )
+        return 2
+    os.environ.update(settings)
+    return _serve(
+        argparse.Namespace(
+            repo=Path(settings.get("OPENPROJ_REPO", str(where.clone))),
+            auth="local",
+            local_login=settings.get("OPENPROJ_AS"),
+            org=None,
+            host="127.0.0.1",
+            port=int(settings.get("PORT", offline.PORT)),
+        )
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         args = _parser().parse_args(argv)
@@ -1459,6 +1622,8 @@ def main(argv: list[str] | None = None) -> int:
         return _serve(args)
     if args.command == "demo":
         return _demo(args)
+    if args.command == "offline":
+        return _offline_setup(args) if args.offline_command == "setup" else _offline_run(args)
     return _schedule(args.repo, args.json, args.today)
 
 
