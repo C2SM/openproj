@@ -884,7 +884,11 @@ def test_nothing_on_the_cycle_page_is_written_until_save(client: TestClient):
     for handler in ("input.onblur", "box.onchange"):
         block = re.search(rf"{re.escape(handler)} = .*?\n  \}};", page, re.S).group(0)
         assert "fetch(" not in block, f"{handler} must stage, not write"
-    assert re.search(r"SAVE\.onclick = async \(\) => \{\s*if \(await flush\(false\)\)", page)
+    # `=== true`: a flush that only KEPT its changes in this browser answers
+    # 'kept', and must not reload a page the network may not give back.
+    assert re.search(
+        r"SAVE\.onclick = async \(\) => \{\s*if \(await flush\(false\) === true\)", page
+    )
 
 
 def test_a_cycle_has_a_box_for_what_came_up_at_the_betting_table(client: TestClient):
