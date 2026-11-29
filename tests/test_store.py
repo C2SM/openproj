@@ -96,14 +96,14 @@ def _write_tree(repo: pygit2.Repository, node: dict) -> pygit2.Oid:
         if isinstance(value, dict):
             builder.insert(name, _write_tree(repo, value), pygit2.enums.FileMode.TREE)
         else:
-            blob = repo.create_blob(value.encode("utf-8"))
+            blob = repo.create_blob(value if isinstance(value, bytes) else value.encode("utf-8"))
             builder.insert(name, blob, pygit2.enums.FileMode.BLOB)
     return builder.write()
 
 
 def commit_directly(
     repo_path: Path,
-    files: dict[str, str],
+    files: dict[str, str | bytes],
     message: str,
     author: str = "a human",
     when: int | None = None,

@@ -254,8 +254,11 @@ here.
   a failure it would be false exactly when a create's answer was lost and the
   record made.
 - **The ceiling follows `--auth local`**, as noted above.
-- **Not built: a parked drawing.** A PNG has no fields and no lines to choose
-  between, and keeping one side of it needs a panel of its own.
+- **A parked drawing is settled on the record that draws it.** A drawing is no
+  record's file, so `/api/parked` lists a parked redraw under every record whose
+  body draws it. The panel shows the stored PNG beside the parked one, and
+  keeping yours is the drawing's own save, naming the stored blob, so a third
+  redraw in the meantime is refused rather than overwritten.
 
 ## How it is tested
 
@@ -266,5 +269,8 @@ edits on both sides, the remote put back, and an assertion that they converge or
 that the clash is parked and then resolved on the laptop. Real Chrome for the
 pills. `drive.js` for the queue, firing `online` and serving 401 and 409 on the
 resend. And each fix deleted once to watch its test fail.
+
+As built, `tests/test_offline_roundtrip.py` is that test, twice: once for a
+record, where one edit converges and one parks, and once for a drawing.
 
 🤖 Written by an agent on behalf of @jcanton

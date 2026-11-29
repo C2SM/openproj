@@ -1841,6 +1841,9 @@ article.record:not(.editing) .req { display: none; }
 .resolve label { display: block; margin: .25rem 0; }
 .resolve pre { white-space: pre-wrap; margin: .2rem 0 0 1.4rem; max-height: 14rem;
                overflow: auto; background: var(--surface); padding: .3rem .5rem; }
+/* The two sides of a parked drawing, on the page's own ground as the editor draws it */
+.resolve img { display: block; max-width: min(100%, 28rem); margin: .2rem 0 0 1.4rem;
+               background: var(--surface); }
 /* Not a problem, and it must not read as one: a note about the shaping document
    sits at the weight of the muted text around it, below anything the validator
    actually refused. */

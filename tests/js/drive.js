@@ -757,6 +757,8 @@ async function run(html, expression, options) {
         try { resolve(JSON.parse(text)); } catch (error) { reject(error); }
       }),
       text: () => Promise.resolve(text),
+      // The body as the page would hand it on, e.g. a drawing to its PUT
+      blob: () => Promise.resolve(text),
     });
   }
 
