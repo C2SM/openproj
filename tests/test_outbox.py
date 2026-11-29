@@ -72,16 +72,28 @@ def drive(html: str, expression: str, **options) -> dict:
     return answer
 
 
+# The words in an element and everything under it. The shim keeps an element's
+# own text in `textContent` and does not gather its children's, which a browser
+# does, so the list under the pill is read the long way round.
+WORDS = """
+const words = node => [node.textContent || '', ...[...(node.children || [])].map(words)]
+  .join(' ');
+"""
+
 # Waits for the send the shell starts at load, then says what the corner shows.
-AFTER_THE_SEND = """
-(async () => {
+AFTER_THE_SEND = (
+    """
+(async () => {"""
+    + WORDS
+    + """
   await (outboxSending || Promise.resolve());
   const pill = document.getElementById('outbox');
   return {hidden: pill.hidden, said: document.getElementById('outboxgo').textContent,
           state: pill.dataset.state || '',
-          list: document.getElementById('outboxlist').textContent};
+          list: words(document.getElementById('outboxlist'))};
 })()
 """
+)
 
 
 def patches(answer: dict) -> list[dict]:
@@ -133,12 +145,14 @@ def test_a_clash_is_kept_for_a_person_and_not_sent_again(pages):
     answer = drive(
         pages["records"],
         """
-(async () => {
+(async () => {"""
+        + WORDS
+        + """
   await (outboxSending || Promise.resolve());
   const first = document.getElementById('outboxgo').textContent;
   __interval();
   await (outboxSending || Promise.resolve());
-  return {first, list: document.getElementById('outboxlist').textContent,
+  return {first, list: words(document.getElementById('outboxlist')),
           state: document.getElementById('outbox').dataset.state};
 })()
 """,

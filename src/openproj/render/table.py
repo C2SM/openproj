@@ -3511,6 +3511,9 @@ addEventListener('openproj:sent', async event => {
   if (!DATA.rows[id]) return;
   markSaved(answer, id);
   if (WRITING || CREATING || tbody.querySelector('td input, td select')) return;
+  // The mark first, from what is already here: the row's value is the one sent,
+  // so nothing about it waits on the re-read below.
+  draw();
   try {
     if (await refreshRows()) await refreshProblems();
   } catch (error) { /* the landing poll reads them again */ }

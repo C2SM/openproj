@@ -941,13 +941,14 @@ def test_a_write_from_the_cycle_page_is_not_reported_back_as_somebody_else_s(
     the request that made it."""
     page = client.get("/cycle/37").text
 
-    assert page.count("dispatchEvent(new Event('openproj:writing'));") == 4, (
+    assert page.count("dispatchEvent(new Event('openproj:writing'));") == 5, (
         "the cycle record, each record in the batch, and the asset upload and the "
         "drawing save the shared editor helpers carry onto this page — the source "
         "for both of the latter two ships here whether or not this page ever wires "
-        "`attachDrawing` to a surface"
+        "`attachDrawing` to a surface — and the shell's sender of edits kept in "
+        "this browser while the network was away"
     )
-    assert page.count("dispatchEvent(new CustomEvent('openproj:wrote'") == 4
+    assert page.count("dispatchEvent(new CustomEvent('openproj:wrote'") == 5
     assert "window.SHOWING = ['cycle-' + NUMBER]" in page, (
         "so a write that lands here reads as landing here"
     )

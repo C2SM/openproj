@@ -5998,8 +5998,14 @@ addEventListener('openproj:landed', () => { if (!pile.hidden) readPile(); });
 // was long — and the interval was frozen with the page, so ask now.
 addEventListener('pageshow', event => { if (event.persisted) readPile(); });
 </script>
-<script>
+<script id="outbox-send">
 // Sending what `OUTBOX` kept, and saying so in the corner.
+//
+// On every live page, a reader's included. A session that lapsed during a long
+// drop is rendered as a reader's page, and that page is exactly where the kept
+// edits have to say "sign in to send them": a sender only on pages that can
+// write would go quiet in the one case it exists for. It draws no control a
+// reader could use to write; it sends what this browser already holds.
 //
 // Asked again on a timer as well as on `online`, because `online` is the
 // browser's guess from the network interface and says nothing about a captive
@@ -6160,7 +6166,7 @@ function drawOutbox() {
   for (const [id, entry] of all) {
     const line = document.createElement('p');
     const link = document.createElement('a');
-    link.href = '/detail/' + encodeURIComponent(id);
+    link.href = {{ links.record|tojson }} + encodeURIComponent(id);
     link.textContent = entry.name || id;
     // Two presses, and no `confirm()`: discarding is the one thing here that
     // loses writing for good, and a modal dialog stops the page's scripts.
