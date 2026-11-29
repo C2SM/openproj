@@ -66,8 +66,8 @@ def test_a_page_opened_with_local_remembers_the_laptop_and_offers_the_switch(pag
     answer = drive(
         page,
         f"(async () => {{ {SETTLED}"
-        "  const go = document.getElementById('switch');"
-        "  return {shown: !go.hidden, said: go.textContent, href: go.href}; })()",
+        "  return {shown: SWITCH.parentNode === LAPTOP.parentNode,"
+        "          said: SWITCH.textContent, href: SWITCH.href}; })()",
         here="/?local=8765",
     )
 
@@ -83,7 +83,7 @@ def test_a_browser_that_never_opted_in_is_offered_no_switch(page: str):
     """Nobody else sees a link that leads to nothing."""
     answer = drive(
         page,
-        f"(async () => {{ {SETTLED} return !document.getElementById('switch').hidden; }})()",
+        f"(async () => {{ {SETTLED} return Boolean(SWITCH.parentNode); }})()",
     )
     assert answer["value"] is False
 
@@ -96,9 +96,12 @@ def test_work_offline_carries_the_kept_edits_and_marks_them_handed(page: str):
     answer = drive(
         page,
         f"(async () => {{ {SETTLED}"
-        "  document.getElementById('switch').onclick({preventDefault() {}});"
+        "  SWITCH.onclick({preventDefault() {}});"
         "  return location.href; })()",
         storage={"openproj:local-port": "8765", "openproj:outbox": json.dumps(held)},
+        # Offline, as the person pressing it is: a page that can reach its server
+        # sends what it kept at load, and there is nothing left to hand over.
+        replies=[{"reject": "Failed to fetch"}],
     )
 
     target = answer["value"]

@@ -2678,8 +2678,10 @@ tr.nothing .hint { margin: 0 0 .75rem; }
 {#- The switch between the team's openproj and this laptop's (design/offline.md).
     On the team's, a link that appears only in a browser that has a laptop copy;
     on a laptop's, a mark that is always there, so nobody forgets which one they
-    are writing to. Both filled by the sender's script below. -#}
-<a id="switch" hidden></a><span id="laptop" role="status" aria-live="polite" hidden></span>
+    are writing to. Both filled by the sender's script below, and the link is
+    made there too rather than drawn hidden: the nav's links are its views, and
+    every test that reads them would count an empty one. -#}
+<span id="laptop" role="status" aria-live="polite" hidden></span>
 {% endif -%}
 {#- Who you are, and the only way in from the page. Reads are public here by
     design, so nothing forces a sign-in and nothing ever offered one: `/login`
@@ -6327,7 +6329,8 @@ if (outboxWaits()) sendKept();
 // page asks before it applies them (`offerImport`): a link anybody can write is
 // a link that must not write anything by being followed.
 const LOCAL_PORT = 'openproj:local-port';
-const SWITCH = document.getElementById('switch');
+const SWITCH = document.createElement('a');
+SWITCH.id = 'switch';
 const LAPTOP = document.getElementById('laptop');
 const KEPT_HASH = '#kept=';
 // The newest health reading, held from load: the first can arrive before
@@ -6503,7 +6506,7 @@ addEventListener('openproj:me', event => {
   }
   const port = remembered.get(LOCAL_PORT);
   if (!port) return;
-  SWITCH.hidden = false;
+  LAPTOP.parentNode.insertBefore(SWITCH, LAPTOP);
   SWITCH.textContent = 'Work offline';
   SWITCH.title = 'Open this page in the openproj on this laptop';
   SWITCH.href = hereElsewhere(`http://127.0.0.1:${port}`);
