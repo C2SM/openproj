@@ -108,7 +108,9 @@ def test_work_offline_carries_the_kept_edits_and_marks_them_handed(page: str):
     assert target.startswith("http://127.0.0.1:8765/#kept=")
     assert unpacked(target.split("#kept=", 1)[1])[TASK]["fields"] == {"title": "on a train"}
     assert json.loads(answer["stored"]["openproj:outbox"])[TASK]["state"] == "handed"
-    assert not [call for call in answer["calls"] if call["method"] == "PATCH"]
+    # The one PATCH is the send at load that the network refused; handing over
+    # sends nothing of its own.
+    assert len([call for call in answer["calls"] if call["method"] == "PATCH"]) == 1
 
 
 ASK = f"""
