@@ -954,6 +954,10 @@ async function run(html, expression, options) {
     // detail-page editor died on `new TextEncoder()`, three lines in, and eleven
     // tests about drafts and rooms failed for a reason none of them was about.
     TextEncoder,
+    // Its pair, for the same reason: the shell reads the edits a laptop's link
+    // carries with it, and without one that read threw, was caught as a link
+    // with nothing in it, and asked nothing — exactly what a browser does not do.
+    TextDecoder,
     // No `WebSocket` unless `{socket: true}` asks for one, and the default is
     // the point: this shim is then the reader whose browser refuses the socket —
     // a `file://` copy, a proxy that drops the upgrade, a session that may not

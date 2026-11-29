@@ -1317,7 +1317,14 @@ def _serve(args) -> int:
             plan_url=os.environ.get("OPENPROJ_PLAN_URL", "").strip(),
             tailscale_users=tailscale_users,
             tailscale_socket=os.environ.get("OPENPROJ_TAILSCALE_SOCKET", SOCKET),
-            **({"dev_login": args.local_login} if args.auth == "local" else {}),
+            **(
+                {
+                    "dev_login": args.local_login,
+                    "hosted_url": os.environ.get("OPENPROJ_HOSTED_URL", "").strip(),
+                }
+                if args.auth == "local"
+                else {}
+            ),
         )
     except ValueError as error:
         # `create_app`'s own refusals — a development secret under GitHub sign-in,
