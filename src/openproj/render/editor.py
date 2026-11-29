@@ -2128,9 +2128,31 @@ const COEDIT = (() => {
     }
   }
 
+  // **A draft written on another commit stays out of the room until it is saved.**
+  //
+  // The draft restore in `detail.py` pairs the draft with the commit it was
+  // written on, in `BASE.value`, and a Save over PATCH sends that pair, so the
+  // store merges the draft with whatever landed since or refuses it. The room
+  // has no such pair. `welcomed` sets `BASE.value` to the room's base, and when
+  // the plan moved in git rather than in a room, the room's text is what the
+  // server rendered, so `theirs` is false and the draft goes in through
+  // `typed()` as if it had been typed on top of today's file. The room then
+  // commits it against today's base, the store sees theirs unchanged and mine
+  // changed, and everything committed after the draft was written is reverted
+  // with no conflict and no click. That is plan-d's `73c25a2` on 2026-11-28: a
+  // draft left behind by a tab the room had already committed for, restored a
+  // day later, wrote 27 Nov's text over a commit made twelve minutes earlier.
+  //
+  // Only before the first welcome. A reconnection carries a shared history and
+  // the document merges it; this is about the one moment there is none.
+  function draftedElsewhere() {
+    return !bound && SURFACE.text() !== ORIGINAL_BODY && BASE.value !== BASELINE;
+  }
+
   function connect() {
     if (dead || !wanted) return;
-    const where = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host
+    if (draftedElsewhere()) return;
+    const where =(location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host
       + '/api/coedit/' + encodeURIComponent(FORM.dataset.id);
     try {
       socket = new WebSocket(where);
