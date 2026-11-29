@@ -4145,6 +4145,79 @@ def test_a_draft_against_a_room_that_has_moved_is_reported_and_not_thrown_away(
     assert not [line for line in said if "Content Security Policy" in line], said
 
 
+def test_a_draft_against_a_plan_that_moved_in_git_is_merged_and_not_written_over_it(
+    serving: int, plan: Path, tmp_path: Path
+):
+    """The half of the draft-versus-room question the room cannot see.
+
+    The test above is a room whose text moved. Here the PLAN moved, by a commit
+    made in git, so the page renders the new text and the room seeds from it:
+    room and page agree, `theirs` is false, and the draft used to go into the room
+    through `typed()` as an ordinary edit of today's file. The room then saved
+    it against today's base, the store saw theirs unchanged and mine changed, and
+    the commit made after the draft was reverted with no conflict and no click.
+    plan-d, 2026-11-28: `73c25a2` wrote back, byte for byte, a body from the day
+    before, over a hand commit made twelve minutes earlier.
+
+    The draft has to keep the commit it was written on all the way to the save,
+    which is the PATCH door's rule (`test_a_restored_draft_is_saved_against_the_
+    commit_it_was_drafted_against`). So the page stays out of the room, and the
+    save merges: the draft's line and the hand commit's paragraph both land.
+    """
+    from browser import chrome, in_a_live_page
+
+    drafted_on = git_head(plan)
+    paragraph = "A PARAGRAPH SOMEBODY COMMITTED IN GIT AFTER THE DRAFT"
+    commit_directly(plan, {**SEED, PATH: SEED[PATH] + "\n" + paragraph + "\n"}, "by hand")
+    mark = "A LINE FROM A DRAFT WRITTEN BEFORE THAT COMMIT"
+
+    answer, said = in_a_live_page(
+        chrome(),
+        f"http://127.0.0.1:{serving}/detail/{TASK}?editor=plain",
+        # Three passes over one page. The first stores a draft written on the
+        # commit before the hand one, holding that commit's text with one line
+        # added, and reloads. The second waits long enough for a socket to have
+        # been welcomed if one was going to be. The third saves and reports.
+        "(async () => {"
+        "  if (window.__staged) return '';"
+        f" const key = 'openproj:draft:2:{TASK}';"
+        "  const box = document.querySelector('[name=body]');"
+        "  if (!localStorage.getItem(key)) {"
+        f"   if (!box.value.includes({paragraph!r})) return 'the hand commit is not on the page';"
+        f"   const before = box.value.replace({('\n' + paragraph + '\n')!r}, '');"
+        "    localStorage.setItem(key, JSON.stringify("
+        f"     {{base: {drafted_on!r}, text: {mark!r} + '\\n' + before}}));"
+        "    window.__staged = true;"
+        "    setTimeout(() => location.reload(), 0);"
+        "    return '';"
+        "  }"
+        "  window.__opened = window.__opened || Date.now();"
+        "  if (Date.now() - window.__opened < 3000) return '';"
+        "  const live = COEDIT.live();"
+        "  const base = BASE.value;"
+        "  await save();"
+        "  return {live, base, said: document.getElementById('state').textContent};"
+        "})()",
+        tmp_path / "profile",
+    )
+
+    assert isinstance(answer, dict), answer
+    assert answer["live"] is False, (
+        "a page holding a draft written on an older commit joined the room, which "
+        "saves it against the room's base and reverts everything committed since"
+    )
+    assert answer["base"] == drafted_on, (
+        f"the draft lost the commit it was written on: the page is at {answer['base']}"
+    )
+    body = split_front_matter(stored(plan))[1]
+    assert paragraph in body, (
+        "the commit made in git after the draft was reverted by saving the draft: "
+        f"{body!r}"
+    )
+    assert mark in body, f"the draft was not saved at all: {answer['said']!r}"
+    assert not [line for line in said if "Content Security Policy" in line], said
+
+
 def test_a_commit_the_room_made_is_not_somebody_else_changing_it(client):
     """The banner that says "this was just changed by somebody else", over a
     document that had just been synced letter by letter.
