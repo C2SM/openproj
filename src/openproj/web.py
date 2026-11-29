@@ -1985,6 +1985,8 @@ def create_app(
     tailscale_users: dict[str, str] | None = None,
     tailscale_socket: str = tailnet.SOCKET,
     tailscale_transport: httpx.AsyncBaseTransport | None = None,
+    hosted_url: str = "",
+    hosted_transport: httpx.BaseTransport | None = None,
 ) -> FastAPI:
     if auth == "github":
         if secret in _DEV_SECRETS:
@@ -5774,6 +5776,29 @@ def create_app(
 
     # -- sign in ------------------------------------------------------------
 
+    # The team's openproj, as a laptop's server knows it: `OPENPROJ_HOSTED_URL`
+    # from the env file `offline setup` wrote. Its version is asked server to
+    # server, at most every five minutes and with a short timeout, so a laptop
+    # whose openproj has fallen behind is told so; the address is the
+    # deployment's, never the plan's, for the reason `token_for` gives. Offline,
+    # the ask fails and nothing is said.
+    team: dict[str, object] = {"version": None, "asked": -1e9}
+
+    def team_version() -> str | None:
+        if not hosted_url:
+            return None
+        if time.monotonic() - float(team["asked"]) < 300:
+            return team["version"]  # type: ignore[return-value]
+        team["asked"] = time.monotonic()
+        try:
+            with httpx.Client(transport=hosted_transport, timeout=3.0) as client:
+                answer = client.get(f"{hosted_url.rstrip('/')}/api/health")
+                version = answer.json().get("version")
+            team["version"] = version if isinstance(version, str) else None
+        except (httpx.HTTPError, ValueError, AttributeError):
+            team["version"] = None
+        return team["version"]  # type: ignore[return-value]
+
     @app.get("/api/me")
     def me(request: Request) -> JSONResponse:
         """Who the session says you are, for the corner of the nav.
@@ -5787,6 +5812,18 @@ def create_app(
         it: "not a member" is only useful when it says of what.
         """
         who = viewer(request)
+        if auth == "local":
+            # The switch back, and the drift between this laptop's openproj and
+            # the team's, are what the laptop's corner draws from this.
+            return JSONResponse(
+                {
+                    "auth": "local",
+                    "login": dev_login,
+                    "member": True,
+                    "hosted": hosted_url.rstrip("/"),
+                    "team_version": team_version(),
+                }
+            )
         if auth == "tailscale":
             # Its own shape, because the corner has to draw something different:
             # no Sign in, since there is nothing to sign in to, and no Sign out,

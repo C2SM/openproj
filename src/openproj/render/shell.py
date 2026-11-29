@@ -519,6 +519,10 @@ if (storedScheme) document.documentElement.dataset.scheme = storedScheme;
   --kind-ink: var(--muted); --kind-line: var(--line-strong);
   --sev-blocker: #9a3327; --sev-blocker-soft: #f9e9e6;
   --sev-warn: #8a5308; --sev-warn-soft: #f8eedc;
+  /* This laptop's own openproj, in the corner of every page it serves: a hue
+     no status, severity or kind uses, because what it says is which server you
+     are writing to and not anything about a record. */
+  --local: #1d5a85; --local-soft: #e2eef7;
   /* Where a dragged row would land. Its own token and not `--st-done-soft`,
      which is the same kind of pale green: a status ground borrowed to mean
      something that is not a status is a colour that means two things, and the
@@ -663,6 +667,7 @@ if (storedScheme) document.documentElement.dataset.scheme = storedScheme;
     --st-shelved-soft: #242b30; --st-shelved-text: #a6b1ba;
     --sev-blocker: #e0796a; --sev-blocker-soft: #2b1b17;
     --sev-warn: #d9a557; --sev-warn-soft: #332409;
+    --local: #7db4dc; --local-soft: #13263a;
     --drop: #1e3a2b;
     --pri-very-low: #6fc095; --pri-low: #8fc772; --pri-medium: #d9a557;
     --pri-high: #e08a5a; --pri-very-high: #e0796a;
@@ -704,6 +709,7 @@ if (storedScheme) document.documentElement.dataset.scheme = storedScheme;
   --st-shelved-soft: #242b30; --st-shelved-text: #a6b1ba;
   --sev-blocker: #e0796a; --sev-blocker-soft: #2b1b17;
   --sev-warn: #d9a557; --sev-warn-soft: #332409;
+  --local: #7db4dc; --local-soft: #13263a;
   --drop: #1e3a2b;
   --band: #2a3941;
   /* The same two values as the media query above, and they have to be: a reader
@@ -757,6 +763,8 @@ if (storedScheme) document.documentElement.dataset.scheme = storedScheme;
   --sev-blocker-soft: color-mix(in oklab, var(--base08) 14%, var(--bg));
   --sev-warn: var(--base09);
   --sev-warn-soft: color-mix(in oklab, var(--base09) 14%, var(--bg));
+  --local: var(--base0D);
+  --local-soft: color-mix(in oklab, var(--base0D) 14%, var(--bg));
   --drop: color-mix(in oklab, var(--base0B) 18%, var(--bg));
   --band: color-mix(in oklab, var(--base0C) 30%, var(--bg));
   /* One ink, three strengths. Derived from the same base0C the band is, so a
@@ -1162,6 +1170,15 @@ pre.mermaid[data-processed] svg { height: auto; }
   box-shadow: 0 4px 14px rgba(0,0,0,.12);
 }
 #outboxlist p { margin: .4rem 0; overflow-wrap: anywhere; }
+#outboxlist ul { margin: .3rem 0 .5rem; padding-left: 1.1rem; }
+/* The two ends of the switch. On the team's openproj a quiet link; on a
+   laptop's a mark that is always on screen, in a colour of its own. */
+#switch { font-size: 13px; color: var(--local); }
+#laptop {
+  border-left: 3px solid var(--local); background: var(--local-soft); color: var(--fg);
+  font-size: 13px; font-weight: 600; padding: .2rem .6rem; border-radius: 0 4px 4px 0;
+}
+#laptop a { color: var(--local); }
 #outboxlist button { font: inherit; }
 #theme {
   width: 28px; height: 28px; border-radius: 50%;
@@ -2658,6 +2675,11 @@ tr.nothing .hint { margin: 0 0 .75rem; }
 {% if live %}<div id="outbox" hidden><button type="button" id="outboxgo"
   aria-expanded="false" aria-controls="outboxlist"></button>
 <div id="outboxlist" role="region" aria-label="Edits kept in this browser" hidden></div></div>
+{#- The switch between the team's openproj and this laptop's (design/offline.md).
+    On the team's, a link that appears only in a browser that has a laptop copy;
+    on a laptop's, a mark that is always there, so nobody forgets which one they
+    are writing to. Both filled by the sender's script below. -#}
+<a id="switch" hidden></a><span id="laptop" role="status" aria-live="polite" hidden></span>
 {% endif -%}
 {#- Who you are, and the only way in from the page. Reads are public here by
     design, so nothing forces a sign-in and nothing ever offered one: `/login`
@@ -5407,6 +5429,9 @@ if (SCHEME) {
     if (!response.ok) return;
     me = await response.json();
   } catch (error) { return; }
+  // The one reading of who this is, handed on: the switch between the team's
+  // openproj and a laptop's reads it rather than asking a second time.
+  dispatchEvent(new CustomEvent('openproj:me', {detail: me}));
 
   // Built as elements rather than as a string of markup, for two reasons that
   // point the same way. A login is somebody's typed text, and `textContent`
@@ -5470,6 +5495,10 @@ if (SCHEME) {
       reading.title = me.refusal || '';
       WHO.append(reading);
     }
+  } else if (me.auth === 'local') {
+    // A laptop's own server knows one person and has no session to end, so
+    // the name alone: a Sign out here would sign nobody out.
+    WHO.append(element('span', me.login));
   } else if (!me.login) {
     // A link and not a form: `/login` starts an OAuth redirect, which is a
     // navigation, and the state cookie it sets is what makes the callback safe.
@@ -5996,6 +6025,7 @@ async function readPile() {
     const health = await (await fetch('/api/health')).json();
     showPile(health);
     showHead(health);
+    dispatchEvent(new CustomEvent('openproj:health', {detail: health}));
     if (health.head) heardOf(health.head);
   } catch {}
 }
@@ -6166,9 +6196,12 @@ async function sendCycle(id, entry, made) {
   }
 }
 
-function outboxSentence(entries, waiting, stuck) {
+function outboxSentence(entries, waiting, stuck, handed = 0) {
   const plural = n => (n === 1 ? '' : 's');
   if (stuck) return `${stuck} of ${entries} kept edit${plural(entries)} not sent`;
+  if (handed && !waiting) {
+    return `${handed} kept edit${plural(handed)} handed to this laptop\u2019s openproj`;
+  }
   if (outboxSignedOut) return `Signed out — sign in to send ${waiting} kept edit${plural(waiting)}`;
   if (!entries) return 'Offline — saves are kept in this browser';
   return `${navigator.onLine === false ? 'Offline' : 'Not sent yet'} — `
@@ -6176,6 +6209,10 @@ function outboxSentence(entries, waiting, stuck) {
 }
 
 function entrySentence(entry) {
+  if (entry.state === 'handed') {
+    return 'handed to this laptop\u2019s openproj; send it from here only if it did '
+      + 'not arrive there.';
+  }
   if (entry.state === 'clashed') {
     return `not sent: somebody changed the same places first. Open the record to `
       + 'choose a side for each.';
@@ -6187,7 +6224,8 @@ function entrySentence(entry) {
 function drawOutbox() {
   const all = Object.entries(OUTBOX.all());
   const waiting = all.filter(([, entry]) => entry.state === 'waiting').length;
-  const stuck = all.length - waiting;
+  const handed = all.filter(([, entry]) => entry.state === 'handed').length;
+  const stuck = all.length - waiting - handed;
   if (!all.length && navigator.onLine !== false) {
     OUTBOX_PILL.hidden = true;
     OUTBOX_LIST.hidden = true;
@@ -6196,7 +6234,7 @@ function drawOutbox() {
   }
   OUTBOX_PILL.hidden = false;
   OUTBOX_PILL.dataset.state = stuck ? 'stuck' : 'waiting';
-  OUTBOX_GO.textContent = outboxSentence(all.length, waiting, stuck);
+  OUTBOX_GO.textContent = outboxSentence(all.length, waiting, stuck, handed);
   OUTBOX_GO.disabled = !all.length;
   // Built as elements: a record's name is plan text, and plan text reaches the
   // page through `textContent` or `esc` and no other way.
@@ -6235,6 +6273,21 @@ function drawOutbox() {
       drop.textContent = 'Discard';
     };
     line.append(link, ' ', entrySentence(entry), ' ', drop);
+    // An edit handed to the laptop is sent from there. This is for the one
+    // that never arrived: the laptop's page was closed before Apply.
+    if (entry.state === 'handed') {
+      const resend = document.createElement('button');
+      resend.type = 'button';
+      resend.textContent = 'Send from here';
+      resend.onclick = () => {
+        const held = OUTBOX.all();
+        if (held[id]) held[id].state = 'waiting';
+        OUTBOX.store(held);
+        dispatchEvent(new Event('openproj:outbox'));
+        sendKept();
+      };
+      line.append(' ', resend);
+    }
     OUTBOX_LIST.append(line);
   }
 }
@@ -6259,6 +6312,206 @@ addEventListener('storage', event => { if (event.key === OUTBOX_KEY) drawOutbox(
 setInterval(() => { if (!document.hidden && outboxWaits()) sendKept(); }, OUTBOX_RETRY_MS);
 drawOutbox();
 if (outboxWaits()) sendKept();
+
+// --- the team's openproj and a laptop's --------------------------------------
+//
+// A page here cannot ask whether this laptop runs an openproj: it may reach its
+// own server and nothing else (`connect-src 'self'`), and it should not probe
+// anybody's machine anyway. It may LINK to one. So the laptop says so once, by
+// opening this page with `?local=<port>` (`openproj offline setup --hosted`),
+// and this browser remembers the port; from then on the corner offers "Work
+// offline", which opens the same page on the laptop.
+//
+// Edits this tab kept for want of a network go with it, in the part of the
+// address after `#`, which a browser never sends to any server. The laptop's
+// page asks before it applies them (`offerImport`): a link anybody can write is
+// a link that must not write anything by being followed.
+const LOCAL_PORT = 'openproj:local-port';
+const SWITCH = document.getElementById('switch');
+const LAPTOP = document.getElementById('laptop');
+const KEPT_HASH = '#kept=';
+// The newest health reading, held from load: the first can arrive before
+// `/api/me` has said this is a laptop, and the mark drawn then would say
+// "all sent" over a backlog for the minute until the next one.
+let lastHealth = null;
+addEventListener('openproj:health', event => { lastHealth = event.detail; });
+
+(() => {
+  const asked = new URLSearchParams(location.search).get('local');
+  if (asked === null) return;
+  const port = Number(asked);
+  if (Number.isInteger(port) && port > 0 && port < 65536) {
+    remembered.set(LOCAL_PORT, String(port));
+  }
+  const clean = new URL(location.href);
+  clean.searchParams.delete('local');
+  history.replaceState(history.state, '', clean);
+})();
+
+// This page's address on the other server: the same path and query, without
+// the `local` that taught this browser the port.
+function hereElsewhere(origin) {
+  const query = new URLSearchParams(location.search);
+  query.delete('local');
+  const said = query.toString();
+  return `${origin}${location.pathname}${said ? `?${said}` : ''}`;
+}
+
+function packKept(entries) {
+  const bytes = new TextEncoder().encode(JSON.stringify(entries));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  let packed = btoa(binary).replaceAll('+', '-').replaceAll('/', '_');
+  while (packed.endsWith('=')) packed = packed.slice(0, -1);
+  return packed;
+}
+
+// Read the edits a link carries, keeping only what has the shape of one: a
+// record id or a cycle, a commit, fields and a body. Anything else is dropped
+// rather than shown, since the link may have been written by anybody.
+function unpackKept(packed) {
+  try {
+    const binary = atob(packed.replaceAll('-', '+').replaceAll('_', '/'));
+    const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    const read = JSON.parse(new TextDecoder().decode(bytes));
+    if (!read || typeof read !== 'object' || Array.isArray(read)) return {};
+    const kept = {};
+    for (const [id, entry] of Object.entries(read)) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (!/^[a-z]+-[0-9a-f]{6}$|^cycle:[0-9]+$/.test(id)) continue;
+      if (!/^[0-9a-f]{40}$/.test(String(entry.base))) continue;
+      const fields = entry.fields;
+      if (!fields || typeof fields !== 'object' || Array.isArray(fields)) continue;
+      if (entry.body !== null && typeof entry.body !== 'string') continue;
+      kept[id] = {base: entry.base, fields: entry.fields, body: entry.body,
+                  name: typeof entry.name === 'string' ? entry.name : id};
+    }
+    return kept;
+  } catch (error) {
+    return {};
+  }
+}
+
+function handOff(port) {
+  const all = OUTBOX.all();
+  const waiting = Object.fromEntries(
+    Object.entries(all).filter(([, entry]) => entry.state === 'waiting'));
+  let target = hereElsewhere(`http://127.0.0.1:${port}`);
+  if (Object.keys(waiting).length) {
+    target += KEPT_HASH + packKept(waiting);
+    // Handed rather than forgotten: this tab cannot see whether the laptop took
+    // them, so they stay here, out of the sender's way, until somebody says.
+    for (const id of Object.keys(waiting)) all[id].state = 'handed';
+    OUTBOX.store(all);
+    dispatchEvent(new Event('openproj:outbox'));
+  }
+  location.href = target;
+}
+
+function offerImport() {
+  if (!location.hash.startsWith(KEPT_HASH)) return;
+  const kept = unpackKept(location.hash.slice(KEPT_HASH.length));
+  const clean = new URL(location.href);
+  clean.hash = '';
+  history.replaceState(history.state, '', clean);
+  const ids = Object.keys(kept);
+  if (!ids.length) return;
+  const ask = document.createElement('p');
+  ask.textContent = `Apply ${ids.length} edit${ids.length === 1 ? '' : 's'} the team's `
+    + "openproj kept while the network was away? They are sent from this laptop.";
+  const list = document.createElement('ul');
+  for (const id of ids) {
+    const line = document.createElement('li');
+    const fields = Object.keys(kept[id].fields);
+    if (kept[id].body !== null) fields.push('shaping document');
+    line.textContent = `${kept[id].name}: ${fields.join(', ')}`;
+    list.append(line);
+  }
+  const apply = document.createElement('button');
+  apply.type = 'button';
+  apply.textContent = 'Apply them';
+  const not = document.createElement('button');
+  not.type = 'button';
+  not.textContent = 'Not now';
+  const close = () => {
+    OUTBOX_LIST.hidden = true;
+    OUTBOX_GO.setAttribute('aria-expanded', 'false');
+    drawOutbox();
+  };
+  apply.onclick = () => {
+    for (const id of ids) {
+      OUTBOX.keep(id, kept[id].name, kept[id].base, kept[id].fields, kept[id].body);
+    }
+    announce(`${ids.length} edit${ids.length === 1 ? '' : 's'} from the team's openproj kept here`);
+    close();
+    sendKept();
+  };
+  not.onclick = close;
+  OUTBOX_PILL.hidden = false;
+  OUTBOX_GO.textContent = 'Edits from the team’s openproj';
+  OUTBOX_LIST.replaceChildren(ask, list, apply, ' ', not);
+  OUTBOX_LIST.hidden = false;
+  OUTBOX_GO.setAttribute('aria-expanded', 'true');
+  apply.focus();
+}
+
+// Whether release `mine` is older than release `theirs`, number by number. Only
+// then is "upgrade" the advice: a laptop upgraded before the team's server is
+// not behind anything.
+function behind(mine, theirs) {
+  const parts = text => String(text).split('.').map(part => parseInt(part, 10) || 0);
+  const [a, b] = [parts(mine), parts(theirs)];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  }
+  return false;
+}
+
+// The laptop's own mark: always on screen, so writing here is never mistaken
+// for writing to the team's openproj. The numbers are the health poll's.
+function onTheLaptop(me) {
+  LAPTOP.hidden = false;
+  const draw = health => {
+    const unsent = (health && health.unpushed) || 0;
+    const parked = (health && health.parked) || 0;
+    const words = ['On this laptop'];
+    if (parked) words.push(`${parked} to resolve`);
+    words.push(unsent ? `${unsent} not sent` : 'all sent');
+    const mine = health && health.version;
+    if (mine && me.team_version && behind(mine, me.team_version)) {
+      words.push(`this laptop runs ${mine}, the team runs ${me.team_version} — `
+                 + 'uv tool upgrade openproj');
+    }
+    LAPTOP.textContent = words.join(' · ');
+    if (me.hosted && !unsent && !parked) {
+      const back = document.createElement('a');
+      back.href = hereElsewhere(me.hosted);
+      back.textContent = 'switch to the team’s openproj';
+      LAPTOP.append(' · ', back);
+    }
+  };
+  draw(lastHealth);
+  addEventListener('openproj:health', event => draw(event.detail));
+}
+
+addEventListener('openproj:me', event => {
+  const me = event.detail || {};
+  if (me.auth === 'local') {
+    onTheLaptop(me);
+    offerImport();
+    return;
+  }
+  const port = remembered.get(LOCAL_PORT);
+  if (!port) return;
+  SWITCH.hidden = false;
+  SWITCH.textContent = 'Work offline';
+  SWITCH.title = 'Open this page in the openproj on this laptop';
+  SWITCH.href = hereElsewhere(`http://127.0.0.1:${port}`);
+  SWITCH.onclick = event => {
+    event.preventDefault();
+    handOff(port);
+  };
+});
 </script>
 {% endif %}
 {% if mermaid %}
