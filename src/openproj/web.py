@@ -46,6 +46,7 @@ import math
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 from collections import deque
@@ -88,6 +89,7 @@ from .model import (
     KIND_NAMES,
     KIND_OF_PREFIX,
     KINDS,
+    LATEST_SCHEMA_VERSION,
     MAX_BODY_BYTES,
     MAX_SLIDE_BYTES,
     PEOPLE_DIR,
@@ -1969,7 +1971,7 @@ def _plan_page(url: str) -> str:
 def create_app(
     repo: Path,
     *,
-    auth: Literal["dev", "github", "tailscale"] = "dev",
+    auth: Literal["dev", "github", "tailscale", "local"] = "dev",
     org: str = "",
     secret: str = "dev-secret",
     client_id: str = "",
@@ -2044,12 +2046,32 @@ def create_app(
         tailscale = tailnet.Tailnet(
             tailscale_users, socket=tailscale_socket, transport=tailscale_transport
         )
+    # `local` is a laptop's own server (design/offline.md): one person, a clone
+    # on a disk that outlives the process, and commits that say where they were
+    # made. The pile ceiling exists for Cloud Run's in-memory disk and would
+    # refuse every save ten minutes into a tunnel, so it is off here and only
+    # here; every other mode keeps it.
+    local = auth == "local"
     store = Store(
         Path(repo),
         remote=remote or None,
         credentials=credentials,
         addresses=tailscale.addresses() if tailscale else None,
+        durable=local,
+        trailer=f"Saved-offline: {socket.gethostname()}" if local else "",
     )
+    # A laptop's openproj is installed once and drifts behind the team's, and an
+    # old server writing to a plan it cannot fully read is how one record comes
+    # to fail for everybody. The hosted server moves with each release; this one
+    # does not, so it is the one that stops.
+    if local:
+        newest = _config_at(store, store.head())[0].schema_version
+        if newest > LATEST_SCHEMA_VERSION:
+            raise ValueError(
+                f"refusing to start: the plan is at schema version {newest} and this "
+                f"openproj ({__version__}) knows {LATEST_SCHEMA_VERSION}. Upgrade it "
+                "first: `uv tool upgrade openproj`."
+            )
     # Where every page links: the routes, plus the plan's own repository for the
     # footer's `plan` and sha. `OPENPROJ_PLAN_URL` when the deployment names one,
     # because a self-hosted forge's page is not derivable from the remote: plan-d
@@ -2465,6 +2487,8 @@ def create_app(
         if auth == "tailscale":
             seen = tailnet.seen_in(request.scope)
             return User(login=acting_as(request, seen.login), member=True) if seen.login else None
+        if auth == "local":
+            return User(login=dev_login, member=True)
         for name in (SESSION_COOKIE, SESSION_COOKIE_INSECURE):
             user = read_session(request.cookies.get(name), secret)
             if user is not None:
@@ -2527,6 +2551,10 @@ def create_app(
         user = viewer(request)
         if auth == "dev":
             return user or User(login=dev_login, member=True)
+        if auth == "local":
+            # The person this server was started for, whatever a cookie says:
+            # it listens on the loopback and nobody else is on the other end.
+            return User(login=dev_login, member=True)
         if auth == "tailscale":
             # 403 and not 401: there is no sign-in that would change the answer,
             # only a different device or a different list. The sentence says

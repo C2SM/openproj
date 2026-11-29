@@ -117,8 +117,12 @@ whole argument against it.
 
 - **The ceiling follows the disk, not the deployment.** The pile ceiling exists
   because Cloud Run's disk dies with the instance. On a laptop it would refuse
-  every save ten minutes into a tunnel. It is decided once at startup by whether
-  the store's disk persists, not by a flag somebody has to remember. The fork
+  every save ten minutes into a tunnel. It is decided once at startup, by the
+  server being `--auth local`, and not by a flag somebody has to remember. As
+  built, that is the whole test: a laptop's server is the one whose disk is
+  known to outlive it, and guessing persistence from the environment (Cloud
+  Run's `K_SERVICE`) would have switched the ceiling off for every test and
+  every Docker deployment along with it. The fork
   guard stays exactly as it is: a remote that lost a commit it held is a fork
   wherever the server runs.
 - **`--auth local --as <login>`.** No sign-in screen, refuses to bind anything
