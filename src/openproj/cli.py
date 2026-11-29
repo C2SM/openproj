@@ -1,4 +1,4 @@
-"""`openproj` — init, check, new, rekind, render, serve, schedule and demo, on a plan repository.
+"""`openproj` — init, check, new, rekind, render, serve, offline, schedule and demo, on a plan.
 
 The CLI can do everything the web view can. That is deliberate: if the service is
 down, being upgraded, or never comes back, the plan is still readable, still
