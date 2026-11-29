@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_injection import run_js
 from test_store import commit_directly
-from test_web import ANN, PROJECT, SECRET, SEED, TASK
+from test_web import ANN, PATH, PROJECT, SECRET, SEED, TASK
 
 from openproj.auth import sign_session
 from openproj.store import clashes
@@ -428,11 +428,10 @@ def test_the_route_answers_what_clashes_and_the_body_a_choice_comes_to(tmp_path:
     with TestClient(create_app(repo, auth="dev", secret=SECRET)) as client:
         client.cookies.set(SESSION_COOKIE, sign_session(ANN, SECRET))
         base = client.get("/healthz").json()["head"]
-        path = next(name for name in SEED if f"/{TASK}" in name)
-        body = SEED[path].split("\n---\n", 1)[1]
-        heading = next(line for line in body.splitlines() if line.startswith("## "))
-        theirs = body.replace(heading, heading + " (theirs)")
-        mine = body.replace(heading, heading + " (mine)")
+        body = SEED[PATH].split("\n---\n", 1)[1]
+        # Both add a line at the end: the same place, two different lines.
+        theirs = body.rstrip("\n") + "\nA line of theirs.\n"
+        mine = body.rstrip("\n") + "\nA line of mine.\n"
         assert client.patch(
             f"/api/record/{TASK}",
             json={"base_commit": base, "fields": {"title": "Theirs"}, "body": theirs},
@@ -445,7 +444,7 @@ def test_the_route_answers_what_clashes_and_the_body_a_choice_comes_to(tmp_path:
         assert len(found["lines"]) == 1 and found["body"] is None
 
         chosen = client.post(f"/api/clashes/{TASK}", json={**kept, "keep": {"0": "yours"}}).json()
-        assert heading + " (mine)" in chosen["body"]
+        assert "A line of mine." in chosen["body"] and "A line of theirs." not in chosen["body"]
         settled = client.patch(
             f"/api/record/{TASK}",
             json={"base_commit": chosen["head"], "fields": {"title": "Mine"},

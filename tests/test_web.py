@@ -5944,6 +5944,11 @@ def test_every_write_route_refuses_in_words_while_the_plan_is_forked(forked: For
         # Sets or clears one: which listed person a shared tailnet device
         # writes as. Reaches no store.
         ("POST", "/api/as"),
+        # Reads what a kept edit clashes with against the tip, and the body a
+        # choice of sides comes to. A POST because a kept body can be a whole
+        # document; it reads the store at two commits and writes nothing, so
+        # the save it leads to is the PATCH above, which is driven.
+        ("POST", "/api/clashes/{record_id}"),
     }
     answers = wedged_writes(forked.client, forked.note)
     driven = {
