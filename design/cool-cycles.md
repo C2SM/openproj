@@ -14,8 +14,9 @@ labelled `cool01` (the number minus 9000, two digits) wherever a proper cycle
 says "Cycle 40" or `C40`.
 
 It is all build and no cool-down. Build runs from `starts_on` to the day before
-the next cycle's `starts_on`, or for the default length when there is no next
-cycle. `reviews_on` is not used and the cycle page does not show it. Capacity is
+the next cycle's `starts_on`. Until there is a next cycle it runs to its own
+`reviews_on`, if the file has one, or for the default length. The cycle page
+does not ask for a review meeting. Capacity is
 the usual availability × build weeks, so nothing in that arithmetic changes. The
 cycle before it ends its cool-down the day before the cool cycle starts, as it
 already does for any next cycle.

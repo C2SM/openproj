@@ -8494,4 +8494,4 @@ def test_a_cool_cycles_page_asks_for_no_review_meeting(client: TestClient, repo_
     assert "<title>cool01" in page
     assert 'id="reviews_on"' not in page
     assert "Cool-down ends" not in page
-    assert "a cool cycle: all build up to the next betting table" in page
+    assert "· a cool cycle: all build up to the next betting table" in page

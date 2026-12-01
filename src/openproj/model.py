@@ -1020,12 +1020,12 @@ class Config(BaseModel):
         after = sorted(c.starts_on for c in plans if c.starts_on > plan.starts_on)
         assumed_end = not after
         cool = is_cool(plan.cycle)
-        # A cool cycle builds until the next betting table, so its review date is
-        # that one and a `reviews_on` in its file is not read.
-        assumed_review = assumed_end if cool else plan.reviews_on is None
+        # A cool cycle builds until the next betting table. Its own `reviews_on`
+        # only stands in while there is no next cycle to end it.
+        assumed_review = plan.reviews_on is None and not (cool and after)
         # Build ends the working day BEFORE the review: you review what was
         # finished before you walked in.
-        given = (after[0] if after else None) if cool else plan.reviews_on
+        given = after[0] if cool and after else plan.reviews_on
         reviews_on = given or days_after(plan.starts_on, _DEFAULT_BUILD_DAYS)
         builds_until = max(plan.starts_on, self.previous_working_day(reviews_on))
         ends_on = (

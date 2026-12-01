@@ -69,8 +69,8 @@ _CYCLE = """
 {% if links.deck %}<p class="back"><a href="{{ links.deck }}{{ c.number }}"
   >Review deck →</a></p>{% endif %}
 {% if c.recorded and c.cool %}
-<p class="meta">{{ on(c.starts_on) }} → builds until <b>{{ on(c.builds_until) }}</b>,
-   a cool cycle: all build up to the next betting table</p>
+<p class="meta">{{ on(c.starts_on) }} → builds until <b>{{ on(c.builds_until) }}</b>
+   · a cool cycle: all build up to the next betting table</p>
 {% elif c.recorded %}
 <p class="meta">{{ on(c.starts_on) }} → builds until <b>{{ on(c.builds_until) }}</b>
    → cool-down ends {{ on(c.ends_on) }}</p>

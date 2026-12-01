@@ -343,21 +343,28 @@ def test_a_cool_cycle_builds_until_the_next_betting_table():
         .plans
     )
 
-    assert resolved[9001].builds_until == date(2027, 1, 8), "the Friday before cycle 40"
+    assert resolved[9001].builds_until == date(2027, 1, 8), "the Friday before, not the 14th"
     assert resolved[9001].ends_on == date(2027, 1, 10)
     assert not resolved[9001].assumed_review
-    assert resolved[9001].build_weeks > 4, "the 14th is not where it stops"
     assert resolved[39].ends_on == date(2026, 12, 6)
 
 
-def test_a_cool_cycle_with_nothing_after_it_builds_the_default_length_and_says_so():
+def test_a_cool_cycle_with_nothing_after_it_builds_to_its_own_review_date_or_four_weeks():
+    """icon4py's December cool cycle carries `reviews_on: 2027-01-05` from when it
+    was cycle 40, and that date holds until cycle 40 is started."""
     from openproj.model import Config, Cycle
 
-    cool = Config().with_plans([Cycle(cycle=9001, starts_on=date(2027, 2, 15))]).plans[9001]
+    def alone(**dates):
+        return Config().with_plans([Cycle(cycle=9001, **dates)]).plans[9001]
 
-    assert cool.builds_until == date(2027, 3, 12)
-    assert cool.ends_on == cool.builds_until, "no cool-down after it either"
-    assert cool.assumed_review and cool.assumed_end
+    dated = alone(starts_on=date(2026, 12, 1), reviews_on=date(2027, 1, 5))
+    assert dated.builds_until == date(2027, 1, 4)
+    assert dated.ends_on == dated.builds_until, "no cool-down after it"
+    assert not dated.assumed_review
+
+    guessed = alone(starts_on=date(2027, 2, 15))
+    assert guessed.builds_until == date(2027, 3, 12)
+    assert guessed.assumed_review and guessed.assumed_end
 
 
 def test_a_cool_cycle_is_named_by_how_many_cool_cycles_there_have_been():
