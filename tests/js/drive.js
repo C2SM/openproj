@@ -1017,6 +1017,18 @@ async function run(html, expression, options) {
       unobserve() {}
       disconnect() {}
     },
+    // The same bargain for the calendar, which watches the document at load so
+    // that a popup parked on the body goes when its date box does
+    // (`dropOrphans`). Missing, it threw on the calendar's first lines on every
+    // page that carries one. It never fires: whether a replaced row takes its
+    // popup with it is asked in Chrome, by
+    // `test_replacing_a_tbody_takes_its_calendars_with_it`.
+    MutationObserver: class {
+      constructor(callback) { this.callback = callback; }
+      observe() {}
+      disconnect() {}
+      takeRecords() { return []; }
+    },
     getComputedStyle: () => ({getPropertyValue: () => ''}),
     // The escape the pages reach for when a selector has to hold typed text.
     CSS: {escape: value => String(value).replace(/[^\w-]/g, c => '\\' + c)},
