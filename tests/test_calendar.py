@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import re
 from datetime import date
-from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -445,12 +444,10 @@ def _page_with_a_date_field(index: Index, value: date) -> str:
     """One date box and the real widget, with nothing else on the page.
 
     The box is inside a `<form id="edit">` because that is where the record page
-    keeps it — `CONTROLS` is `FORM.querySelectorAll('[data-type]')` — and two
-    claims here rest on it. The library inserts its popup with
-    `inputField.after()`, so the whole widget lands INSIDE that form, which is
-    what makes a bare `<button>` in the chip row a submit button. And Reset
+    keeps it — `CONTROLS` is `FORM.querySelectorAll('[data-type]')` — and Reset
     announces itself by dispatching one `input` on the form rather than on any
-    box, so the event this widget has to hear is a form's.
+    box, so the event this widget has to hear is a form's. The popup itself is
+    on the body (`container` in `calendarFor`) and in no form.
     """
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -1020,17 +1017,11 @@ def test_replacing_a_tbody_takes_its_calendars_with_it(seed_index: Index, tmp_pa
     """The second path that sets a date field from outside: the table's `draw()`,
     which assigns `tbody.innerHTML` and throws every row away.
 
-    The open question was whether a popup survives that. It is the library's
-    `container` option that decides it — with one, the popup is appended to that
-    element and would outlive the row it belongs to; without one, `Picker` does
-    `inputField.after(this.element)` and the popup is the input's next sibling, so
-    a replaced tbody takes both. No `container` is passed, and this is that
-    measurement rather than a reading of the source: pass one and the count below
-    stays at two, which is a popup anchored to a cell that no longer exists,
-    still listening on `document`.
-
-    So there is no `destroy()` in `calendarFor` — the fix that would be needed if
-    this answered the other way — and this is what says it is still not needed.
+    The popup is the body's child (`container: document.body`), so a replaced
+    tbody does NOT take it along: left alone it would stay on screen anchored to
+    a cell that no longer exists, still listening on `document`. `dropOrphans`
+    destroys it when its box leaves the document, and this is that measurement.
+    The observer's callback is a microtask, so the count is read after one.
     """
     page = _page_with_a_date_field(seed_index, date(2026, 8, 17))
     found = measured_in(chrome(), page, tmp_path / "calendar.html", 1280, """
@@ -1051,6 +1042,7 @@ def test_replacing_a_tbody_takes_its_calendars_with_it(seed_index: Index, tmp_pa
       const opened = document.querySelectorAll('.datepicker').length;
       document.getElementById('rows').innerHTML =
         '<tr><td><input type="date" id="cell2" value="2026-08-17"></td></tr>';
+      await Promise.resolve();
       const left = document.querySelectorAll('.datepicker').length;
       // A stray click anywhere is what the library's own outside-click listener
       // answers, and a dead picker answering it is how this fails loudly rather
@@ -1077,8 +1069,8 @@ CHIPS = """
   const box = document.getElementById('start');
   const form = document.getElementById('edit');
   // A form that answers `submit` at all, because the claim is that nothing here
-  // ever asks it to. A bare <button> inside a form is a submit button, and the
-  // library puts this popup inside whatever form the box is in.
+  // ever asks it to. The popup is on the body and in no form today; it was inside
+  // this one until `container` moved it, and a bare <button> there submitted it.
   let submitted = 0;
   form.addEventListener('submit', (event) => { submitted += 1; event.preventDefault(); });
   const heard = [];
@@ -1109,7 +1101,6 @@ CHIPS = """
     // appended to the outer one floats beside the calendar rather than under it.
     inCard: row ? row.parentElement.className === 'datepicker-picker' : null,
     last: row ? row.parentElement.lastElementChild === row : null,
-    insideForm: row ? !!row.closest('form') : null,
     count: chips.length,
     labels: chips.map((chip) => chip.textContent),
     names: chips.map((chip) => chip.getAttribute('aria-label')),
@@ -1141,9 +1132,8 @@ def test_a_chip_per_cycle_sets_the_date_to_the_day_that_cycle_opens(
 
     Every claim the row makes is asked here at once because they are one control:
     it is a real button rather than a hint, it carries a name a reader who is not
-    looking at it can find, it is `type="button"` because the library puts this
-    popup inside the form the box is in and a bare `<button>` in a form submits
-    it, and pressing it writes the date and tells the page — which nothing in
+    looking at it can find, it is `type="button"` so that it submits nothing
+    wherever the popup is put, and pressing it writes the date and tells the page — which nothing in
     this widget did until the same commit that taught the day cells to.
     """
     page = _page_with_a_date_field(seed_index, date(2026, 8, 17))
@@ -1152,7 +1142,6 @@ def test_a_chip_per_cycle_sets_the_date_to_the_day_that_cycle_opens(
 
     assert found["drawn"], "the popup carries no chip row at all"
     assert found["inCard"] and found["last"], "the chips are not inside the popup's card"
-    assert found["insideForm"], "the popup did not open inside a form, so `type` proves nothing"
     assert found["fits"], "the chip row is wider than the popup it is drawn in"
 
     assert found["count"] == len(windows)
@@ -1165,7 +1154,7 @@ def test_a_chip_per_cycle_sets_the_date_to_the_day_that_cycle_opens(
         assert f"cycle {window.number}" in name, name
         assert name != f"C{window.number}"
 
-    assert found["submitted"] == 0, "pressing a chip submitted the form it opened inside"
+    assert found["submitted"] == 0, "pressing a chip submitted the form its box is in"
     assert found["value"] == windows[0].opens.isoformat()
     assert found["heard"] == ["change:start"], "the page was not told the date had moved"
 
@@ -1431,48 +1420,6 @@ def _sheet_of_everything(page: str) -> Sheet:
     return Sheet("\n".join(re.findall(r"<style>(.*?)</style>", page, re.S)))
 
 
-class _Chain(HTMLParser):
-    """The open elements above the first `<input type="date">` on a page."""
-
-    VOID = frozenset("area base br col embed hr img input link meta source track wbr".split())
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self._open: list[El] = []
-        self.found: list[El] | None = None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        got = {k: v or "" for k, v in attrs}
-        if tag == "input" and got.get("type") == "date" and self.found is None:
-            self.found = list(self._open)
-        if tag not in self.VOID:
-            self._open.append(
-                el(tag, got.get("class", ""), got.get("id", ""))
-            )
-
-    def handle_endtag(self, tag: str) -> None:
-        for depth in range(len(self._open) - 1, -1, -1):
-            if self._open[depth].tag == tag:
-                del self._open[depth:]
-                return
-
-
-def _where_the_box_is(page: str) -> list[El]:
-    """The real ancestry of a date box on a rendered page, parsed off it.
-
-    The library inserts the popup with `inputField.after()`, so a day cell's
-    ancestors are these elements and then `.datepicker > .datepicker-picker >
-    .datepicker-grid`. Derived and not typed out, because it is the part that
-    moves: the record page's box sits in `form#edit > .panes > aside.facts >
-    dl#facts > dd`, and every one of those is a name some other stylesheet on
-    the page selects on.
-    """
-    parser = _Chain()
-    parser.feed(page)
-    assert parser.found is not None, "this page draws no date box to hang a popup off"
-    return parser.found
-
-
 def _boxes_in(page: str) -> list[str]:
     """The id of every `<input type="date">` the markup really holds.
 
@@ -1590,31 +1537,11 @@ def test_the_export_carries_the_calendar_on_the_one_page_that_has_a_date_box(
 # The same five the isolated resolution above asks about, because the claim here
 # is not that the ladder is right — that is settled — but that nothing a real
 # page brings with it gets in front of the answer.
-# The surfaces whose date boxes exist only once a script has run, beside the
-# ancestry a popup on one really hangs off.
-#
-# **This is the page this test's docstring is about, and it was the page the
-# test skipped.** `_where_the_box_is` parses the served markup, and the table
-# serves no `input[type="date"]` at all: every cell is drawn by `draw()` and the
-# box is built inside `td.edit` by `openEditor`. So the `td.edit` ancestry named
-# above was never resolved against — delete every calendar rule from
-# `_CALENDAR_STYLE` and the table leg still passed, because there was no table
-# leg.
-#
-# Written out rather than parsed off anything, because there is nothing to parse
-# it off. A `tr` carries no class in its resting state, and `cell()` writes
-# `data-col` on the `td` — left out on purpose: the frozen-column rules select
-# on it, and what this asks is whether the popup wins where the plainest cell
-# puts it. A cell with more attributes can only bring more rules to lose.
-_BUILT_BY_A_SCRIPT = {
-    "table": [
-        el("div", "table-scroll"),
-        el("table", "", "rows"),
-        el("tbody"),
-        el("tr"),
-        el("td", "edit"),
-    ],
-}
+# Where every popup hangs: on the body, on every page (`container` in
+# `calendarFor`). It used to be the box's own ancestry — `dl#facts > dd`,
+# `p.editbar`, `td.edit` — parsed off each page, and that went with the
+# `inputField.after()` that put it there.
+_ABOVE_THE_POPUP = [el("html"), el("body")]
 
 
 _ON_A_REAL_PAGE = [
@@ -1636,40 +1563,19 @@ def test_the_calendars_cells_still_win_against_the_page_they_were_put_on(
     (0,2,0) so that the `.selected` block below it could take the tie on order.
     Three of the five band fills are (0,2,0) as well. A rule that wins on order
     alone wins only against what is written before it — and five stylesheets are
-    now written before it, plus the shell's, on pages whose date boxes sit
-    inside `dl#facts`, `p.editbar`, `form.tl-controls` and `td.edit`.
+    now written before it, plus the shell's.
 
-    So the resolution is asked again with the page's own ancestry above the
-    popup and every rule the page serves in the sheet, and it is asked of the
-    cells, the chip row and the header's buttons — the three places the widget
-    borrows a class name (`.button`, `button`, `.day`) that these pages already
-    use for something else.
-
-    That ancestry is parsed off the served markup where there is one to parse,
-    and taken from `_BUILT_BY_A_SCRIPT` where the boxes are built at runtime —
-    which is the table, the one page of the five whose `td.edit` this docstring
-    has always named. It served no date box, so it fell out of the loop and was
-    never resolved against at all.
+    So the resolution is asked again with every rule the page serves in the
+    sheet, and it is asked of the cells, the chip row and the header's buttons —
+    the three places the widget borrows a class name (`.button`, `button`,
+    `.day`) that these pages already use for something else. The popup is the
+    body's child on every page, so what is above it is the body.
     """
     for name, (page, wanted) in surfaces.items():
         if not wanted:
             continue
         sheet = _sheet_of_everything(page)
-        above = _BUILT_BY_A_SCRIPT.get(name)
-        if above is None:
-            # **A surface that cannot be resolved against must not drop out of
-            # this census in silence.** The skip this replaces read `if not
-            # wanted or not _boxes_in(page): continue`, and a page that stopped
-            # drawing a date box would have stopped being asked the question
-            # instead of failing it.
-            assert _boxes_in(page), (
-                f"{name} is marked as carrying the calendar and its markup holds "
-                "no date box. Either it stopped drawing one — in which case the "
-                "table above is wrong — or its boxes are now built by a script, "
-                "and it belongs in `_BUILT_BY_A_SCRIPT` beside the ancestry they "
-                "are built into."
-            )
-            above = _where_the_box_is(page)
+        above = _ABOVE_THE_POPUP
         for what, classes, selector in _ON_A_REAL_PAGE:
             path = above + day(classes)
             won, value = decided_by(sheet, path, "background")
@@ -2317,3 +2223,152 @@ def _page_with_a_date_box_that_is_not_a_field(index: Index) -> str:
         "</td></tr></tbody></table>"
         f"{_calendar_js(index)}</body></html>"
     )
+
+
+# --------------------------------------------------------------------------- #
+# Where the popup is drawn
+# --------------------------------------------------------------------------- #
+
+# The last date box on the page, opened, and the card's lowest row inside the
+# window asked of the hit test: the popup answers, or whatever is painted over the
+# place it was meant to be. Write pressed first where there is one, because a
+# record page that is being read draws its date boxes at `display: none`.
+_OPENED_WHOLE = """
+  const write = document.getElementById('view-edit');
+  if (write) write.click();
+  await new Promise((done) => setTimeout(done, 200));
+  const box = [...document.querySelectorAll('input[type="date"]')]
+    .filter((one) => one.getClientRects().length).pop();
+  if (!box) return {box: false};
+  box.scrollIntoView({block: 'center'});
+  box.focus();
+  await new Promise((done) => setTimeout(done, 300));
+  const popup = document.querySelector('.datepicker.active');
+  if (!popup) return {box: true, open: false};
+  const card = popup.querySelector('.datepicker-picker').getBoundingClientRect();
+  const hit = document.elementFromPoint(card.left + card.width / 2,
+                                        Math.min(card.bottom, innerHeight) - 3);
+  return {box: true, open: true, parent: popup.parentElement.tagName,
+          answered: hit ? `${hit.tagName}.${hit.className}` : null,
+          whole: !!hit && popup.contains(hit)};
+"""
+
+
+@pytest.mark.parametrize(
+    ("surface", "width", "height"),
+    [
+        # jcanton's report, 2026-12-01: the create form at the foot of the cycles
+        # index sits in a `.pagefill` that is `overflow: auto` and only as tall as
+        # its content, and the card was cut 16px under the field.
+        ("cycles", 1400, 900),
+        # And "other pages, not that only": in a short window the fields pane on
+        # the create form and the cycle page's setup box cut it too, and what
+        # answered the hit test on `main` was the footer.
+        ("new", 1000, 560),
+        ("cycle", 1000, 560),
+    ],
+)
+def test_the_popup_is_drawn_whole_whatever_box_its_field_scrolls_in(
+    surfaces: dict[str, tuple[str, bool]], tmp_path: Path, surface: str, width: int, height: int
+):
+    """A popup inside a scroll container is clipped by it, and three of the boxes
+    a date field sits in are scroll containers. So the popup is the body's child
+    (`container` in `calendarFor`), and what is asked here is the pixel: the
+    card's lowest row inside the window answers as the popup and not as whatever
+    is painted where it should have been. A resolved position cannot say that —
+    the clipped card on /cycles had a perfectly good rectangle."""
+    page, _ = surfaces[surface]
+    found = measured_in(chrome(), page, tmp_path / f"{surface}.html", width, _OPENED_WHOLE,
+                        height=height)
+
+    assert found["box"] and found["open"], f"no calendar opened on {surface}: {found}"
+    assert found["parent"] == "BODY", found
+    assert found["whole"], f"the card is cut on {surface}; the hit test answered {found}"
+
+
+def _page_with_a_date_field_in_a_scroller(index: Index, room: str) -> str:
+    """The harness page with the box inside a box that scrolls, below `room` of
+    nothing — the shape of a field in `.pagefill` or in the record's fields pane."""
+    page = _page_with_a_date_field(index, date(2026, 8, 17))
+    return page.replace(
+        '<form id="edit">',
+        f'<div id="scroller" style="overflow: auto; height: 100vh">'
+        f'<div style="height: {room}"></div><form id="edit">',
+    ).replace("</form>", '</form><div style="height: 200vh"></div></div>')
+
+
+def test_the_popup_follows_its_box_when_the_box_scrolls(seed_index: Index, tmp_path: Path):
+    """Beside its box the popup moved with it for free. On the body it stays where
+    it was put unless something says otherwise, and a scroll inside a box does not
+    bubble to the window — so this scrolls the box, not the page."""
+    page = _page_with_a_date_field_in_a_scroller(seed_index, "100px")
+    found = measured_in(chrome(), page, tmp_path / "scroller.html", 1000, """
+      const box = document.getElementById('start');
+      openCalendar(box);
+      const gap = () => document.querySelector('.datepicker.active')
+        .getBoundingClientRect().top - box.getBoundingClientRect().bottom;
+      const before = gap();
+      document.getElementById('scroller').scrollTop = 60;
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50)));
+      return {before, after: gap(), moved: box.getBoundingClientRect().top};
+    """, height=600)
+
+    assert found["moved"] < 100, f"the box did not scroll, so nothing was asked: {found}"
+    assert abs(found["after"] - found["before"]) < 1, (
+        f"the popup stayed where it was while its box scrolled away: {found}"
+    )
+
+
+def test_a_box_at_the_foot_of_the_window_opens_its_calendar_upward(
+    seed_index: Index, tmp_path: Path
+):
+    """The library flips the popup above its box only when the box's scroll
+    container has no room below, which was the right frame while that container
+    clipped the popup and is the wrong one now. Here the container is the whole
+    window and its foot is just under the box, so the card goes above it."""
+    page = _page_with_a_date_field_in_a_scroller(seed_index, "calc(100vh - 60px)")
+    found = measured_in(chrome(), page, tmp_path / "foot.html", 1000, """
+      const box = document.getElementById('start');
+      openCalendar(box);
+      const card = document.querySelector('.datepicker.active .datepicker-picker')
+        .getBoundingClientRect();
+      const field = box.getBoundingClientRect();
+      return {cardTop: card.top, cardBottom: card.bottom, boxTop: field.top,
+              boxBottom: field.bottom, window: innerHeight};
+    """, height=600)
+
+    assert found["boxBottom"] <= found["window"], f"the box is off the window: {found}"
+    assert found["cardTop"] >= 0, found
+    assert found["cardBottom"] <= found["boxTop"] + 0.5, (
+        f"the card opened downward, past the foot of the window: {found}"
+    )
+
+
+def test_firefox_offers_one_calendar_on_the_start_a_cycle_form(
+    seed_index: Index, tmp_path: Path
+):
+    """The other half of jcanton's report, 2026-12-01: two calendars on one form,
+    the first of them Firefox's own. The create form's date boxes wore the
+    browser's border and no `.field`, and the Firefox wrapper is only put round a
+    box that wears it (`wrapForClipping`), so their native button stayed and
+    opened Firefox's picker beside ours."""
+    page = render_cycles(seed_index, ROUTES, base_commit="deadbee")
+
+    with driving(page, tmp_path / "firefox-cycles.html") as browser:
+        found = browser.js("""(() => {
+          return ['starts', 'reviews'].map((id) => {
+            const box = document.getElementById(id);
+            const r = box.getBoundingClientRect();
+            const over = document.elementFromPoint(r.right - 6, r.top + r.height / 2);
+            return {id, wrapped: box.parentNode.classList.contains('datewrap'),
+                    frame: getComputedStyle(box.parentNode).borderRightWidth,
+                    strip: over === box ? 'the box' : 'something else'};
+          });
+        })()""")
+
+    for one in found:
+        assert one["wrapped"], f"Firefox keeps its own calendar button on #{one['id']}: {one}"
+        assert one["frame"] == "1px", f"the wrapper draws no frame round #{one['id']}: {one}"
+        assert one["strip"] == "something else", (
+            f"Firefox's button on #{one['id']} still answers a click: {one}"
+        )

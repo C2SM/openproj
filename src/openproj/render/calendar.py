@@ -51,6 +51,11 @@ _CALENDAR_STYLE = """
 .datepicker { width: min-content; }
 .datepicker:not(.active) { display: none; }
 .datepicker-dropdown { padding-top: 4px; position: absolute; z-index: 40; }
+/* Opened above its box the gap goes under the card, or the card's last 4px sit
+   over the top of the box. Upstream's sheet carried this pair and the pruning
+   kept only the first half, which was unseen while a popup hardly ever opened
+   upward. `keepInTheWindow` opens one upward whenever the window is short. */
+.datepicker-dropdown.datepicker-orient-top { padding-top: 0; padding-bottom: 4px; }
 .datepicker-picker {
   background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
   box-shadow: 0 6px 18px rgb(0 0 0 / .18); display: flex; flex-direction: column;
@@ -267,11 +272,45 @@ _CALENDAR_STYLE = """
 # and `&` spelled out, and a script whose `&&` has become `&amp;&amp;` is a
 # script that throws on its first line.
 _GLUE = Markup("""
-// Every picker this page has made, keyed by the box it belongs to. Weak, so that
-// the table — which replaces its whole tbody on every `draw()` — drops the
-// pickers belonging to the rows it threw away, without this file having to know
-// that the table does that.
-const CALENDARS = new WeakMap();
+// Every picker this page has made, keyed by the box it belongs to. A `Map` and
+// not the `WeakMap` it was, because the popups now live on the body and not
+// beside their boxes (see `container` in `calendarFor`): a box the table throws
+// away no longer takes its popup with it, so `dropOrphans` has to walk this to
+// find the ones left behind, and a weak map cannot be walked.
+const CALENDARS = new Map();
+
+// **The popup is the body's child, so it has to be told when its box goes.**
+// The table replaces its whole tbody on every `draw()`, and a live update can do
+// that while a cell's calendar is open: the box is gone, and its popup would stay
+// on screen, anchored to nothing and still listening on `document`. An observer
+// rather than a hook in `draw()`, for the reason the `focusin` listener below is
+// delegated: three hosts build their boxes at runtime and a hook per host is
+// three places for one to be forgotten.
+//
+// Only removals are looked at, and the walk is over this page's pickers — one
+// per date box anybody has opened — and not over the nodes that were removed.
+function dropOrphans(records) {
+  if (!records.some((record) => record.removedNodes.length)) return;
+  for (const [box, picker] of CALENDARS) {
+    if (box.isConnected) continue;
+    picker.destroy();
+    CALENDARS.delete(box);
+  }
+}
+new MutationObserver(dropOrphans).observe(document.documentElement,
+  { childList: true, subtree: true });
+
+// And when anything moves the box, the popup follows it. Beside the box it moved
+// with the box for free; on the body it stays where it was put while the box
+// scrolls away under it — inside `.pagefill`, inside the record page's fields
+// pane, inside the table's own scroller. Capture, because a scroll on an element
+// does not bubble to the window. The `.suggest` list beside a combobox is parked
+// the same way and follows the same two events (`attachSuggest`).
+function placeOpenCalendars() {
+  for (const picker of CALENDARS.values()) if (picker.active) picker.picker.place();
+}
+addEventListener('scroll', placeOpenCalendars, true);
+addEventListener('resize', placeOpenCalendars);
 
 // The picker hands `beforeShowDay` a LOCAL-midnight Date. `toISOString()` on one
 // of those prints the day BEFORE anywhere east of Greenwich, so every cell is
@@ -423,12 +462,11 @@ function describeGrid(picker, box) {
 // what most of these fields are being set to, and the gesture this replaces is
 // pressing Next eleven times to reach it.
 //
-// **`type="button"`, and it is not belt and braces.** The library inserts its
-// popup with `inputField.after()`, so the whole widget lands inside whatever form
-// the box is in — the record form on one page, the create form on the other — and
-// a bare `<button>` inside a form is a submit button. Pressing a chip would have
-// submitted the record form. The library's own prev, next, Today and Clear carry
-// the same attribute for the same reason.
+// **`type="button"`.** The popup is on the body now and in no form, so a bare
+// `<button>` here would submit nothing today. It is kept because the popup was
+// inside the record form until `container` moved it, a bare button there
+// submitted the form, and a library option is one line from coming back. The
+// library's own prev, next, Today and Clear carry the same attribute.
 //
 // **Nodes and `textContent`**, like `dayInCycle` and for the same reason: this
 // widget has no place where markup is built from data, and a row built out of a
@@ -492,6 +530,24 @@ function chipsFor(picker) {
   return row;
 }
 
+// Measured at `display: block` and put back, the way the library's own `place()`
+// does it: `show()` places the popup BEFORE it adds `.active`, so at this moment
+// the card is `display: none` and has no height to measure.
+function keepInTheWindow(picker) {
+  const element = picker.picker.element;
+  const was = element.style.display;
+  element.style.display = 'block';
+  const card = element.getBoundingClientRect();
+  element.style.display = was;
+  const box = picker.inputField.getBoundingClientRect();
+  const below = box.bottom + card.height <= innerHeight;
+  const above = box.top - card.height >= 0;
+  const top = below || !above ? box.bottom : box.top - card.height;
+  element.style.top = `${top + scrollY}px`;
+  element.classList.toggle('datepicker-orient-top', !(below || !above));
+  element.classList.toggle('datepicker-orient-bottom', below || !above);
+}
+
 function calendarFor(box) {
   let picker = CALENDARS.get(box);
   if (picker) return picker;
@@ -515,8 +571,32 @@ function calendarFor(box) {
     // for — `typeof … == 'function' ? … : undefined` — so a window field gets
     // the library's plain grid rather than a hook that returns nothing.
     beforeShowDay: drawsCycleBands(box) ? dayInCycle : null,
+    // **On the body, and not beside the box.** Without a container the library
+    // does `inputField.after()`, which put the popup inside every box this page
+    // wraps a date field in — and three of those are scroll containers. The
+    // cycles index's `.pagefill` is `overflow: auto` and only as tall as the form
+    // at its foot, so the popup was cut 16px under the field it opened from:
+    // jcanton, 2026-12-01, with a screenshot of a calendar reduced to the top of
+    // its header. The record page's fields pane and the table's scroller do the
+    // same to a box near their lower edge. No `overflow` on an ancestor can clip
+    // what is not inside it, which is the argument `.suggest` was moved by.
+    container: document.body,
   });
   CALENDARS.set(box, picker);
+  // **Above or below is asked of the window, not of the box's scroll container.**
+  // The library flips the popup above its box only when the box's nearest
+  // scrolling ancestor has no room below — the right frame while that ancestor
+  // was clipping the popup, and the wrong one now nothing does. Measured in a
+  // 560px window: the create form's date box opened its card downward to 754px,
+  // under the footer and off the screen, because the fields pane it sits in had
+  // no room above it either. So the library places, and then the window decides:
+  // below if the card fits there, above if it fits there instead, and below
+  // otherwise, where scrolling the page reaches the rest of it.
+  const placeByTheLibrary = picker.picker.place.bind(picker.picker);
+  picker.picker.place = () => {
+    placeByTheLibrary();
+    keepInTheWindow(picker);
+  };
   // The six events this library has, counted out of the bundle rather than taken
   // from a list: `show`, `hide`, `changeView`, `changeYear`, `changeMonth`,
   // `changeDate`. There is no `refresh` — a listener for one would be a line that
