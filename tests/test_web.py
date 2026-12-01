@@ -3723,9 +3723,11 @@ def test_the_proposal_ignores_a_cycle_that_only_a_record_mentions(
     save(client, TASK, {"cycle": 40})  # bet into a cycle nobody has written down
     page = client.get("/cycles").text
 
-    assert '<input id="number" type="number" value="13"' in page, "after the last real one"
+    assert '<input id="number" class="field" type="number" value="13"' in page, (
+        "after the last real one"
+    )
     # 2027-01-04 plus four build weeks and two of cool-down ends 2027-02-14.
-    assert '<input id="starts" type="date" value="2027-02-15"' in page, (
+    assert '<input id="starts" class="field" type="date" value="2027-02-15"' in page, (
         "the day the last recorded cycle ends, not today"
     )
 

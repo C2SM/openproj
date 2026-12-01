@@ -1748,6 +1748,19 @@ tr.carried td { color: var(--muted); }
 /* The one control on this page that creates something, so it is the one drawn in
    the accent. The shape is the default's; the colour is what is its own. */
 #start { padding: .25rem .8rem; border-color: var(--accent); color: var(--accent); }
+/* The three boxes wear `.field`. The two date boxes need it: it is the class
+   the calendar's Firefox wrapper is gated on (`wrapForClipping`), and without it
+   Firefox kept its own calendar button on this form — one box, two calendars,
+   ours from the field and Firefox's from the icon, and only ours knows what a
+   cycle is. The number box wears it so the three are one height and one border.
+   `.field` is `width: 100%` for the record page's fields column; here each box
+   is one of four things on a wrapping line, so it is sized to what it holds, and
+   on Firefox the wrapper is the visible box and takes the width — the same pair
+   `#setup` writes, for the same reason. (1,1,0) over the field rule's (0,1,1). */
+#create .field { display: inline-block; width: 9.5rem; }
+#create .field[type="number"] { width: 5rem; }
+#create .datewrap { display: inline-block; width: 9.5rem; vertical-align: middle; }
+#create .datewrap > .field { width: 100%; }
 #confirm { margin: .6rem 0 0; font-size: 13px; }
 """
     # The tree's own drawing, the same one the table page inlines. Concatenated
@@ -1813,11 +1826,12 @@ _CYCLES = """
   <h2>Start a cycle</h2>
   <p class="editbar">
     <label class="facet">number
-      <input id="number" type="number" value="{{ next.number }}" min="0" max="9999"></label>
+      <input id="number" class="field" type="number" value="{{ next.number }}"
+        min="0" max="9999"></label>
     <label class="facet">betting table
-      <input id="starts" type="date" value="{{ next.starts_on }}"></label>
+      <input id="starts" class="field" type="date" value="{{ next.starts_on }}"></label>
     <label class="facet">review meeting
-      <input id="reviews" type="date" value="{{ next.reviews_on }}"></label>
+      <input id="reviews" class="field" type="date" value="{{ next.reviews_on }}"></label>
     {#- On the same line as the three boxes it acts on. It had a row to itself,
         which reads as a second step and is not one: with the goal box gone this
         form is three fields and the button that commits them, and `.editbar`
