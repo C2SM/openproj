@@ -324,3 +324,53 @@ def test_a_cycle_window_runs_from_the_betting_table_to_the_next_one():
 
     assert config.cycles[37] == (date(2026, 8, 17), date(2026, 9, 27))
     assert config.cycles[38][0] == date(2026, 9, 28), "no day belongs to two cycles"
+
+
+def test_a_cool_cycle_builds_until_the_next_betting_table():
+    """design/cool-cycles.md: all build and no cool-down, whatever its file says
+    about a review meeting, and the cycle before it cools down up to it."""
+    from openproj.model import Config, Cycle
+
+    resolved = (
+        Config()
+        .with_plans(
+            [
+                Cycle(cycle=39, starts_on=date(2026, 10, 26), reviews_on=date(2026, 11, 23)),
+                Cycle(cycle=9001, starts_on=date(2026, 12, 7), reviews_on=date(2026, 12, 14)),
+                Cycle(cycle=40, starts_on=date(2027, 1, 11), reviews_on=date(2027, 2, 8)),
+            ]
+        )
+        .plans
+    )
+
+    assert resolved[9001].builds_until == date(2027, 1, 8), "the Friday before cycle 40"
+    assert resolved[9001].ends_on == date(2027, 1, 10)
+    assert not resolved[9001].assumed_review
+    assert resolved[9001].build_weeks > 4, "the 14th is not where it stops"
+    assert resolved[39].ends_on == date(2026, 12, 6)
+
+
+def test_a_cool_cycle_with_nothing_after_it_builds_the_default_length_and_says_so():
+    from openproj.model import Config, Cycle
+
+    cool = Config().with_plans([Cycle(cycle=9001, starts_on=date(2027, 2, 15))]).plans[9001]
+
+    assert cool.builds_until == date(2027, 3, 12)
+    assert cool.ends_on == cool.builds_until, "no cool-down after it either"
+    assert cool.assumed_review and cool.assumed_end
+
+
+def test_a_cool_cycle_is_named_by_how_many_cool_cycles_there_have_been():
+    from openproj.model import cycle_chip, cycle_name, is_cool
+
+    assert (cycle_name(40), cycle_name(40, capital=True), cycle_chip(40)) == (
+        "cycle 40",
+        "Cycle 40",
+        "C40",
+    )
+    assert (cycle_name(9001), cycle_name(9001, capital=True), cycle_chip(9001)) == (
+        "cool01",
+        "cool01",
+        "cool01",
+    )
+    assert is_cool(9000) and not is_cool(8999)

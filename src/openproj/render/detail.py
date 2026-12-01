@@ -17,6 +17,7 @@ from ..model import (
     Record,
     a_number,
     checklist,
+    cycle_name,
     sections,
     size_weeks,
     staffing_of,
@@ -4231,8 +4232,8 @@ def _fact_rows(index: Index, record: Record, links: Links, signed_in: str = "") 
     overrun = (
         Markup(
             ' · <span class="overrun"><span class="sev-mark sev-mark-warn"'
-            ' aria-hidden="true">▲</span> overruns cycle {} by {} weeks</span>'
-        ).format(span.overruns_cycle, f"{span.overruns_cycle_weeks:.1f}")
+            ' aria-hidden="true">▲</span> overruns {} by {} weeks</span>'
+        ).format(cycle_name(span.overruns_cycle), f"{span.overruns_cycle_weeks:.1f}")
         if span and span.overruns_cycle_weeks
         else Markup("")
     )
@@ -4256,7 +4257,7 @@ def _fact_rows(index: Index, record: Record, links: Links, signed_in: str = "") 
                 # closed box over the one sentence on the page saying a bet does
                 # not fit.
                 "warn": (
-                    f"overruns cycle {span.overruns_cycle}"
+                    f"overruns {cycle_name(span.overruns_cycle)}"
                     if span and span.overruns_cycle_weeks
                     else ""
                 ),

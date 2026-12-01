@@ -219,14 +219,14 @@ _SLIDE = """
       work on the screen twice. The slide below is what it would draw if its
       tasks went away.</span>
     {% elif e.at and links.deck %}<a href="{{ links.deck }}{{ e.cycle }}">slide {{ e.at }} of the
-      cycle {{ e.cycle }} deck</a>
-    {% elif links.deck %}<a href="{{ links.deck }}{{ e.cycle }}">on the cycle
-      {{ e.cycle }} deck</a>
+      {{ cycle_name(e.cycle) }} deck</a>
+    {% elif links.deck %}<a href="{{ links.deck }}{{ e.cycle }}">on the
+      {{ cycle_name(e.cycle) }} deck</a>
     {#- `links.deck` is empty in the static export, where a deck is of one cycle
         and the export writes one file per view of the whole plan — so there is
         no file to point at. The cycle page has the same guard for the same
         reason: no link, rather than a link to something nobody wrote. -#}
-    {% else %}<span class="hint">on the cycle {{ e.cycle }} deck</span>{% endif %}</p>
+    {% else %}<span class="hint">on the {{ cycle_name(e.cycle) }} deck</span>{% endif %}</p>
 
   {% if editable %}
   <input type="hidden" id="base" value="{{ base_commit }}">

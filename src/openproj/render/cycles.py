@@ -8,11 +8,15 @@ from markupsafe import Markup
 
 from ..index import Index, query_fields
 from ..model import (
+    COOL_CYCLES_FROM,
     Config,
     Cycle,
     Record,
+    cycle_chip,
+    cycle_name,
     days_after,
     is_bettable,
+    is_cool,
     out_to,
     size_weeks,
     without_comments,
@@ -21,7 +25,14 @@ from ..model import (
 from ..query import plain
 from ..schedule import build_end
 from .calendar import _CALENDAR_STYLE, _calendar_js
-from .controls import _FILTER_JS, _QUERY_JS, _combobox_html, _cycle_numbers, _facets_html
+from .controls import (
+    _FILTER_JS,
+    _QUERY_JS,
+    _combobox_html,
+    _cycle_numbers,
+    _facets_html,
+    _newest_first,
+)
 from .env import PHONE, _compiled
 from .icons import _ICON_ART, ICONS, icon_svg
 from .markdown import _markdown
@@ -49,7 +60,7 @@ _CYCLE = """
     so this is never drawn blank in practice, and a link whose href is empty is
     a link back to the page it is on. -#}
 {% if links.cycles %}<p class="back"><a href="{{ links.cycles }}">← all cycles</a></p>{% endif %}
-<h1>Cycle {{ c.number }}</h1>
+<h1>{{ cycle_name(c.number, capital=True) }}</h1>
 {#- The one link off this page that is not a record: the deck for the review
     meeting, which is the other thing `reviews_on` is a date for. Drawn only where
     `links.deck` is set, which is the server — a static export has no per-cycle
@@ -57,7 +68,10 @@ _CYCLE = """
     the views of the whole plan, and this is one cycle's handout. -#}
 {% if links.deck %}<p class="back"><a href="{{ links.deck }}{{ c.number }}"
   >Review deck →</a></p>{% endif %}
-{% if c.recorded %}
+{% if c.recorded and c.cool %}
+<p class="meta">{{ on(c.starts_on) }} → builds until <b>{{ on(c.builds_until) }}</b>,
+   a cool cycle: all build up to the next betting table</p>
+{% elif c.recorded %}
 <p class="meta">{{ on(c.starts_on) }} → builds until <b>{{ on(c.builds_until) }}</b>
    → cool-down ends {{ on(c.ends_on) }}</p>
 {% else %}
@@ -103,22 +117,30 @@ _CYCLE = """
     <dd><span class="read">{{ on(c.starts_on) }}</span>
         <input type="date" id="starts_on" name="starts_on" data-type="date"
                value="{{ c.starts_on }}" class="field"></dd>
+    {#- A cool cycle builds until the next betting table, which is that
+        cycle's date to move and not this one's. -#}
+    {% if not c.cool %}
     <dt><label for="reviews_on">Review meeting</label></dt>
     <dd><span class="read">{{ on(c.reviews_on) }}</span>
         <input type="date" id="reviews_on" name="reviews_on" data-type="date"
                value="{{ c.reviews_on }}" class="field"></dd>
+    {% endif %}
     {#- Both of the above are meetings somebody put in a calendar. Everything
         below is worked out from them and from the holidays, so it is written in
         the derived style and has no box. -#}
     <dt class="derived">Builds until</dt>
     <dd class="derived">{{ on(c.builds_until) }} · {{ c.build_weeks }} working weeks
-      {% if c.assumed_review %}<span class="warnish">— assumed: this cycle names
+      {% if c.assumed_review and c.cool %}<span class="warnish">— assumed: no
+        cycle starts after this one</span>
+      {%- elif c.assumed_review %}<span class="warnish">— assumed: this cycle names
         no review meeting</span>{% endif %}</dd>
+    {% if not c.cool %}
     <dt class="derived">Cool-down ends</dt>
     <dd class="derived">{{ on(c.ends_on) }}
       {% if c.assumed_end %}<span class="warnish">— assumed: the next cycle's
         betting table is what ends it, and there is no record after this
         one</span>{% endif %}</dd>
+    {% endif %}
   </dl>
 </form>
 
@@ -177,7 +199,7 @@ _CYCLE = """
     column cannot show where it came from. -#}
 <p class="hint" id="carried">Counted above, and carried in from an earlier cycle:
   {% for row in c.carried %}<a href="{{ links.record }}{{ row.id }}">{{ row.title
-  }}</a> (bet in {{ row.cycle }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>
+  }}</a> (bet in {{ cycle_name(row.cycle) }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>
 {% endif %}
 
 {#- What the cycle produced, directly under what was planned for it and above the
@@ -231,7 +253,7 @@ _CYCLE = """
         eaten, and the cell read `07.10.2026· ▲`. -#}
     <td class="num">{% if row.ended %}{{ on(row.ended) }}
       {%- if row.over %} · <span class="overrun"><span class="sev-mark sev-mark-warn"
-        aria-hidden="true">▲</span> {{ row.over }} wk past cycle {{ row.over_cycle
+        aria-hidden="true">▲</span> {{ row.over }} wk past {{ cycle_name(row.over_cycle)
         }}</span>{% endif %}{% else %}<span class="quiet">no end date</span>{% endif %}</td>
   </tr>
   {% endfor %}
@@ -342,7 +364,7 @@ _CYCLE = """
         would sort its title against everybody else's kind. It is also what keeps
         the tree's indent under the header it belongs to. -#}
     <td>{% if row.bettable %}<input type="checkbox" class="bet" autocomplete="off"
-               aria-label="Bet {{ row.title }} into cycle {{ c.number }}"
+               aria-label="Bet {{ row.title }} into {{ cycle_name(c.number) }}"
                {{ 'checked' if row.in_cycle else '' }}
                {{ 'disabled' if row.carried else '' }}>{% endif %}</td>
     {#- The link's own tag stays on one line. Wrapped between `<a` and `href` it
@@ -388,8 +410,8 @@ _CYCLE = """
     <td class="derived" data-query='{{ row.query|tojson }}'>{% if editable and row.own_bet -%}
       <button type="button" class="ownbet" data-out="{{ row.out_to }}"
         data-holder="{{ row.holder }}"
-        aria-label="Bet {{ row.title }} on its own into cycle {{
-          c.number }}, out of {{ row.holder }}"
+        aria-label="Bet {{ row.title }} on its own into {{
+          cycle_name(c.number) }}, out of {{ row.holder }}"
         >Bet on its own</button>
       {%- else %}{{ row.cycle }}{% endif %}</td>
   </tr>
@@ -428,6 +450,7 @@ const BASE = document.getElementById('base');
 const BAR = document.getElementById('commitbar');
 const UNSAVED = document.getElementById('unsaved');
 const NUMBER = {{ c.number }};
+const NAME = {{ cycle_name(c.number, capital=True)|tojson }};
 // Working weeks between the two meetings, holidays taken out — the server's
 // answer, shipped rather than recomputed. See the input listener below.
 const BUILD_WEEKS = {{ c.build_weeks }};
@@ -480,7 +503,7 @@ async function put(fields, body = null) {
     // browser and sent when it is back (`OUTBOX`, the shell), under the cycle's
     // own key, and the caller hears `{kept: true}` rather than an answer.
     if (committed === null && OUTBOX.lost(error)
-        && OUTBOX.keep(`cycle:${NUMBER}`, `Cycle ${NUMBER}`, BASE.value, fields, body)) {
+        && OUTBOX.keep(`cycle:${NUMBER}`, NAME, BASE.value, fields, body)) {
       return {kept: true};
     }
     say(`Not saved — ${error.message}. Press Save again: it sends the same values `
@@ -555,11 +578,10 @@ async function saveSetup() {
   // left the server refusing "blank" about a box holding a word. The server is
   // the one place that decides what a cycle field may hold, and it can only name
   // the value if it is given the value.
-  const fields = {
-    starts_on: setup.querySelector('[name=starts_on]').value,
-    reviews_on: setup.querySelector('[name=reviews_on]').value.trim(),
-    availability,
-  };
+  const fields = {starts_on: setup.querySelector('[name=starts_on]').value, availability};
+  // Not drawn on a cool cycle, which has no review meeting of its own.
+  const reviews = setup.querySelector('[name=reviews_on]');
+  if (reviews) fields.reviews_on = reviews.value.trim();
   if (GOAL_DIRTY) fields.goal = GOAL.value.trim();
   // `null` and not the unchanged text: the write path merges a body three ways,
   // and sending one nobody edited makes every roster save a body edit too.
@@ -1792,8 +1814,9 @@ _CYCLES = """
       that does nothing, which is how a reader learns to stop pressing them. -#}
   {% for c in cycles %}
   <li class="card{{ ' over' if c.over else '' }}">
-    <h2>{% if per_cycle_page %}<a href="{{ links.cycle }}{{ c.number }}">Cycle {{ c.number
-      }}</a>{% else %}Cycle {{ c.number }}{% endif %}</h2>
+    <h2>{% if per_cycle_page %}<a href="{{ links.cycle }}{{ c.number }}">{{
+      cycle_name(c.number, capital=True) }}</a>{% else %}{{
+      cycle_name(c.number, capital=True) }}{% endif %}</h2>
     <p class="window">{% if c.recorded %}{{ on(c.starts_on) }} → builds until
       {{ on(c.builds_until) }}{% elif c.starts_on %}{{ on(c.starts_on) }} → {{ on(c.ends_on) }}
       {% else %}no dates{% endif %}
@@ -1828,9 +1851,12 @@ _CYCLES = """
     <label class="facet">number
       <input id="number" class="field" type="number" value="{{ next.number }}"
         min="0" max="9999"></label>
+    {#- Ticking it swaps the number for the next cool one, and typing a number
+        from {{ next.cool_from }} up ticks it: the number is the only marker. -#}
+    <label class="facet"><input id="cool" type="checkbox"> cool cycle</label>
     <label class="facet">betting table
       <input id="starts" class="field" type="date" value="{{ next.starts_on }}"></label>
-    <label class="facet">review meeting
+    <label class="facet" id="reviews-label">review meeting
       <input id="reviews" class="field" type="date" value="{{ next.reviews_on }}"></label>
     {#- On the same line as the three boxes it acts on. It had a row to itself,
         which reads as a second step and is not one: with the goal box gone this
@@ -1845,7 +1871,7 @@ _CYCLES = """
       into existence, and the goal is then edited where it is read, above the
       betting table it is about. Two places to write one field is one place too
       many. -#}
-  <p class="confirm" id="confirm" hidden>Start cycle <b id="confirm-number"></b> on
+  <p class="confirm" id="confirm" hidden>Start <b id="confirm-name"></b> on
     <b id="confirm-starts"></b>, <b id="confirm-length"></b>, with
     <b id="confirm-people"></b>? This commits a cycle record.
     <button type="button" id="yes">Yes, start it</button>
@@ -1856,13 +1882,34 @@ const ROSTER = {{ roster|tojson }};
 const START = document.getElementById('start');
 const CONFIRM = document.getElementById('confirm');
 const field = id => document.getElementById(id);
+const COOL_FROM = {{ next.cool_from }};
+const NEXT = {proper: {{ next.number }}, cool: {{ next.cool_number }}};
+const isCool = () => Number(field('number').value) >= COOL_FROM;
+// `cycle_name` in model.py, for a number typed into this form
+const nameOf = (n, capital = false) => n >= COOL_FROM
+  ? `cool${String(n - COOL_FROM).padStart(2, '0')}`
+  : `${capital ? 'C' : 'c'}ycle ${n}`;
+
+// A cool cycle builds until the next betting table, so it has no review meeting
+// to ask for. `style.display` because `.facet` sets a display that would beat
+// the `hidden` attribute.
+function showCool() {
+  field('cool').checked = isCool();
+  field('reviews-label').style.display = isCool() ? 'none' : '';
+}
+field('cool').onchange = () => {
+  field('number').value = field('cool').checked ? NEXT.cool : NEXT.proper;
+  showCool();
+};
+field('number').addEventListener('input', showCool);
+showCool();
 
 // Starting a cycle writes a file and moves every date on every page that reads
 // it. It was one click on a button beside four inputs somebody had just been
 // typing in, with no sentence anywhere saying what the click would do.
 START.onclick = () => {
   const people = Object.keys(ROSTER).length;
-  field('confirm-number').textContent = field('number').value;
+  field('confirm-name').textContent = nameOf(Number(field('number').value));
   field('confirm-starts').textContent = field('starts').value;
   // Measured from the two dates in front of you, and not from `#build` and
   // `#cooldown` — two inputs this form stopped having when it started asking for
@@ -1874,7 +1921,9 @@ START.onclick = () => {
   const weeks = Math.round(
     (Date.parse(field('reviews').value) - Date.parse(field('starts').value))
     / (7 * 24 * 60 * 60 * 1000));
-  field('confirm-length').textContent = Number.isFinite(weeks) && weeks > 0
+  field('confirm-length').textContent = isCool()
+    ? 'all build up to the next betting table'
+    : Number.isFinite(weeks) && weeks > 0
     ? `${weeks} week${weeks === 1 ? '' : 's'} to the review meeting`
     : 'dates not set';
   field('confirm-people').textContent =
@@ -1894,7 +1943,7 @@ document.getElementById('no').onclick = () => {
 // the same rates. All of it is corrected on the cycle's own page afterwards.
 document.getElementById('yes').onclick = async () => {
   const number = Number(field('number').value);
-  const offline = OUTBOX.needs(`Starting cycle ${number}`);
+  const offline = OUTBOX.needs(`Starting ${nameOf(number)}`);
   if (offline) { announce(offline); return; }
   dispatchEvent(new Event('openproj:writing'));
   let committed = null;
@@ -1907,7 +1956,7 @@ document.getElementById('yes').onclick = async () => {
         // null and the refusal can only say "blank" about a box with a word in it.
         fields: {
           starts_on: field('starts').value,
-          reviews_on: field('reviews').value,
+          ...(isCool() ? {} : {reviews_on: field('reviews').value}),
           availability: ROSTER,
         },
         // null, not "": the write path treats a null body as "leave it alone"
@@ -1940,7 +1989,7 @@ document.getElementById('yes').onclick = async () => {
     // value already equals the one being sent, so the re-send merges with itself
     // and answers 200. It is not refused — this sentence used to say it would be
     // — and `/cycles` is where the numbers that exist are listed.
-    announce(`Cycle ${number} was not started — ${error.message}. Press Start it again: `
+    announce(`${nameOf(number, true)} was not started — ${error.message}. Press Start it again: `
              + 'it writes the same cycle with the same dates and the same roster, '
              + 'so a first press that did land is not made twice.');
     CONFIRM.hidden = true;
@@ -1977,11 +2026,11 @@ _PEOPLE = """
     to the search box. -#}
 {%- if load.cycle is not none %}
 <p class="hint">
-  {%- if load.recorded %} The weeks are cycle {{ load.cycle }}'s: what is bet on
+  {%- if load.recorded %} The weeks are {{ cycle_name(load.cycle) }}'s: what is bet on
   somebody there, against what they are available for. Weeks bet into another cycle
   are counted beside them, and work bet into no cycle at all is in the rows and in no
   number.
-  {%- else %} The weeks are cycle {{ load.cycle }}'s: what is bet on somebody there.
+  {%- else %} The weeks are {{ cycle_name(load.cycle) }}'s: what is bet on somebody there.
   That cycle has no record, so there is no availability to bet it against.
   {%- endif %}</p>
 {%- endif %}
@@ -2058,12 +2107,12 @@ _PEOPLE = """
           <span class="bar"><span style="width: {{ person.percent }}%"></span></span></span>
         {%- elif person.held and load.recorded %}
         <span class="load stranger"><b class="num held">{{ '%.1f'|format(person.held) }}</b>
-          weeks bet, and not on cycle {{ load.cycle }}'s roster</span>
+          weeks bet, and not on {{ cycle_name(load.cycle) }}'s roster</span>
         {%- elif person.held %}
         <span class="load"><b class="num held">{{ '%.1f'|format(person.held) }}</b>
           weeks bet against no roster</span>
         {%- elif load.cycle is not none and not person.unsized %}
-        <span class="load none">nothing bet in cycle {{ load.cycle }}</span>
+        <span class="load none">nothing bet in {{ cycle_name(load.cycle) }}</span>
         {%- endif %}
         {#- What the weeks beside it do not count. Its own item rather than a
             clause inside the load span, because it has to sit beside all four of
@@ -2599,6 +2648,12 @@ def _proposed(index: Index, number: int, window: tuple[date, date] | None) -> Cy
     )
 
 
+def _cycle_cell(number: int | None) -> int | str:
+    if number is None:
+        return "—"
+    return cycle_chip(number) if is_cool(number) else number
+
+
 def _bet_row(
     record: Record, number: int, by_id: dict[str, Record], rung: str = ""
 ) -> dict:
@@ -2676,7 +2731,7 @@ def _bet_row(
         # this yet", which is a thing that can be fixed by ticking the box on the
         # same row — and a task has no box, because the bet it is part of is the
         # row above it. Two different silences, drawn differently.
-        "cycle": (record.cycle if record.cycle is not None else "—") if rung == "" else "",
+        "cycle": "" if rung else _cycle_cell(record.cycle),
         "in_cycle": record.cycle == number,
         "carried": carried,
         # A task can leave its pitch and be bet on its own — jcanton, 2026-10-12,
@@ -2955,6 +3010,7 @@ def _cycle_view(index: Index, number: int, links: Links = ROUTES) -> dict:
 
     return {
         "number": number,
+        "cool": is_cool(number),
         "recorded": plan is not None,
         "dated": window is not None,
         "starts_on": proposed.starts_on.isoformat(),
@@ -3013,7 +3069,7 @@ def render_cycle(
         calendar=_calendar_js(index),
     )
     return _page(
-        f"Cycle {number}",
+        cycle_name(number, capital=True),
         body,
         # Last, because the calendar's cell rules win their ties on source order
         # — see the ladder comment in `calendar.py`.
@@ -3099,8 +3155,16 @@ def render_cycles(index: Index, links: Links = STATIC, base_commit: str | None =
     # config, or one that records point at with nothing behind it, is exactly
     # the cycle somebody needs to find: it holds work and holds no record.
     numbers = _cycle_numbers(index)
-    rows = [_cycle_totals(index, number) for number in sorted(numbers, reverse=True)]
-    last = index.plans[max(index.plans)] if index.plans else None
+    rows = [_cycle_totals(index, number) for number in _newest_first(index, numbers)]
+    # The latest cycle by date, cool or not: the next one starts after it, with
+    # its people. Its length comes from the latest proper cycle, because a cool
+    # cycle has no review meeting to measure one from.
+    last = max(index.plans.values(), key=lambda p: (p.starts_on, p.cycle), default=None)
+    shape = max(
+        (p for p in index.plans.values() if not is_cool(p.cycle)),
+        key=lambda p: (p.starts_on, p.cycle),
+        default=None,
+    )
     # The number to propose comes from the cycles the plan has *decided* — the
     # ones with a record and the ones config/cycles.yaml dates — and not from
     # every number a record happens to mention. A plan whose cycles live only in
@@ -3112,8 +3176,13 @@ def render_cycles(index: Index, links: Links = STATIC, base_commit: str | None =
     # today. Record-referenced numbers belong to the listing; they are not a
     # decision about when the next cycle begins.
     decided = set(index.plans) | set(index.cycles)
-    top = max(decided) if decided else 0
-    ends = index.cycles.get(top)
+    # A cool cycle does not use up a number, so the counter skips them.
+    top = max((n for n in decided if not is_cool(n)), default=0)
+    cool_top = max((n for n in decided if is_cool(n)), default=COOL_CYCLES_FROM)
+    latest = max(
+        (n for n in decided if n in index.cycles), key=lambda n: index.cycles[n][0], default=None
+    )
+    ends = index.cycles.get(latest) if latest is not None else None
     # Asked once, because it now decides the create form, the calendar and the
     # calendar's sheet rather than only the first — the same reason `render_table`
     # gives for hoisting its own.
@@ -3136,6 +3205,8 @@ def render_cycles(index: Index, links: Links = STATIC, base_commit: str | None =
         # new cycle's own page.
         next={
             "number": top + 1,
+            "cool_number": cool_top + 1,
+            "cool_from": COOL_CYCLES_FROM,
             # `days_after`, because the cycle this reads from may be the one
             # somebody dated at the end of the calendar: a day past that would be
             # `/cycles` gone too.
@@ -3143,12 +3214,12 @@ def render_cycles(index: Index, links: Links = STATIC, base_commit: str | None =
             "reviews_on": days_after(
                 days_after(ends[1], 1) if ends else index.today,
                 _DEFAULT_CYCLE_DAYS
-                if last is None or last.reviews_on is None
-                else (last.reviews_on - last.starts_on).days,
+                if shape is None or shape.reviews_on is None
+                else (shape.reviews_on - shape.starts_on).days,
             ).isoformat(),
             # Which cycle the roster below was taken from, which is the last one
             # with a record and not necessarily the last one that exists.
-            "from_cycle": max(index.plans) if index.plans else top,
+            "from_cycle": last.cycle if last else top,
             # The people who worked the last cycle, at the rates they worked it
             # at. A team changes slowly and availability changes every cycle, so
             # this is a starting point to correct rather than a claim — and it

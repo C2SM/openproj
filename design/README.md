@@ -26,6 +26,7 @@ the `Dockerfile`.
 | `cycle-calendar.md`  | why the date picker is a widget and not a rule, the library audit behind it, and the timeline's half |
 | `body-tables-links-selection.md` | five features decided together: tables aligned on save, a card for every record, a record from a selection, done without a PR, forge references |
 | `keyboard-shortcuts.md` | the one registry behind every shortcut, the `g` sequences and their badges, and the `?` sheet |
+| `cool-cycles.md` | a cycle numbered 9000 or more: all build, labelled `cool01`, and out of the counter's way |
 | `hackmd-observed.md` | what the team's HackMD actually contained, measured before this tool existed                         |
 | `QUEUE.md`           | the work queue: what is next, and what was accepted as a gap                                         |
 | `probes/`            | measurements — CI timings, load runs, the concurrency audit                                          |

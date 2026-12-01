@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 
 from markupsafe import Markup
 
@@ -4600,8 +4601,8 @@ def _suggestions(index: Index, linkable: bool = False, live: bool = False) -> di
             if linkable
             else {}
         ),
-        # Newest first: the cycle being bet into is nearly always the highest
-        # number, and the label is the window, because 37 means nothing and
+        # Newest first: the cycle being bet into is nearly always the latest
+        # one, and the label is the window, because 37 means nothing and
         # "2026-08-24 → 2026-10-04" is the thing being agreed to.
         "cycles": [
             {
@@ -4615,7 +4616,7 @@ def _suggestions(index: Index, linkable: bool = False, live: bool = False) -> di
                     else "no dates"
                 ),
             }
-            for number in sorted(_cycle_numbers(index), reverse=True)
+            for number in _newest_first(index, _cycle_numbers(index))
         ],
     }
 
@@ -4632,6 +4633,19 @@ def _cycle_numbers(index: Index) -> set[int]:
         set(index.plans)
         | set(index.cycles)
         | {e.cycle for e in index.plan.values() if e.cycle is not None}
+    )
+
+
+def _newest_first(index: Index, numbers: set[int]) -> list[int]:
+    """Latest start first, and the undated after them by number.
+
+    By date and not by number, because a cool cycle's 9001 would otherwise sit
+    above every proper cycle for ever.
+    """
+    return sorted(
+        numbers,
+        key=lambda n: (n in index.cycles, index.cycles[n][0] if n in index.cycles else date.min, n),
+        reverse=True,
     )
 
 

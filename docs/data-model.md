@@ -156,6 +156,11 @@ the betting table and the first day of build, `reviews_on` is the review. Beside
 build ends, how many **working** weeks it holds with the holidays taken out, where cool-down ends —
 is derived, and a date the tool had to assume is marked as assumed.
 
+A cycle numbered 9000 or more is a **cool cycle**, shown as `cool01` for `cycles/9001.md`. It has
+everything a cycle has, but it is all build up to the next betting table, so it has no review
+meeting and no cool-down, and it does not use up a number: the next proper cycle after 39 is still
+40. Start one from the "cool cycle" box on `/cycles`.
+
 A record's `cycle:` records **where a bet was made** and is never re-stamped, so an overrun keeps
 accusing. Everything under a pitch takes the pitch's, and a project therefore has no cycle at all.
 

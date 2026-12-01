@@ -14,7 +14,10 @@ from ..model import (
     Slide,
     bet_of,
     checklist_items,
+    cycle_name,
     cycle_of,
+    days_after,
+    is_cool,
     lead_text,
     only_sections,
     sections,
@@ -157,8 +160,8 @@ _DECK = (
 {#- Asked, because the deck can be reached by its address in a plan that does not
     list Cycles, and there `links.cycle` is blank: the cycle page answers too, but
     an unlisted view is one nothing else links to (`render.opened`). -#}
-{% if links.cycle %}<p class="back deckbar"><a href="{{ links.cycle }}{{ d.number }}">← cycle {{
-  d.number }}</a></p>{% endif %}
+{% if links.cycle %}<p class="back deckbar"><a href="{{ links.cycle }}{{ d.number }}">← {{
+  cycle_name(d.number) }}</a></p>{% endif %}
 {#- The controls on a line of their own, under the way back — jcanton,
     2026-08-25: "I'd like the buttons for present a zoom to be on a newline,
     below <- cycle N". A back link and a verb are two different kinds of thing
@@ -206,7 +209,7 @@ _DECK = (
     </p>
     <div class="sheets" id="sheets">
 <article class="slide title" data-id="title" data-key="title">
-  <h1>Cycle {{ d.number }}</h1>
+  <h1>{{ cycle_name(d.number, capital=True) }}</h1>
   <p class="lead">Review</p>
   <p class="when">{% if d.reviews_on %}{{ on(d.reviews_on) }}{% if d.assumed_review %}
     <span class="assumed">\u2014 assumed: this cycle names no review meeting</span>
@@ -226,11 +229,11 @@ _DECK = (
     holds no work. The way out is the cycle's own page, which is where work gets
     bet into it. -#}
 <article class="slide empty" data-id="empty" data-key="empty">
-  <h2>Nothing is bet into cycle {{ d.number }}</h2>
+  <h2>Nothing is bet into {{ cycle_name(d.number) }}</h2>
   <p>A deck is one slide per piece of work in the cycle, and this cycle holds
      none yet. Bet something into it on
-     {% if links.cycle %}<a href="{{ links.cycle }}{{ d.number }}">the cycle {{ d.number
-     }} page</a>{% else %}the cycle {{ d.number }} page{% endif %}
+     {% if links.cycle %}<a href="{{ links.cycle }}{{ d.number }}">the {{
+     cycle_name(d.number) }} page</a>{% else %}the {{ cycle_name(d.number) }} page{% endif %}
      and it will have a slide here.</p>
 </article>
 {% endfor %}
@@ -745,6 +748,7 @@ _DECK_SCRIPT = """
 <script>
 (() => {
 const NUMBER = {{ d.number|tojson }};
+const NAME = {{ cycle_name(d.number, capital=True)|tojson }};
 const BASE = {{ base_commit|tojson }};
 const MAY_WRITE = {{ may_write|tojson }};
 const DETAIL = {{ links.record|tojson }};
@@ -974,7 +978,7 @@ async function save() {
     // out is one order against the base this page was drawn from. And if the
     // lost answer had in fact committed it, the same order merges with itself.
     if (OUTBOX.lost(error)
-        && OUTBOX.keep(`cycle:${NUMBER}`, `Cycle ${NUMBER}`, BASE, {deck_order: ids}, null)) {
+        && OUTBOX.keep(`cycle:${NUMBER}`, NAME, BASE, {deck_order: ids}, null)) {
       announce(`Slide order, ${ids.length} slides: ${OUTBOX.said}.`);
       return;
     }
@@ -1804,7 +1808,15 @@ def _deck_view(
     slides = [one for record in chosen for one in slides_of(index, record, links, assets)]
     return {
         "number": number,
-        "reviews_on": proposed.reviews_on.isoformat() if proposed.reviews_on else "",
+        # A cool cycle is reviewed at the next betting table, the day after it
+        # stops building.
+        "reviews_on": (
+            days_after(proposed.ends_on, 1).isoformat()
+            if is_cool(number) and proposed.ends_on
+            else proposed.reviews_on.isoformat()
+            if proposed.reviews_on
+            else ""
+        ),
         "assumed_review": proposed.assumed_review,
         # The FIELD, not the body — the same as the cycle page reads
         # (`cycles.py`, `"goal": plan.goal`), and as text rather than markdown
@@ -1862,7 +1874,7 @@ def render_deck(
     """
     view = _deck_view(index, number, links, asset)
     return _page(
-        f"Cycle {number} review",
+        f"{cycle_name(number, capital=True)} review",
         _compiled(_DECK + _DECK_SCRIPT).render(
             d=view,
             links=links,
