@@ -199,7 +199,7 @@ _CYCLE = """
     column cannot show where it came from. -#}
 <p class="hint" id="carried">Counted above, and carried in from an earlier cycle:
   {% for row in c.carried %}<a href="{{ links.record }}{{ row.id }}">{{ row.title
-  }}</a> (bet in {{ cycle_name(row.cycle) }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>
+  }}</a> (bet in {{ cycle_name(row.cycle) if row.cycle is not none else row.cycle }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>
 {% endif %}
 
 {#- What the cycle produced, directly under what was planned for it and above the

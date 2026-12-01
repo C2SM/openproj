@@ -4637,14 +4637,15 @@ def _cycle_numbers(index: Index) -> set[int]:
 
 
 def _newest_first(index: Index, numbers: set[int]) -> list[int]:
-    """Latest start first, and the undated after them by number.
+    """The undated first, then latest start first.
 
     By date and not by number, because a cool cycle's 9001 would otherwise sit
-    above every proper cycle for ever.
+    above every proper cycle for ever. A cycle with no dates is one bet into
+    before anybody planned it, which is the newest thing there is.
     """
     return sorted(
         numbers,
-        key=lambda n: (n in index.cycles, index.cycles[n][0] if n in index.cycles else date.min, n),
+        key=lambda n: (n not in index.cycles, index.cycles.get(n, (date.min,))[0], n),
         reverse=True,
     )
 
