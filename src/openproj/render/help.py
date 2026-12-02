@@ -119,7 +119,7 @@ def _without_title(text: str) -> str:
 
     The page draws `doc.label` as the section's heading, so the file's first line
     would land directly under an `<h2>` saying nearly the same words — the
-    rendering fault `_drop_repeated_title` exists to prevent on a record page.
+    rendering fault `_drop_repeated_title` exists to prevent on a slide.
     Unconditional here where that one compares, because the files in `DOCS` are
     known and every one of them opens by naming itself; a file that does not simply
     keeps its first section, which is what the regex not matching already means.

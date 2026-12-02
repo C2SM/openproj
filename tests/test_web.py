@@ -4156,10 +4156,8 @@ def test_a_pr_reference_is_linked_in_prose_and_left_alone_everywhere_else(client
 
 def test_the_preview_renders_with_the_page_s_own_markdown(client: TestClient):
     """It built a second MarkdownIt, and the second one disagreed with `_MD` about
-    both of the things it had been taught: tables were not enabled, so a table
-    previewed as a wall of pipes and rendered as a table once saved, and it did
-    not drop the leading heading that only restates the title — so the preview
-    showed a heading the saved page suppresses. Preview is the one place somebody
+    tables: they were not enabled, so a table previewed as a wall of pipes and
+    rendered as a table once saved. Preview is the one place somebody
     checks a document before committing it; a preview that is wrong about the page
     is worse than no preview.
     """
@@ -4167,15 +4165,10 @@ def test_the_preview_renders_with_the_page_s_own_markdown(client: TestClient):
 
     previewed = client.post("/api/preview", json={"body": body, "title": "Bubble"}).json()["html"]
 
-    def h1s(html: str) -> list[str]:
-        return [e.text for e in elements(html) if e.tag == "h1"]
-
     tables = [e for e in elements(previewed) if e.tag == "table"]
     assert tables, "the same tables the saved page renders"
-    assert "Bubble" not in h1s(previewed), "and the same repeated title dropped"
-    # Without a title nothing is dropped: the heading is only a repetition when
-    # there is something for it to repeat.
-    assert "Bubble" in h1s(client.post("/api/preview", json={"body": body}).json()["html"])
+    # The page keeps a heading that repeats the title, and so does the preview
+    assert "Bubble" in [e.text for e in elements(previewed) if e.tag == "h1"]
 
 
 def test_both_editors_send_the_title_they_are_previewing(client: TestClient):

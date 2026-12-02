@@ -578,10 +578,7 @@ function refreshPreview(now) {
 
 async function askPreview() {
   if (VIEW_PANE.hidden) return;
-  // The title goes with it: the page drops a leading heading that only restates
-  // the title, so a preview without one shows a heading the saved page will not.
-  // The title in the FORM, not the stored one — this same Save may change it.
-  const want = JSON.stringify({body: SURFACE.text(), title: TITLED.value});
+  const want = JSON.stringify({body: SURFACE.text()});
   if (want === previewShown) return;
   if (previewFlight) previewFlight.abort();
   previewFlight = new AbortController();
@@ -839,7 +836,6 @@ function syncFromPreview() {
 SURFACE.onScroll(syncFromSource);
 VIEW_PANE.addEventListener('scroll', syncFromPreview);
 SURFACE.onInput(() => { sourcePoints = null; refreshPreview(); });
-TITLED.addEventListener('input', () => refreshPreview());
 // Both maps are in pixels and every pixel here is a function of the width — and
 // the room under the preview is a function of the height, so it is measured
 // again here too.
@@ -2102,9 +2098,7 @@ const PROBLEMS = document.getElementById('problems');
 const ORIGINAL = {};
 const CONTROLS = [...FORM.querySelectorAll('[data-type]')];
 const BODY = FORM.querySelector('[name=body]');
-// The box holding the title, for the preview: the page suppresses the document's
-// own leading heading when it repeats the title, and a preview that does not know
-// the title cannot suppress it. Found by class: it once had to be, when the
+// The box holding the title. Found by class: it once had to be, when the
 // create page kept this box outside `<form>`, and the class find is the one
 // that keeps working wherever the box sits.
 const TITLED = document.querySelector('.title-field');
