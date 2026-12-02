@@ -637,6 +637,8 @@ async function askPreview() {
   // After the content, because the room is padding on the same box and a
   // `scrollHeight` measured before it is the old document's.
   fitPreviewTail();
+  // And level again: what was typed may have moved every block under it
+  if (VIEW === 'both') follow();
 }
 
 // --- the two panes, scrolled together ---------------------------------------
@@ -748,8 +750,15 @@ function previewMap() {
     // The foot of the rendered document, and then the foot of the room below it
     // — the same two points the source side ends with, so the two empty spaces
     // map onto each other rather than onto the last paragraph.
+    //
+    // Numbered by the SOURCE's last line and not by the last block's first one.
+    // A last block that spans lines, a code block say, otherwise ended the map
+    // one line after it began: the block was squeezed into one line and the
+    // room below into the next, so one line of editor scroll threw the whole
+    // document out of the pane (jcanton, 2026-12-02).
     const room = VIEW === 'both' ? pastEnd() : 0;
-    const last = previewPoints[previewPoints.length - 1].line;
+    const last = Math.max(sourceMap().length - (pastEnd() ? 2 : 1),
+      previewPoints[previewPoints.length - 1].line);
     previewPoints.push({line: last + 1, top: VIEW_PANE.scrollHeight - room});
     if (room) previewPoints.push({line: last + 2, top: VIEW_PANE.scrollHeight});
   }
@@ -797,6 +806,34 @@ function lineOfPixel(points, top) {
 let paneSetTo = null;
 let sourceSetTo = null;
 
+// Where on the screen the two panes are held level: the caret's line, so that
+// the preview shows the line being written, and when the caret is scrolled out
+// of the editor, the edge it left by. Clamped rather than falling back to the
+// top, so the anchor moves continuously as the caret leaves the box and the
+// preview never jumps.
+function anchor() {
+  const text = SURFACE.text();
+  const from = SURFACE.caret().from;
+  let line = 0;
+  for (let at = text.indexOf('\n'); at !== -1 && at < from; at = text.indexOf('\n', at + 1)) {
+    line++;
+  }
+  const tops = sourceMap();
+  const height = SURFACE.lineHeight ? SURFACE.lineHeight() : 0;
+  const room = Math.max(0, SURFACE.el.clientHeight - height);
+  const y = (tops[line] ? tops[line].top : 0) - SURFACE.scrolled();
+  return Math.min(Math.max(y, 0), room);
+}
+
+// The preview put level with the editor, whoever asked
+function follow() {
+  fitPreviewTail();
+  const at = anchor();
+  const line = lineOfPixel(sourceMap(), SURFACE.scrolled() + at);
+  VIEW_PANE.scrollTop = pixelOfLine(previewMap(), line) - at;
+  paneSetTo = VIEW_PANE.scrollTop;
+}
+
 function syncFromSource() {
   if (VIEW !== 'both') return;
   const at = SURFACE.scrolled();
@@ -809,9 +846,7 @@ function syncFromSource() {
   // `editor.resize()` fires no `resize` event on the window, and the split view
   // is opened before the editor inside it has been laid out. The write is
   // guarded by equality, so the ordinary scroll touches nothing.
-  fitPreviewTail();
-  VIEW_PANE.scrollTop = pixelOfLine(previewMap(), lineOfPixel(sourceMap(), at));
-  paneSetTo = VIEW_PANE.scrollTop;
+  follow();
 }
 
 function syncFromPreview() {
@@ -823,7 +858,8 @@ function syncFromPreview() {
   // Written down BEFORE the write as well as after it: Ace reports
   // `changeScrollTop` from inside `setScrollTop`, so its echo arrives before
   // this function has returned, and a textarea's arrives as an event later on.
-  const want = pixelOfLine(sourceMap(), lineOfPixel(previewMap(), at));
+  const level = anchor();
+  const want = pixelOfLine(sourceMap(), lineOfPixel(previewMap(), at + level)) - level;
   sourceSetTo = want;
   SURFACE.scrollTo(want);
   sourceSetTo = SURFACE.scrolled();
@@ -836,6 +872,9 @@ function syncFromPreview() {
 SURFACE.onScroll(syncFromSource);
 VIEW_PANE.addEventListener('scroll', syncFromPreview);
 SURFACE.onInput(() => { sourcePoints = null; refreshPreview(); });
+// A caret that moves with the box standing still, an arrow key or a click,
+// still moves the anchor, and the preview with it.
+SURFACE.onCaret(() => { if (VIEW === 'both') follow(); });
 // Both maps are in pixels and every pixel here is a function of the width — and
 // the room under the preview is a function of the height, so it is measured
 // again here too.

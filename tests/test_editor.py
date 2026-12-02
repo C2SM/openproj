@@ -7206,6 +7206,90 @@ def test_a_wheel_brings_the_other_pane_all_the_way_with_it(client: TestClient, t
         )
 
 
+# Forty paragraphs and then a code block, the last thing in the document, which
+# starts on line 81 and spans thirteen lines.
+_ENDS_IN_CODE = "\n\n".join(f"Paragraph {at + 1} of the document." for at in range(40)) + (
+    "\n\n```\n" + "\n".join(f"code line {at + 1}" for at in range(12)) + "\n```"
+)
+
+_CARET_AND_END = r"""
+(() => {
+  if (window.__level === undefined) {
+    window.__level = null;
+    (async () => {
+      const settle = ms => new Promise(go => setTimeout(go, ms));
+      const pane = document.getElementById('body-preview');
+      const editor = SURFACE.editor;
+      const row = line => editor.session.documentToScreenRow(line - 1, 0)
+        * editor.renderer.lineHeight;
+      const top = el => el.getBoundingClientRect().top;
+      const block = line => pane.querySelector(`[data-startline="${line}"]`);
+      // The caret on line 41, held 300px down the editor
+      editor.session.setScrollTop(row(41) - 300);
+      editor.renderer.$loop._flush();
+      editor.gotoLine(41, 0);
+      editor.renderer.$loop._flush();
+      await settle(300);
+      const caret = SURFACE.caretBox().top - top(editor.container);
+      const paragraph = top(block(41)) - top(pane);
+      // The caret back at the top, and the editor one line into the code block
+      editor.gotoLine(1, 0);
+      editor.session.setScrollTop(row(82));
+      editor.renderer.$loop._flush();
+      await settle(300);
+      const code = block(81).getBoundingClientRect();
+      window.__level = {caret, paragraph, codeBottom: code.bottom - top(pane)};
+    })();
+  }
+  return window.__level;
+})()
+"""
+
+
+def test_the_preview_holds_the_caret_s_line_level_and_keeps_the_last_block(
+    client: TestClient, tmp_path: Path
+):
+    """jcanton, 2026-12-02: the preview should show the line the caret is on, and
+    scrolling the editor one line into a code block at the end of a record threw
+    the whole document out of the preview. The preview's map ended one line after
+    the last block began, so the block was squeezed into one line and the room
+    below it into the next."""
+    page = re.sub(
+        r'(<textarea name="body"[^>]*>).*?(</textarea>)',
+        lambda found: found.group(1) + _ENDS_IN_CODE + found.group(2),
+        client.get(f"/detail/{TASK}?editor=ace").text,
+        count=1,
+        flags=re.DOTALL,
+    )
+    stub = (
+        "<script>sessionStorage.setItem('openproj:resumed', 'both');"
+        "window.fetch = async () => ({ok: true, json: async () => ({html: "
+        + json.dumps(preview_html(_ENDS_IN_CODE)).replace("</", "<\\/")
+        + "})});</script>"
+    )
+    where = tmp_path / "level.html"
+    where.write_text(page.replace("<head>", "<head>" + stub, 1))
+    with _devtools(chrome(), where.as_uri() + "?editor=ace", tmp_path / "p", DRAWING_WINDOW) as (
+        call,
+        _,
+    ):
+        _until(
+            call,
+            "SURFACE.editor && SURFACE.editor.renderer.lineHeight > 0"
+            " && !!document.querySelector('#body-preview [data-startline=\"81\"]')",
+        )
+        got = _until(call, _CARET_AND_END, seconds=20)
+
+    assert abs(got["caret"] - got["paragraph"]) < 4, (
+        f"the caret's line is {got['caret']:.0f}px down the editor and its paragraph "
+        f"{got['paragraph']:.0f}px down the preview"
+    )
+    assert got["codeBottom"] > 100, (
+        f"one line into the last code block, its foot is {got['codeBottom']:.0f}px down "
+        "the preview: the block has left the pane"
+    )
+
+
 def test_the_last_line_can_be_scrolled_to_the_top_of_a_full_height_editor(
     client: TestClient, tmp_path: Path
 ):
