@@ -3986,12 +3986,9 @@ def test_the_split_dragged_to_the_end_on_a_wide_screen_is_the_one_that_comes_bac
     bound and nothing about this changes, which is what says the fix is a fence
     and not a new behaviour.
 
-    The measure is seeded wide for the 3440 case, and that is a consequence of
-    the article no longer being the window (2026-08-24): the split view is
-    `2·measure − 21rem` wide, so at the default measure the panes never see
-    2,160px between them however wide the screen — the fence only engages for
-    somebody who has also dragged the measure out, which is exactly who owns an
-    ultrawide.
+    The measure is seeded wide for the 3440 case, from when the split view was
+    `2·measure − 21rem` wide. It fills the page since 2026-12-02, so the seed no
+    longer matters and is left in as harmless.
     """
     page = client.get(f"/detail/{TASK}{PLAIN}").text
     if width == 3440:

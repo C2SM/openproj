@@ -1929,14 +1929,11 @@ function measureNow() {
 // What the column WOULD be at the current measure, with nothing capping it.
 //
 // The rendered column cannot answer that: `.panes` carries `max-width: 100%`,
-// so at a window narrower than the split view asks for it sits at the article's
-// width and stops being a function of `--measure` at all. Dragging then moved
-// the measure and changed nothing on screen — measured in the split at a 1225px
-// article, where the column reads 1225 while the expression behind it wants
-// 1712.
+// so at a window narrower than the measure it sits at the article's width and
+// stops being a function of `--measure` at all. Dragging then moved the measure
+// and changed nothing on screen.
 //
-// A second probe answers it, and answers it without this file having to know the
-// `21rem` the split subtracts: it is a real `.panes` inside the article, so the
+// A second probe answers it: it is a real `.panes` inside the article, so the
 // same rules match it, with only the cap taken off. The stylesheet stays the one
 // place the geometry is written.
 let widthProbe = null;
@@ -2016,16 +2013,12 @@ grip.onpointerdown = event => {
     const article = shown();
     if (!article) return;
     const box = article.getBoundingClientRect();
-    // What the reader is dragging is the column's right edge, and in the split
-    // view the column is `2 * --measure - 21rem` wide. Rather than invert that
-    // — which would put the stylesheet's `21rem` in a second file — the drag
-    // moves `--measure` by the pointer's delta DIVIDED by however many measures
-    // the column is made of. One number, read off the view the script already
-    // branches on, and the `21rem` never has to be known here at all.
-    const per = article.classList.contains('view-both') ? 2 : 1;
+    // What the reader is dragging is the column's right edge, and the drag moves
+    // `--measure` by the pointer's delta. The split view fills the page and has
+    // no grip, so the column is one measure wherever this runs.
     const now = measureNow();
     const wanted = Math.max(320, e.clientX - box.left);
-    const width = Math.max(320, now + (wanted - columnNow(article)) / per);
+    const width = Math.max(320, now + (wanted - columnNow(article)));
     root.style.setProperty('--measure', width + 'px');
     place();
     // The one control whose entire job is to change the width of the box has to

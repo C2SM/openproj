@@ -778,27 +778,15 @@ button.stat.pick:hover { color: var(--accent); }
    "disappeared" because an opaque fixed article covered the nav, and the
    writing box measured 50px because a `height: 100%` box sat in an `auto` grid
    row — there is no covering article and no `height: 100%` box any more. */
-/* Side by side, the page grows by one body width and recentres. "One body
-   width" is measured against the reading view: there the article is
-   `--measure` wide and the document's column is that less the facts' fixed
-   `20rem` track and the `2.5rem` gap `.panes` puts beside it — 22.5rem in all.
-   The split adds exactly that column back plus the handle's own `1.5rem`
-   track, which is the `- 21rem` below, so at an even split each pane is
-   precisely the width the document had: the preview keeps the measure the
-   reader set, and the growth is all editor. `.panes`'s own `max-width: 100%`
-   is what a narrow window caps this with; `#grip` is hidden in this one view
-   (see `place`) because the column's edge here is not the measure and the
-   splitter is this view's own width control.
-
-   On `.panes` and not on the article since 2026-08-24: the article is the
-   page's width in every view, which is what stops the header moving when this
-   rule fires. The box itself is still centred (jcanton's call — see the base
-   `.panes` rule), so it still recentres when this width lands and the document
-   still slides left as the split opens; what does not move any more is
-   everything above it. Which way the cascade resolves: `article.record.view-both
-   .panes` is (0,3,0) against the base `.panes` at (0,1,0), so the split wins on
-   weight and not on the order the two are written in. */
-article.record.view-both .panes { width: calc(2 * var(--measure) - 21rem); }
+/* Side by side, the panes take the whole width of the page. They used to be
+   one measure plus one body, `2 * --measure - 21rem`, so that the preview kept
+   the reading width and the growth was all editor; on a wide window that left
+   half the screen empty, with `#grip` hidden in this view and nothing to widen
+   it by (jcanton, 2026-12-02). The splitter is this view's width control.
+   `max-width: 100%` on the base `.panes` already says the same for a narrow
+   window. Which way the cascade resolves: `article.record.view-both .panes` is
+   (0,3,0) against the base `.panes` at (0,1,0), so the split wins on weight. */
+article.record.view-both .panes { width: 100%; }
 /* Both panes at one height, and it is the height the box already has:
    `resize: none`, because a box dragged taller than the pane beside it un-pairs
    the two, and the rendered pane takes the same number with a scrollbar of its

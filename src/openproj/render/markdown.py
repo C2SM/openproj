@@ -967,12 +967,19 @@ def _drop_repeated_title(body: str, title: str) -> str:
     is what git holds and what the editor shows — and only the reading view drops
     it. Whitespace is normalised before comparing so a wrapped or double-spaced
     heading still counts; anything else is somebody's real first section.
+
+    Blanked and not cut: every block is stamped with the source line it starts
+    on, and the split view's scroll sync matches those against the editor's lines.
+    Cutting the heading numbered every block below it one or two lines early.
     """
     match = _LEADING_HEADING.match(body)
     if not match:
         return body
     same = " ".join(match.group(1).split()).casefold() == " ".join(title.split()).casefold()
-    return body[match.end() :].lstrip("\n") if same else body
+    if not same:
+        return body
+    rest = body[match.end() :].lstrip("\n")
+    return "\n" * body[: len(body) - len(rest)].count("\n") + rest
 
 
 def _body_html(record: Record, links: Links = STATIC) -> Markup:

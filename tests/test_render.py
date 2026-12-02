@@ -3727,6 +3727,20 @@ def test_a_rendered_block_carries_the_source_line_it_came_from(seed_index: Index
     assert not [e for e in stamped if e.tag == "p" and e.attrs["data-startline"] in ("3", "4")]
 
 
+def test_a_dropped_title_and_comments_do_not_renumber_the_blocks_below_them():
+    """The preview drops a first heading that repeats the title, and every comment.
+    Cut out, they numbered every block below one line early per line they took,
+    and the split view's preview sat that many lines past the editor."""
+    body = "# The title\n\n## Problem\n<!-- one\n two -->\nText.\n\n## No-gos\n"
+    at = {
+        (e.tag, e.attrs["data-startline"])
+        for e in elements(preview_html(body, STATIC, title="The title"))
+        if "data-startline" in e.attrs
+    }
+
+    assert at == {("h2", "3"), ("p", "6"), ("h2", "8")}, at
+
+
 def test_an_editable_page_reaches_the_network_no_more_than_a_read_only_one(seed_index: Index):
     """The hole under both network assertions, and it is older than any editor.
 
@@ -3844,8 +3858,11 @@ def test_the_leading_heading_is_matched_on_words_and_not_on_bytes():
     same word is not."""
     from openproj.render import _drop_repeated_title
 
-    assert _drop_repeated_title("# Port  the burner\n\nBody.\n", "Port the burner") == "Body.\n"
-    assert _drop_repeated_title("## port the burner ##\n\nBody.\n", "Port the burner") == "Body.\n"
+    # Blanked, so the lines below keep their numbers
+    assert _drop_repeated_title("# Port  the burner\n\nBody.\n", "Port the burner") == "\n\nBody.\n"
+    assert (
+        _drop_repeated_title("## port the burner ##\n\nBody.\n", "Port the burner") == "\n\nBody.\n"
+    )
     assert _drop_repeated_title("# Port the burner near-IR\n\nB.\n", "Port the burner").startswith(
         "#"
     )
