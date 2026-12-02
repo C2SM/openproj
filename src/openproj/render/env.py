@@ -8,7 +8,7 @@ from functools import cache
 from jinja2 import Environment, Template
 from markupsafe import Markup
 
-from ..model import what_json_can_carry
+from ..model import cycle_chip, cycle_name, is_cool, what_json_can_carry
 from .tokens import (
     LABELS,
     STATUS_GLYPH,
@@ -172,6 +172,10 @@ _ENV.globals["glyph"] = lambda status: STATUS_GLYPH.get(str(status), "")
 # browser is handed, so the markup the browser writes and the markup Jinja writes
 # are the same markup.
 _ENV.globals["pri"] = priority_bars
+# "cycle 40" or "cool01", so no page spells a cycle's name for itself.
+_ENV.globals["cycle_name"] = cycle_name
+_ENV.globals["cycle_chip"] = cycle_chip
+_ENV.globals["is_cool"] = is_cool
 # A priority or a status, picked: the button whose list the page draws
 # (`rung_picker`).
 _ENV.globals["rungpick"] = rung_picker

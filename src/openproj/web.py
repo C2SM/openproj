@@ -103,6 +103,7 @@ from .model import (
     Unreadable,
     _an,
     _and_then,
+    cycle_name,
     edited_by_id,
     ends_before_it_starts,
     in_model_order,
@@ -4579,7 +4580,7 @@ def create_app(
             content=content,
             base_commit=base,
             author=user.login,
-            message=f"cycle {number}: {_cycle_message(fields)}",
+            message=f"{cycle_name(number)}: {_cycle_message(fields)}",
         )
         if written.commit:
             await announce(written.commit, [f"cycle-{number}"])

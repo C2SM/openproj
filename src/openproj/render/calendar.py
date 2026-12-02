@@ -34,6 +34,7 @@ from __future__ import annotations
 from markupsafe import Markup
 
 from ..index import Index
+from ..model import cycle_chip, cycle_name
 from ..vendor import _library, _notice
 from .env import _fragment
 
@@ -480,13 +481,13 @@ function chipsFor(picker) {
   for (const cycle of CYCLE_WINDOWS) {
     const chip = document.createElement('button');
     chip.type = 'button';
-    chip.textContent = `C${cycle.n}`;
+    chip.textContent = cycle.chip;
     // `C37` is three glyphs, which is what fits in a row as wide as the grid and
     // is not a name. The name says what pressing it will do, spelled with the
     // same formatter the day cells use — a reader who meets both hears one
     // sentence about the date and not two shapes of it.
     chip.setAttribute('aria-label',
-      `Set the date to ${spelled(cycle.opens)}, the day cycle ${cycle.n} opens`);
+      `Set the date to ${spelled(cycle.opens)}, the day ${cycle.name} opens`);
     // The value is written and `changeDate` is dispatched, which is what tells
     // the page — see `calendarFor`. The two options are the whole of the
     // difference between a chip and the day cell it stands for, and both were
@@ -869,6 +870,8 @@ def _calendar_js(index: Index) -> Markup:
     windows = [
         {
             "n": window.number,
+            "name": cycle_name(window.number),
+            "chip": cycle_chip(window.number),
             "opens": window.opens.isoformat(),
             "builds": window.builds_until.isoformat(),
             "closes": window.closes.isoformat(),
