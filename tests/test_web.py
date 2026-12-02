@@ -3748,7 +3748,7 @@ def test_starting_a_cycle_asks_before_it_writes(client: TestClient):
 
     assert "fetch(" not in reveal, "the first click asks, it does not write"
     assert "CONFIRM.hidden = false;" in reveal
-    assert "confirm-number" in reveal, "the question names the cycle being started"
+    assert "confirm-name" in reveal, "the question names the cycle being started"
     assert "fetch(`/api/cycle/${number}`" in commit
     assert "document.getElementById('no').onclick" in page, "and a way to say no"
 
@@ -8453,3 +8453,45 @@ def test_a_records_kind_changes_through_change_kind_and_nowhere_else(
     assert same.status_code == 200, same.text
     both = save_many(client, [TASK, OTHER], {"kind": "task", "priority": "high"})
     assert both.status_code == 200, both.text
+
+
+def test_a_cool_cycle_does_not_use_up_a_number(client: TestClient, repo_path: Path):
+    """design/cool-cycles.md. The next proper number skips 9001, the next start
+    date follows 9001 because it is the latest, and 9001 is listed above 12
+    because it starts later, not because its number is bigger."""
+    for number, starts in ((12, "2027-01-04"), (9001, "2027-02-15")):
+        client.put(
+            f"/api/cycle/{number}",
+            json={
+                "base_commit": git_head(repo_path),
+                "fields": {"starts_on": starts, "availability": {"ann": 1.0}},
+                "body": None,
+            },
+        )
+    page = client.get("/cycles").text
+
+    assert '<input id="number" class="field" type="number" value="13"' in page
+    assert "const NEXT = {proper: 13, cool: 9002};" in page
+    # Four weeks from 2027-02-15 builds until Friday 2027-03-12, with no cool-down.
+    assert '<input id="starts" class="field" type="date" value="2027-03-13"' in page
+    assert page.index('<a href="/cycle/9001">cool01</a>') < page.index(
+        '<a href="/cycle/12">Cycle 12</a>'
+    )
+
+
+def test_a_cool_cycles_page_asks_for_no_review_meeting(client: TestClient, repo_path: Path):
+    client.put(
+        "/api/cycle/9001",
+        json={
+            "base_commit": git_head(repo_path),
+            "fields": {"starts_on": "2027-02-15", "availability": {"ann": 1.0}},
+            "body": None,
+        },
+    )
+    page = client.get("/cycle/9001").text
+
+    assert "<h1>cool01</h1>" in page
+    assert "<title>cool01" in page
+    assert 'id="reviews_on"' not in page
+    assert "Cool-down ends" not in page
+    assert "· a cool cycle: all build up to the next betting table" in page

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from ..index import Index
-from ..model import RUNG, days_after, size_weeks
+from ..model import RUNG, cycle_name, days_after, size_weeks
 from .calendar import _CALENDAR_STYLE, _calendar_js
 from .controls import _FILTER_JS, _facets_html, _summary_html
 from .env import _compiled, _fragment
@@ -316,7 +316,7 @@ def _timeline(
         cycles.append(
             {
                 "number": number,
-                "label": f"cycle {number}",
+                "label": cycle_name(number),
                 # Which of the two tints this band wears, so that two cycles
                 # running up against each other read as two things.
                 #
@@ -586,7 +586,8 @@ _TIMELINE = """
         measured against. The dashed one is the end of the window. -#}
     {% if cycle.build_x is not none %}
     <line class="build-rule" x1="{{ cycle.build_x }}" y1="0" x2="{{ cycle.build_x }}"
-          y2="{{ t.height }}"><title>cycle {{ cycle.number }} stops building here</title></line>
+          y2="{{ t.height }}"><title>{{
+          cycle_name(cycle.number) }} stops building here</title></line>
     {% endif %}
     {% if cycle.rule_x is not none %}
     <line class="cycle-rule" x1="{{ cycle.rule_x }}" y1="0" x2="{{ cycle.rule_x }}"

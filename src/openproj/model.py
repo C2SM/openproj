@@ -63,6 +63,27 @@ _WORKING_DAYS_PER_WEEK = 5
 # say. Four weeks is what the team runs; the point of storing the date is that
 # this number is only ever a guess, so it is used and then said out loud.
 _DEFAULT_BUILD_DAYS = 28
+# A cycle numbered this or above is a cool cycle: all build, and kept out of the
+# count of proper cycles. The number is the only marker, so a link, a chip and a
+# record's `cycle:` need nothing new. See design/cool-cycles.md.
+COOL_CYCLES_FROM = 9000
+
+
+def is_cool(number: int) -> bool:
+    return number >= COOL_CYCLES_FROM
+
+
+def cycle_name(number: int, *, capital: bool = False) -> str:
+    """`cycle 40`, or `cool01` for a cool cycle, which has no word in front."""
+    if is_cool(number):
+        return f"cool{number - COOL_CYCLES_FROM:02d}"
+    return f"{'C' if capital else 'c'}ycle {number}"
+
+
+def cycle_chip(number: int) -> str:
+    """`C40`, or `cool01`: the chip has no shorter way to say cool."""
+    return cycle_name(number) if is_cool(number) else f"C{number}"
+
 
 # Python's `date` spans years 1 to 9999 and every way of leaving that range
 # raises instead of saturating, so this is the widest move any of the two
@@ -996,17 +1017,22 @@ class Config(BaseModel):
         argument that keeps `blocks` derived too. With no next record it falls
         back to a fortnight and says the date was assumed.
         """
-        assumed_review = plan.reviews_on is None
-        # Build ends the working day BEFORE the review: you review what was
-        # finished before you walked in.
-        reviews_on = plan.reviews_on or days_after(plan.starts_on, _DEFAULT_BUILD_DAYS)
-        builds_until = max(plan.starts_on, self.previous_working_day(reviews_on))
-
         after = sorted(c.starts_on for c in plans if c.starts_on > plan.starts_on)
         assumed_end = not after
+        cool = is_cool(plan.cycle)
+        # A cool cycle builds until the next betting table. Its own `reviews_on`
+        # only stands in while there is no next cycle to end it.
+        assumed_review = plan.reviews_on is None and not (cool and after)
+        # Build ends the working day BEFORE the review: you review what was
+        # finished before you walked in.
+        given = after[0] if cool and after else plan.reviews_on
+        reviews_on = given or days_after(plan.starts_on, _DEFAULT_BUILD_DAYS)
+        builds_until = max(plan.starts_on, self.previous_working_day(reviews_on))
         ends_on = (
             days_after(after[0], -1)
             if after
+            else builds_until
+            if cool
             # Bounded before it is rounded, through `within_the_calendar`, for
             # the reason `schedule.build_end` and `Index.build_end` both are:
             # `round()` raises on infinity, and `cooldown_weeks: .inf` in one
@@ -2571,7 +2597,7 @@ def unusable_numbers(config: Config) -> list[Unusable]:
             # number this person did not choose. "The bar is wrong" would send
             # somebody looking at a bar that is right.
             why=(
-                f"availability for {who} is not a number, so cycle {number} counts "
+                f"availability for {who} is not a number, so {cycle_name(number)} counts "
                 "them at the plan's nominal rate rather than at the rate this file "
                 "states"
             ),
@@ -5068,7 +5094,7 @@ def _problems_for(
         yield (
             "warning",
             "cycle",
-            f"cycle {record.cycle} has no dates in config/cycles.yaml, "
+            f"{cycle_name(record.cycle)} has no dates in config/cycles.yaml, "
             "so this is not checked for overrun",
             3,
         )

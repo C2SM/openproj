@@ -66,6 +66,8 @@ def test_the_page_carries_every_dated_cycle_as_its_three_dates(seed_index: Index
     for entry, window in zip(carried, seed_index.cycle_windows(), strict=True):
         assert entry == {
             "n": window.number,
+            "name": f"cycle {window.number}",
+            "chip": f"C{window.number}",
             "opens": window.opens.isoformat(),
             "builds": window.builds_until.isoformat(),
             "closes": window.closes.isoformat(),
