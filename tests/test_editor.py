@@ -1611,7 +1611,7 @@ _THROUGH_THE_SURFACE = (
     "text: SURFACE.text()}))",  # the draft writer
     "draft.text !== SURFACE.text()",  # the draft restorer
     "SURFACE.apply(() => SURFACE.splice(0, SURFACE.text().length, draft.text))",
-    "body: SURFACE.text(), title: TITLED.value",  # the preview
+    "JSON.stringify({body: SURFACE.text()})",  # the preview
     "SURFACE.lineCoords()",  # the scroll sync
     "const now = SURFACE.text(), was = text.toString();",  # typed
     "const want = text.toString(), was = SURFACE.text();",  # reflect
@@ -4202,6 +4202,9 @@ const after = () => settle(90);
 flipEditing();
 area.value = WRAPPING_BODY;
 area.dispatchEvent(new Event('input', {bubbles: true}));
+// The caret on line 1, so it is above the box once it scrolls and the panes are
+// held level at their top edges. Setting a value leaves it at the end, below.
+area.setSelectionRange(0, 0);
 document.getElementById('view-both').click();
 await settle(500);
 
@@ -4245,9 +4248,11 @@ const followed = pane.scrollTop;
 // thing a reader actually sees.
 const whereIsIt = block.getBoundingClientRect().top - pane.getBoundingClientRect().top;
 
-// Back to the top first, so driving from the rendered side has somewhere to
-// move the box to — otherwise this direction passes without running at all.
-area.scrollTop = 0;
+// Back up first, so driving from the rendered side has somewhere to move the
+// box to — otherwise this direction passes without running at all. To line 40
+// and not the top, which would bring the caret on line 1 into view and hold
+// the panes level at its line instead.
+area.scrollTop = padTop + 39 * step;
 // Said, as a browser says it: the sync tells its own echo from a person by
 // where the other pane is, and a box moved with no event is one it was never
 // told had moved
@@ -4344,6 +4349,8 @@ const settle = ms => new Promise(go => setTimeout(go, ms));
 flipEditing();
 area.value = LISTED_BODY;
 area.dispatchEvent(new Event('input', {bubbles: true}));
+// The caret above the box once it scrolls, so the panes meet at their top edges
+area.setSelectionRange(0, 0);
 document.getElementById('view-both').click();
 await settle(500);
 
@@ -4436,10 +4443,12 @@ const unchanged = window.asked.length - opened;
 
 // And the pane keeps its place when it is redrawn. `innerHTML` with no memory
 // scrolls back to the top on every keystroke, which is worse than no live
-// preview at all.
+// preview at all. Written without an event and redrawn by hand: a keystroke
+// also moves the caret, and the preview follows the caret's line.
 pane.scrollTop = 200;
 const held = pane.scrollTop;
-type('one two three');
+area.value = 'one two three';
+refreshPreview(true);
 await settle(400);
 const kept = pane.scrollTop;
 

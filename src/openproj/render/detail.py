@@ -637,8 +637,6 @@ async function askPreview() {
   // After the content, because the room is padding on the same box and a
   // `scrollHeight` measured before it is the old document's.
   fitPreviewTail();
-  // And level again: what was typed may have moved every block under it
-  if (VIEW === 'both') follow();
 }
 
 // --- the two panes, scrolled together ---------------------------------------
