@@ -846,7 +846,7 @@ def _heading_ids(state: StateCore) -> None:
     would be siblings of the heading they sit under, and a heading list — which
     is how the reader this app's floor is written for navigates — would show six
     flat documents instead of six with contents. The document's leading `# ` is
-    already gone (`_drop_repeated_title`), so nothing here is demoted out of `h6`
+    already gone (`_without_title` in `help.py`), so nothing here is demoted out of `h6`
     in practice; the `min` is there because a `######` in a file somebody writes
     tomorrow must not produce an `<h7>`, which is not an element.
     """
@@ -958,7 +958,10 @@ _LEADING_HEADING = re.compile(r"\A\s*#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*(?:\r?\n|\Z)
 
 
 def _drop_repeated_title(body: str, title: str) -> str:
-    """The shaping document's own first heading, when the page already is it.
+    """The shaping document's own first heading, when the slide already is it.
+
+    The record page and its preview keep the heading since 2026-12-02 (jcanton),
+    and only the deck still drops it.
 
     Nearly every doc in the corpus opens by restating its title, because in git
     that heading is the only thing naming the file. On the page it lands directly
@@ -967,16 +970,23 @@ def _drop_repeated_title(body: str, title: str) -> str:
     is what git holds and what the editor shows — and only the reading view drops
     it. Whitespace is normalised before comparing so a wrapped or double-spaced
     heading still counts; anything else is somebody's real first section.
+
+    Blanked and not cut: every block is stamped with the source line it starts
+    on, and the split view's scroll sync matches those against the editor's lines.
+    Cutting the heading numbered every block below it one or two lines early.
     """
     match = _LEADING_HEADING.match(body)
     if not match:
         return body
     same = " ".join(match.group(1).split()).casefold() == " ".join(title.split()).casefold()
-    return body[match.end() :].lstrip("\n") if same else body
+    if not same:
+        return body
+    rest = body[match.end() :].lstrip("\n")
+    return "\n" * body[: len(body) - len(rest)].count("\n") + rest
 
 
 def _body_html(record: Record, links: Links = STATIC) -> Markup:
-    return _markdown(without_comments(_drop_repeated_title(record.body, record.title)), links)
+    return _markdown(without_comments(record.body), links)
 
 
 def _inlined_assets(bodies: Iterable[str], read: Callable[[str], bytes | None]) -> dict[str, str]:
@@ -1008,7 +1018,7 @@ def _inlined_assets(bodies: Iterable[str], read: Callable[[str], bytes | None]) 
     return found
 
 
-def preview_html(body: str, links: Links = ROUTES, title: str = "") -> str:
+def preview_html(body: str, links: Links = ROUTES) -> str:
     """Markdown rendered for the preview pane, exactly as the page will render it.
 
     `_MD` and not a second MarkdownIt: the one built here had tables switched off,
@@ -1018,11 +1028,6 @@ def preview_html(body: str, links: Links = ROUTES, title: str = "") -> str:
     body is written by signed-in members and rendered back to every reader, and
     markdown-it-py leaves raw HTML alone by default.
 
-    The title is what the page drops from the top of the document when the doc
-    opens by restating it. Passed in rather than looked up, because a preview is
-    of the box in front of somebody, which is not what is committed yet — and
-    empty by default, which drops nothing.
-
     Routes by default: the only thing that asks for a preview is the server.
     """
-    return _markdown(without_comments(_drop_repeated_title(body, title)), links)
+    return _markdown(without_comments(body), links)

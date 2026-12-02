@@ -2996,13 +2996,20 @@ def without_comments(body: str) -> str:
     by `replace` or `sub`. This runs on the source before the tokeniser sees it,
     which is not that defect, but the rule is enforced as syntax on purpose and
     the function was in the wrong module anyway.
+
+    A comment leaves its line breaks behind, so every block below it keeps the
+    source line it is stamped with and the split view's scroll sync stays level.
     """
     if "<!--" not in body:
         return body
     return "".join(
-        part if part.lstrip("\n").startswith(("```", "~~~")) else _COMMENT.sub("", part)
+        part if part.lstrip("\n").startswith(("```", "~~~")) else _COMMENT.sub(_blanked, part)
         for part in _FENCED.split(body)
     )
+
+
+def _blanked(comment: re.Match[str]) -> str:
+    return "\n" * comment.group().count("\n")
 
 
 def _outside_code(body: str) -> Iterator[tuple[str, bool]]:

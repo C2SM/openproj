@@ -1611,7 +1611,7 @@ _THROUGH_THE_SURFACE = (
     "text: SURFACE.text()}))",  # the draft writer
     "draft.text !== SURFACE.text()",  # the draft restorer
     "SURFACE.apply(() => SURFACE.splice(0, SURFACE.text().length, draft.text))",
-    "body: SURFACE.text(), title: TITLED.value",  # the preview
+    "JSON.stringify({body: SURFACE.text()})",  # the preview
     "SURFACE.lineCoords()",  # the scroll sync
     "const now = SURFACE.text(), was = text.toString();",  # typed
     "const want = text.toString(), was = SURFACE.text();",  # reflect
@@ -3986,12 +3986,9 @@ def test_the_split_dragged_to_the_end_on_a_wide_screen_is_the_one_that_comes_bac
     bound and nothing about this changes, which is what says the fix is a fence
     and not a new behaviour.
 
-    The measure is seeded wide for the 3440 case, and that is a consequence of
-    the article no longer being the window (2026-08-24): the split view is
-    `2·measure − 21rem` wide, so at the default measure the panes never see
-    2,160px between them however wide the screen — the fence only engages for
-    somebody who has also dragged the measure out, which is exactly who owns an
-    ultrawide.
+    The measure is seeded wide for the 3440 case, from when the split view was
+    `2·measure − 21rem` wide. It fills the page since 2026-12-02, so the seed no
+    longer matters and is left in as harmless.
     """
     page = client.get(f"/detail/{TASK}{PLAIN}").text
     if width == 3440:
@@ -4205,6 +4202,9 @@ const after = () => settle(90);
 flipEditing();
 area.value = WRAPPING_BODY;
 area.dispatchEvent(new Event('input', {bubbles: true}));
+// The caret on line 1, so it is above the box once it scrolls and the panes are
+// held level at their top edges. Setting a value leaves it at the end, below.
+area.setSelectionRange(0, 0);
 document.getElementById('view-both').click();
 await settle(500);
 
@@ -4248,9 +4248,11 @@ const followed = pane.scrollTop;
 // thing a reader actually sees.
 const whereIsIt = block.getBoundingClientRect().top - pane.getBoundingClientRect().top;
 
-// Back to the top first, so driving from the rendered side has somewhere to
-// move the box to — otherwise this direction passes without running at all.
-area.scrollTop = 0;
+// Back up first, so driving from the rendered side has somewhere to move the
+// box to — otherwise this direction passes without running at all. To line 40
+// and not the top, which would bring the caret on line 1 into view and hold
+// the panes level at its line instead.
+area.scrollTop = padTop + 39 * step;
 // Said, as a browser says it: the sync tells its own echo from a person by
 // where the other pane is, and a box moved with no event is one it was never
 // told had moved
@@ -4347,6 +4349,8 @@ const settle = ms => new Promise(go => setTimeout(go, ms));
 flipEditing();
 area.value = LISTED_BODY;
 area.dispatchEvent(new Event('input', {bubbles: true}));
+// The caret above the box once it scrolls, so the panes meet at their top edges
+area.setSelectionRange(0, 0);
 document.getElementById('view-both').click();
 await settle(500);
 
@@ -4439,10 +4443,12 @@ const unchanged = window.asked.length - opened;
 
 // And the pane keeps its place when it is redrawn. `innerHTML` with no memory
 // scrolls back to the top on every keystroke, which is worse than no live
-// preview at all.
+// preview at all. Written without an event and redrawn by hand: a keystroke
+// also moves the caret, and the preview follows the caret's line.
 pane.scrollTop = 200;
 const held = pane.scrollTop;
-type('one two three');
+area.value = 'one two three';
+refreshPreview(true);
 await settle(400);
 const kept = pane.scrollTop;
 
@@ -7207,6 +7213,90 @@ def test_a_wheel_brings_the_other_pane_all_the_way_with_it(client: TestClient, t
             f"scrolled {gesture} to line {want} and the editor is at {stopped['source']:.2f}, "
             "so the other pane drove it back"
         )
+
+
+# Forty paragraphs and then a code block, the last thing in the document, which
+# starts on line 81 and spans thirteen lines.
+_ENDS_IN_CODE = "\n\n".join(f"Paragraph {at + 1} of the document." for at in range(40)) + (
+    "\n\n```\n" + "\n".join(f"code line {at + 1}" for at in range(12)) + "\n```"
+)
+
+_CARET_AND_END = r"""
+(() => {
+  if (window.__level === undefined) {
+    window.__level = null;
+    (async () => {
+      const settle = ms => new Promise(go => setTimeout(go, ms));
+      const pane = document.getElementById('body-preview');
+      const editor = SURFACE.editor;
+      const row = line => editor.session.documentToScreenRow(line - 1, 0)
+        * editor.renderer.lineHeight;
+      const top = el => el.getBoundingClientRect().top;
+      const block = line => pane.querySelector(`[data-startline="${line}"]`);
+      // The caret on line 41, held 300px down the editor
+      editor.session.setScrollTop(row(41) - 300);
+      editor.renderer.$loop._flush();
+      editor.gotoLine(41, 0);
+      editor.renderer.$loop._flush();
+      await settle(300);
+      const caret = SURFACE.caretBox().top - top(editor.container);
+      const paragraph = top(block(41)) - top(pane);
+      // The caret back at the top, and the editor one line into the code block
+      editor.gotoLine(1, 0);
+      editor.session.setScrollTop(row(82));
+      editor.renderer.$loop._flush();
+      await settle(300);
+      const code = block(81).getBoundingClientRect();
+      window.__level = {caret, paragraph, codeBottom: code.bottom - top(pane)};
+    })();
+  }
+  return window.__level;
+})()
+"""
+
+
+def test_the_preview_holds_the_caret_s_line_level_and_keeps_the_last_block(
+    client: TestClient, tmp_path: Path
+):
+    """jcanton, 2026-12-02: the preview should show the line the caret is on, and
+    scrolling the editor one line into a code block at the end of a record threw
+    the whole document out of the preview. The preview's map ended one line after
+    the last block began, so the block was squeezed into one line and the room
+    below it into the next."""
+    page = re.sub(
+        r'(<textarea name="body"[^>]*>).*?(</textarea>)',
+        lambda found: found.group(1) + _ENDS_IN_CODE + found.group(2),
+        client.get(f"/detail/{TASK}?editor=ace").text,
+        count=1,
+        flags=re.DOTALL,
+    )
+    stub = (
+        "<script>sessionStorage.setItem('openproj:resumed', 'both');"
+        "window.fetch = async () => ({ok: true, json: async () => ({html: "
+        + json.dumps(preview_html(_ENDS_IN_CODE)).replace("</", "<\\/")
+        + "})});</script>"
+    )
+    where = tmp_path / "level.html"
+    where.write_text(page.replace("<head>", "<head>" + stub, 1))
+    with _devtools(chrome(), where.as_uri() + "?editor=ace", tmp_path / "p", DRAWING_WINDOW) as (
+        call,
+        _,
+    ):
+        _until(
+            call,
+            "SURFACE.editor && SURFACE.editor.renderer.lineHeight > 0"
+            " && !!document.querySelector('#body-preview [data-startline=\"81\"]')",
+        )
+        got = _until(call, _CARET_AND_END, seconds=20)
+
+    assert abs(got["caret"] - got["paragraph"]) < 4, (
+        f"the caret's line is {got['caret']:.0f}px down the editor and its paragraph "
+        f"{got['paragraph']:.0f}px down the preview"
+    )
+    assert got["codeBottom"] > 100, (
+        f"one line into the last code block, its foot is {got['codeBottom']:.0f}px down "
+        "the preview: the block has left the pane"
+    )
 
 
 def test_the_last_line_can_be_scrolled_to_the_top_of_a_full_height_editor(

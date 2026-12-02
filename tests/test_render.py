@@ -3422,11 +3422,9 @@ def test_an_empty_field_is_a_dash_and_not_a_word(demo_rendered: tuple[Path, Inde
         assert word not in body, word
 
 
-def test_the_shaping_doc_does_not_repeat_the_heading_it_is_under(rendered: Path, seed_index: Index):
-    """In git that leading `# Title` is the only thing naming the file, so nearly
-    every doc in the corpus opens with it. On the page it lands directly under an
-    `<h1>` of the same words at the same weight, which reads as a rendering fault
-    rather than as a convention."""
+def test_the_shaping_doc_keeps_a_heading_that_repeats_the_title(rendered: Path, seed_index: Index):
+    """It was dropped, and in the editor's preview a line the cursor was on had
+    nothing to show for it (jcanton, 2026-12-02)."""
     body = read(rendered, "detail.html")
     repeated = next(
         e for e in seed_index.plan.values() if e.body.lstrip().startswith(f"# {e.title}")
@@ -3434,9 +3432,7 @@ def test_the_shaping_doc_does_not_repeat_the_heading_it_is_under(rendered: Path,
     article = re.search(rf'<article id="{repeated.id}".*?</article>', body, re.S).group(0)
     headings = re.findall(r"<h[1-3][^>]*>(.*?)</h[1-3]>", article, re.S)
 
-    assert sum(repeated.title in heading for heading in headings) == 1
-    # The file is untouched: the heading is what names it everywhere else.
-    assert repeated.body.lstrip().startswith("# ")
+    assert sum(repeated.title in heading for heading in headings) == 2
 
 
 def test_a_first_heading_that_is_not_the_title_is_left_alone(rendered: Path, seed_index: Index):
@@ -3727,6 +3723,20 @@ def test_a_rendered_block_carries_the_source_line_it_came_from(seed_index: Index
     assert not [e for e in stamped if e.tag == "p" and e.attrs["data-startline"] in ("3", "4")]
 
 
+def test_a_dropped_comment_does_not_renumber_the_blocks_below_it():
+    """The preview drops every comment. Cut out, a comment numbered every block
+    below it one line early per line break it held, and the split view's preview
+    sat that many lines past the editor."""
+    body = "# The title\n\n## Problem\n<!-- one\n two -->\nText.\n\n## No-gos\n"
+    at = {
+        (e.tag, e.attrs["data-startline"])
+        for e in elements(preview_html(body, STATIC))
+        if "data-startline" in e.attrs
+    }
+
+    assert at == {("h1", "1"), ("h2", "3"), ("p", "6"), ("h2", "8")}, at
+
+
 def test_an_editable_page_reaches_the_network_no_more_than_a_read_only_one(seed_index: Index):
     """The hole under both network assertions, and it is older than any editor.
 
@@ -3844,8 +3854,11 @@ def test_the_leading_heading_is_matched_on_words_and_not_on_bytes():
     same word is not."""
     from openproj.render import _drop_repeated_title
 
-    assert _drop_repeated_title("# Port  the burner\n\nBody.\n", "Port the burner") == "Body.\n"
-    assert _drop_repeated_title("## port the burner ##\n\nBody.\n", "Port the burner") == "Body.\n"
+    # Blanked, so the lines below keep their numbers
+    assert _drop_repeated_title("# Port  the burner\n\nBody.\n", "Port the burner") == "\n\nBody.\n"
+    assert (
+        _drop_repeated_title("## port the burner ##\n\nBody.\n", "Port the burner") == "\n\nBody.\n"
+    )
     assert _drop_repeated_title("# Port the burner near-IR\n\nB.\n", "Port the burner").startswith(
         "#"
     )

@@ -986,7 +986,7 @@ def test_the_view_classes_do_not_beat_the_editing_class(detail: Sheet):
     )
 
     # The measure holds in the reading and writing views, and the split is the
-    # one place another width wins: one measure plus one body. It is `.panes`
+    # one place another width wins: the whole page. It is `.panes`
     # that carries both since 2026-08-24 — the article is the page's width in
     # every view, which is what stops the header moving when the split opens —
     # and `article.record.view-both .panes` at (0,3,0) beats the base `.panes`
@@ -994,7 +994,7 @@ def test_the_view_classes_do_not_beat_the_editing_class(detail: Sheet):
     # written in.
     split = PAGE + [el("article", "record editing view-both"), el("div", "panes")]
     ordinary = PAGE + [el("article", "record editing view-edit"), el("div", "panes")]
-    assert detail.value(split, "width") == "calc(2 * var(--measure) - 21rem)", says(
+    assert detail.value(split, "width") == "100%", says(
         detail, split, "width"
     )
     won = detail.winner(split, "width")

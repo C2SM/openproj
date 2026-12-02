@@ -3166,11 +3166,6 @@ def create_app(
         A second markdown implementation in JavaScript would eventually disagree
         with this one, and the renderer people trust would not be the one whose
         output gets committed.
-
-        The title comes with the body because the page drops a leading heading
-        that only restates it, and the title being previewed is the one in the
-        form — not the one in the repository, which the same Save is about to
-        change.
         """
         payload = await _sent(request)
         # The plan's links, for where its pull requests go
@@ -3181,9 +3176,7 @@ def create_app(
         # only write-adjacent route that answers an anonymous visitor.
         return JSONResponse(
             {
-                "html": render.preview_html(
-                    str(payload.get("body") or ""), links, title=str(payload.get("title") or "")
-                )
+                "html": render.preview_html(str(payload.get("body") or ""), links)
             }
         )
 

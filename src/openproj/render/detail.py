@@ -579,10 +579,7 @@ function refreshPreview(now) {
 
 async function askPreview() {
   if (VIEW_PANE.hidden) return;
-  // The title goes with it: the page drops a leading heading that only restates
-  // the title, so a preview without one shows a heading the saved page will not.
-  // The title in the FORM, not the stored one — this same Save may change it.
-  const want = JSON.stringify({body: SURFACE.text(), title: TITLED.value});
+  const want = JSON.stringify({body: SURFACE.text()});
   if (want === previewShown) return;
   if (previewFlight) previewFlight.abort();
   previewFlight = new AbortController();
@@ -752,8 +749,15 @@ function previewMap() {
     // The foot of the rendered document, and then the foot of the room below it
     // — the same two points the source side ends with, so the two empty spaces
     // map onto each other rather than onto the last paragraph.
+    //
+    // Numbered by the SOURCE's last line and not by the last block's first one.
+    // A last block that spans lines, a code block say, otherwise ended the map
+    // one line after it began: the block was squeezed into one line and the
+    // room below into the next, so one line of editor scroll threw the whole
+    // document out of the pane (jcanton, 2026-12-02).
     const room = VIEW === 'both' ? pastEnd() : 0;
-    const last = previewPoints[previewPoints.length - 1].line;
+    const last = Math.max(sourceMap().length - (pastEnd() ? 2 : 1),
+      previewPoints[previewPoints.length - 1].line);
     previewPoints.push({line: last + 1, top: VIEW_PANE.scrollHeight - room});
     if (room) previewPoints.push({line: last + 2, top: VIEW_PANE.scrollHeight});
   }
@@ -801,6 +805,34 @@ function lineOfPixel(points, top) {
 let paneSetTo = null;
 let sourceSetTo = null;
 
+// Where on the screen the two panes are held level: the caret's line, so that
+// the preview shows the line being written, and when the caret is scrolled out
+// of the editor, the edge it left by. Clamped rather than falling back to the
+// top, so the anchor moves continuously as the caret leaves the box and the
+// preview never jumps.
+function anchor() {
+  const text = SURFACE.text();
+  const from = SURFACE.caret().from;
+  let line = 0;
+  for (let at = text.indexOf('\n'); at !== -1 && at < from; at = text.indexOf('\n', at + 1)) {
+    line++;
+  }
+  const tops = sourceMap();
+  const height = SURFACE.lineHeight ? SURFACE.lineHeight() : 0;
+  const room = Math.max(0, SURFACE.el.clientHeight - height);
+  const y = (tops[line] ? tops[line].top : 0) - SURFACE.scrolled();
+  return Math.min(Math.max(y, 0), room);
+}
+
+// The preview put level with the editor, whoever asked
+function follow() {
+  fitPreviewTail();
+  const at = anchor();
+  const line = lineOfPixel(sourceMap(), SURFACE.scrolled() + at);
+  VIEW_PANE.scrollTop = pixelOfLine(previewMap(), line) - at;
+  paneSetTo = VIEW_PANE.scrollTop;
+}
+
 function syncFromSource() {
   if (VIEW !== 'both') return;
   const at = SURFACE.scrolled();
@@ -813,9 +845,7 @@ function syncFromSource() {
   // `editor.resize()` fires no `resize` event on the window, and the split view
   // is opened before the editor inside it has been laid out. The write is
   // guarded by equality, so the ordinary scroll touches nothing.
-  fitPreviewTail();
-  VIEW_PANE.scrollTop = pixelOfLine(previewMap(), lineOfPixel(sourceMap(), at));
-  paneSetTo = VIEW_PANE.scrollTop;
+  follow();
 }
 
 function syncFromPreview() {
@@ -827,7 +857,8 @@ function syncFromPreview() {
   // Written down BEFORE the write as well as after it: Ace reports
   // `changeScrollTop` from inside `setScrollTop`, so its echo arrives before
   // this function has returned, and a textarea's arrives as an event later on.
-  const want = pixelOfLine(sourceMap(), lineOfPixel(previewMap(), at));
+  const level = anchor();
+  const want = pixelOfLine(sourceMap(), lineOfPixel(previewMap(), at + level)) - level;
   sourceSetTo = want;
   SURFACE.scrollTo(want);
   sourceSetTo = SURFACE.scrolled();
@@ -840,7 +871,9 @@ function syncFromPreview() {
 SURFACE.onScroll(syncFromSource);
 VIEW_PANE.addEventListener('scroll', syncFromPreview);
 SURFACE.onInput(() => { sourcePoints = null; refreshPreview(); });
-TITLED.addEventListener('input', () => refreshPreview());
+// A caret that moves with the box standing still, an arrow key or a click,
+// still moves the anchor, and the preview with it.
+SURFACE.onCaret(() => { if (VIEW === 'both') follow(); });
 // Both maps are in pixels and every pixel here is a function of the width — and
 // the room under the preview is a function of the height, so it is measured
 // again here too.
@@ -1930,14 +1963,11 @@ function measureNow() {
 // What the column WOULD be at the current measure, with nothing capping it.
 //
 // The rendered column cannot answer that: `.panes` carries `max-width: 100%`,
-// so at a window narrower than the split view asks for it sits at the article's
-// width and stops being a function of `--measure` at all. Dragging then moved
-// the measure and changed nothing on screen — measured in the split at a 1225px
-// article, where the column reads 1225 while the expression behind it wants
-// 1712.
+// so at a window narrower than the measure it sits at the article's width and
+// stops being a function of `--measure` at all. Dragging then moved the measure
+// and changed nothing on screen.
 //
-// A second probe answers it, and answers it without this file having to know the
-// `21rem` the split subtracts: it is a real `.panes` inside the article, so the
+// A second probe answers it: it is a real `.panes` inside the article, so the
 // same rules match it, with only the cap taken off. The stylesheet stays the one
 // place the geometry is written.
 let widthProbe = null;
@@ -2017,16 +2047,12 @@ grip.onpointerdown = event => {
     const article = shown();
     if (!article) return;
     const box = article.getBoundingClientRect();
-    // What the reader is dragging is the column's right edge, and in the split
-    // view the column is `2 * --measure - 21rem` wide. Rather than invert that
-    // — which would put the stylesheet's `21rem` in a second file — the drag
-    // moves `--measure` by the pointer's delta DIVIDED by however many measures
-    // the column is made of. One number, read off the view the script already
-    // branches on, and the `21rem` never has to be known here at all.
-    const per = article.classList.contains('view-both') ? 2 : 1;
+    // What the reader is dragging is the column's right edge, and the drag moves
+    // `--measure` by the pointer's delta. The split view fills the page and has
+    // no grip, so the column is one measure wherever this runs.
     const now = measureNow();
     const wanted = Math.max(320, e.clientX - box.left);
-    const width = Math.max(320, now + (wanted - columnNow(article)) / per);
+    const width = Math.max(320, now + (wanted - columnNow(article)));
     root.style.setProperty('--measure', width + 'px');
     place();
     // The one control whose entire job is to change the width of the box has to
@@ -2110,9 +2136,7 @@ const PROBLEMS = document.getElementById('problems');
 const ORIGINAL = {};
 const CONTROLS = [...FORM.querySelectorAll('[data-type]')];
 const BODY = FORM.querySelector('[name=body]');
-// The box holding the title, for the preview: the page suppresses the document's
-// own leading heading when it repeats the title, and a preview that does not know
-// the title cannot suppress it. Found by class: it once had to be, when the
+// The box holding the title. Found by class: it once had to be, when the
 // create page kept this box outside `<form>`, and the class find is the one
 // that keeps working wherever the box sits.
 const TITLED = document.querySelector('.title-field');
