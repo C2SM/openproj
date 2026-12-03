@@ -634,6 +634,7 @@ function sayQueryError() {
 // same answer.
 function settled() {
   history.replaceState(null, '', '?' + params.toString());
+  stampOrigin();
   syncFilters();
   dispatchEvent(new Event('openproj:filter'));
 }

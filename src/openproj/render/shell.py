@@ -5613,7 +5613,14 @@ if (document.fonts) document.fonts.ready.then(() => fitRoom());
 // with a name stamps, a page without one reads.
 const ORIGIN_KEY = 'openproj:origin';
 const ORIGIN = {{ origin|tojson }};
-if (ORIGIN) {
+// Again every time a page rewrites its own address, and not only on load. A
+// filter typed after the page loaded is written into the address by
+// `replaceState`, and a stamp taken at load still named the address before it:
+// the back link from a record opened off `/table?q=solver` went to `/table`.
+// Called from `settled` (the filter bar) and from the betting table's search,
+// which are the two places that write a query into the address.
+function stampOrigin() {
+  if (!ORIGIN) return;
   // `pathname` and `search`, not `href`. It is what makes the stamp a same-page
   // return rather than a same-view one — `/table?owner=ann` and `/cycle/37` are
   // both somewhere you were standing — and it is the allowlist the read below
@@ -5623,6 +5630,7 @@ if (ORIGIN) {
     href: location.pathname + location.search, label: ORIGIN,
   }));
 }
+stampOrigin();
 
 // An address off a store is an address somebody's devtools can write, and an
 // `href` is the one field here a scheme can be smuggled into. `ORIGIN_PATH` is

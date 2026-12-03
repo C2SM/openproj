@@ -4756,6 +4756,29 @@ def test_a_view_leaves_the_page_you_were_standing_on(views: dict[str, str]):
         assert json.loads(left[ORIGIN]) == {"href": here, "label": label}, view
 
 
+def test_a_filter_typed_after_load_is_where_back_goes(views: dict[str, str]):
+    """The stamp follows the address, and not only the address the page opened at.
+
+    It was taken once, at load. Every view writes its filters into the address
+    with `replaceState` as they change, so a table opened at `/table?owner=ann`
+    and then searched for `solver` stamped `/table?owner=ann`, and the record
+    page's back link threw the search away while looking like it had worked.
+    """
+    from test_injection import run_js
+
+    typed = (
+        "(() => { const box = document.getElementById('q'); box.value = 'solver';"
+        " box.dispatchEvent(new Event('input', {bubbles: true})); return location.search; })()"
+    )
+    for view, label in (("table", "Table"), ("graph", "Graph"), ("timeline", "Timeline")):
+        run = run_js(views[view], typed, page=True, here=f"/{view}?owner=ann")
+        assert run["value"] == "?owner=ann&q=solver", (view, run["value"], run["errors"])
+        assert json.loads(run["tabbed"][ORIGIN]) == {
+            "href": f"/{view}?owner=ann&q=solver",
+            "label": label,
+        }, view
+
+
 def test_the_records_list_keeps_the_name_the_link_already_had(seed_index: Index):
     """Every other view is stamped with the word the nav uses for it. Records is
     stamped "all records", which is what the link says when nothing is stamped at
@@ -10228,6 +10251,55 @@ def test_the_two_boxes_cycles_py_rolls_by_hand_match_the_way_the_rest_does(
         f"`C++` kept {len(people['truncated'])} of {people['people']} people"
     )
     assert people["empty"] == people["people"], "an empty box is not a search"
+
+
+_BETTING_ADDRESS = """
+const shown = betRows().filter(row => !row.hidden).length;
+const out = {box: BETFIND.value, shown, all: betRows().length};
+BETFIND.value = 'zz-nothing-is-called-this';
+BETFIND.dispatchEvent(new Event('input', {bubbles: true}));
+out.typed = location.search;
+document.getElementById('betclear').click();
+out.cleared = location.search;
+return out;
+"""
+
+
+def test_the_betting_table_search_is_read_from_and_written_to_the_address(
+    server_pages: dict[str, str], tmp_path: Path
+):
+    """`q` in the address is what the box holds, and the box writes it back.
+
+    Absent and empty are two different answers. A bare `/cycle/37` is nobody
+    having asked, and opens on the `cycle:37` prefill; `?q=` is somebody having
+    cleared the box, and coming back to it must not quietly narrow the table to
+    the prefill again — so Clear writes `q=` rather than taking `q` out.
+
+    In Chrome, for the reason the betting box's other test gives: the rows are a
+    `tBodies` the node shim does not build, and which of them are hidden is the
+    answer.
+    """
+    from browser import chrome, measured_in
+
+    asked = {}
+    for name, query in (("bare", ""), ("cleared", "?q="), ("asked", "?q=zz-nothing")):
+        asked[name] = measured_in(
+            chrome(), server_pages["cycle"], tmp_path / f"bet-address-{name}.html", 1400,
+            _BETTING_ADDRESS, height=1200, query=query, patience=2500,
+        )
+    assert asked["bare"]["box"] == "cycle:37", asked["bare"]
+    assert asked["cleared"]["box"] == "", asked["cleared"]
+    assert asked["cleared"]["shown"] == asked["cleared"]["all"], (
+        "an address that says the box was cleared still narrowed the table"
+    )
+    assert asked["asked"]["box"] == "zz-nothing", asked["asked"]
+    assert asked["asked"]["shown"] == 0, asked["asked"]
+    assert asked["bare"]["shown"] < asked["bare"]["all"], (
+        "the prefill hides nothing on this corpus, so nothing here tells it from a cleared box"
+    )
+    for name, got in asked.items():
+        assert got["typed"] == "?q=zz-nothing-is-called-this", (name, got)
+        assert got["cleared"] == "?q=", (name, got)
 
 
 def test_the_create_form_opens_with_no_date_in_the_box(server_pages: dict[str, str]):

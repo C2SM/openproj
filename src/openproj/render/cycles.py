@@ -301,8 +301,10 @@ _CYCLE = """
     The box opens holding `cycle:N` — jcanton, 2026-10-13: "pre-fill the search
     box with cycle:<cycle-nr>". In the `value` attribute and not set by the
     script, so the box says what the rows were filtered by from the first paint,
-    and `autocomplete="off"` so a reload puts the prefill back rather than the
-    browser's memory of whatever was typed last.
+    and `autocomplete="off"` so the browser's memory of whatever was typed last
+    never fills it in. What was typed is kept in the address as `q` instead, and
+    the script puts that back over the prefill (`betRemember`), so a reload or a
+    Back lands on the search that was left and a bare address on the prefill.
 
     The count is the other views' "N of M shown", in their words and at their
     end of the line — "x of n shown can move to the right of the pages as in the
@@ -1256,13 +1258,38 @@ function betTree() {
   });
 }
 
-BETFIND.addEventListener('input', () => betSearch());
+// What was typed goes into the address as `q`, the name every other view's box
+// uses, so that Back — the browser's, or the record page's `←` — lands on the
+// table as it was left rather than on the `cycle:N` the server prefills. The
+// prefill was the only thing the address could say, and every search somebody
+// had narrowed the table to was gone by the time they came back from one row.
+//
+// `replaceState` for the reason `settled` gives, and the other parameters and
+// the hash kept: this page has no filter bar of its own, but a `?local` or a
+// fragment somebody linked to is not this box's to drop. An empty box is
+// written as `q=` and not taken out, because absent means "the prefill" and a
+// cleared box is somebody asking for every row.
+function betRemember() {
+  const query = new URLSearchParams(location.search);
+  query.set('q', BETFIND.value);
+  history.replaceState(history.state, '', `${location.pathname}?${query}${location.hash}`);
+  stampOrigin();
+}
+
+// Before the first search, so the rows are narrowed once and by what the address
+// says. Only when it says something: a bare `/cycle/37` keeps the prefill the
+// `value` attribute drew.
+const BETASKED = new URLSearchParams(location.search);
+if (BETASKED.has('q')) BETFIND.value = BETASKED.get('q');
+
+BETFIND.addEventListener('input', () => { betSearch(); betRemember(); });
 // Quiet: the page opening filtered by `cycle:N` is not news, and a load that
 // announced "3 of 14 shown" would say it over whatever the region holds.
 betSearch(true);
 document.getElementById('betclear').onclick = () => {
   BETFIND.value = '';
   betSearch();
+  betRemember();
   BETFIND.focus();
 };
 
