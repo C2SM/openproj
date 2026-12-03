@@ -2994,8 +2994,10 @@ def test_the_betting_table_search_survives_a_trip_to_a_record_and_back(
       if (document.readyState === 'loading') return null;
       const walk = sessionStorage;
       if (location.pathname === '/cycle/37' && !walk.getItem('test:typed')) {
-        const row = betRows().find(tr => !tr.hidden && tr.querySelector('.betname a'));
-        if (!row) return 'no row on cycle 37 has a title link to open';
+        // Hidden or not: nothing in this corpus is in cycle 37, so the prefill
+        // hides every row, and typing the row's id is what brings it back.
+        const row = betRows().find(tr => tr.querySelector('.betname a'));
+        if (!row) return 'the betting table has no row with a title link to open';
         BETFIND.value = row.dataset.id;
         BETFIND.dispatchEvent(new Event('input', {bubbles: true}));
         walk.setItem('test:typed', JSON.stringify({
