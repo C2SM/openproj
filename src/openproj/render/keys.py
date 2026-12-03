@@ -86,6 +86,7 @@ KEYS: tuple[Key, ...] = (
     Key("thumb-down", "Move the slide down", "page", ("Alt+ArrowDown",), own=True),
     Key("thumb-open", "Open the slide", "page", ("Enter", "Space"), own=True),
     Key("calendar", "Open the calendar", "page", ("Alt+ArrowDown",), own=True),
+    Key("pan", "Hold, then drag from anywhere to pan the graph", "page", ("Space",), own=True),
 )
 
 # Focused-widget keys that predate the rule that no binding carries Alt (AltGr is

@@ -1177,3 +1177,84 @@ def test_the_graph_card_opens_on_a_click_and_not_on_a_hover(index: Index, tmp_pa
     assert not pressed_elsewhere["shown"], "a press off the card and off every node left it up"
     assert again["shown"], "a second click on the node did not open its card again"
     assert not escaped["shown"], "Escape left the card up"
+
+
+_WHERE_IT_IS = """(() => {
+  const node = cy.getElementById(%s).position();
+  return {pan: cy.pan(), node: {x: node.x, y: node.y},
+          card: !document.getElementById('card').hidden, cursor: getComputedStyle(CYBOX).cursor};
+})()"""
+
+
+def test_space_and_a_drag_from_a_card_pans_instead_of_moving_the_card(
+    index: Index, tmp_path: Path
+):
+    """jcanton, 2026-12-03: "space+mouse click and drag = pan in the graph".
+
+    A plain drag pans only from empty ground, so the question is a drag that
+    starts ON a card, asked twice: with Space held it moves the view and leaves
+    the card where the layout put it; without, the same drag moves the card. The
+    second is the control, since without it a drag that missed the card would pass the
+    first half. A real pointer and a real key, because what decides grab or pan is
+    cytoscape's own hit test and the window's own `keydown`.
+    """
+    import time
+
+    from browser import _devtools, _evaluated
+
+    def drag(call, x, y):
+        call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        call("Input.dispatchMouseEvent",
+             {"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1,
+              "clickCount": 1})
+        for step in range(1, 7):
+            call("Input.dispatchMouseEvent",
+                 {"type": "mouseMoved", "x": x + 20 * step, "y": y + 10 * step,
+                  "button": "left", "buttons": 1})
+            time.sleep(0.03)
+        call("Input.dispatchMouseEvent",
+             {"type": "mouseReleased", "x": x + 120, "y": y + 60, "button": "left",
+              "buttons": 0, "clickCount": 1})
+        time.sleep(0.3)
+
+    space = {"key": " ", "code": "Space", "windowsVirtualKeyCode": 32}
+    where = tmp_path / "spacepan.html"
+    where.write_text(render_graph(index, ROUTES, base_commit=HEAD, may_write=True))
+    with _devtools(chrome(), where.as_uri(), tmp_path / "pan-profile", _A_MOUSE) as (call, _):
+        call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 1600, "height": 900, "deviceScaleFactor": 1, "mobile": False},
+        )
+        time.sleep(3.5)
+        node = _evaluated(call, _A_CARD_WITH_EDGES)
+        assert node, "the drawing has no uncovered card to drag"
+        asked = _WHERE_IT_IS % json.dumps(node["id"])
+
+        call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": node["x"], "y": node["y"]})
+        before = _evaluated(call, asked)
+        call("Input.dispatchKeyEvent", {"type": "keyDown", "text": " ", **space})
+        held = _evaluated(call, asked)
+        drag(call, node["x"], node["y"])
+        call("Input.dispatchKeyEvent", {"type": "keyUp", **space})
+        panned = _evaluated(call, asked)
+
+        # Where the card is now, which is where the pan took it
+        at = _evaluated(call, f"(() => {{ const p = cy.getElementById({json.dumps(node['id'])})"
+                              ".renderedPosition(); const b = CYBOX.getBoundingClientRect();"
+                              " return [Math.round(b.left + p.x), Math.round(b.top + p.y)]; })()")
+        drag(call, at[0], at[1])
+        moved = _evaluated(call, asked)
+
+    assert held["cursor"] == "grab", f"holding Space over the canvas showed {held['cursor']}"
+    assert panned["node"] == before["node"], (
+        f"with Space held the drag moved the card: {before['node']} -> {panned['node']}"
+    )
+    shift = (panned["pan"]["x"] - before["pan"]["x"], panned["pan"]["y"] - before["pan"]["y"])
+    assert abs(shift[0] - 120) < 5 and abs(shift[1] - 60) < 5, (
+        f"with Space held a drag of (120, 60) panned the view by {shift}"
+    )
+    assert not panned["card"], "a pan with Space held opened the card it started on"
+    assert panned["cursor"] != "grab", "letting go of Space left the grab cursor up"
+    assert moved["pan"] == panned["pan"] and moved["node"] != panned["node"], (
+        f"without Space the same drag should move the card and not the view: {moved}"
+    )
