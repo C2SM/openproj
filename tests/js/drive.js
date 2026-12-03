@@ -769,6 +769,31 @@ async function run(html, expression, options) {
   const hereHash = hereFragment === undefined ? '' : '#' + hereFragment;
   const [herePath, hereRest] = hereAddress.split('?');
   const hereQuery = hereRest === undefined ? '' : '?' + hereRest;
+  const location = {
+    search: hereQuery, pathname: herePath, hash: hereHash, href: 'http://localhost' + here,
+    reload: () => { reloads += 1; },
+  };
+  // `replaceState` moves the address, as it does in a browser. It was a no-op,
+  // which was true of nothing a test asked until a page began reading its own
+  // address back after writing it: a view re-stamps where "back" goes every
+  // time it writes a query into the address (`stampOrigin`), and under a no-op
+  // that stamp would name the address the page was opened at — the defect it was
+  // written to fix — and the test for it would pass with the fix deleted.
+  // Resolved against the current address the way a browser resolves it, so a
+  // bare `?q=x` keeps the path.
+  const history = {
+    state: null,
+    replaceState(state, title, url) {
+      history.state = state;
+      if (url === undefined || url === null) return;
+      const moved = new URL(String(url), location.href);
+      location.pathname = moved.pathname;
+      location.search = moved.search;
+      location.hash = moved.hash;
+      location.href = moved.href;
+    },
+    pushState() {},
+  };
 
   // Storage, in the three states a browser really has: empty, already holding
   // something, and denied. The third is the one worth having — a denied browser
@@ -944,12 +969,9 @@ async function run(html, expression, options) {
     // one claim that is about the address itself: a view stamps the page you
     // were on, so that a filtered table is what a record page sends you back to
     // and not the bare view.
-    location: {
-      search: hereQuery, pathname: herePath, hash: hereHash, href: 'http://localhost' + here,
-      reload: () => { reloads += 1; },
-    },
+    location,
     __reloads: () => reloads,
-    history: {replaceState() {}, pushState() {}},
+    history,
     localStorage: storage,
     sessionStorage: tabStorage,
     // Yjs's lib0 reads `crypto.subtle` and binds `crypto.getRandomValues` at the

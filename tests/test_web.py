@@ -2969,6 +2969,74 @@ def test_a_record_page_goes_back_to_the_view_a_real_browser_came_from(
     assert answer == "/table | ← Table", (answer, said)
 
 
+def test_the_betting_table_search_survives_a_trip_to_a_record_and_back(
+    live_server: str,
+    tmp_path: Path,
+):
+    """Search the betting table, open a row, take the record page's `←` back: the
+    box holds what was typed and the rows are the ones it found.
+
+    It came back as `cycle:N` — the prefill — every time, because the box wrote
+    nothing into the address and the back link could only name the address. And
+    the table had half of the same defect: the stamp the back link reads was
+    taken at load, so a filter typed afterwards was not in it either. Both are
+    claims about an address that moves after load and a store that survives a
+    navigation, so the walk is a real browser's, over a real server, through the
+    page's own link.
+
+    The term is a row's own id, read off the page as it opened, so it is a search
+    that is not the prefill and that finds something on any corpus.
+    """
+    from browser import chrome, in_a_live_page
+
+    journey = """
+    (() => {
+      if (document.readyState === 'loading') return null;
+      const walk = sessionStorage;
+      if (location.pathname === '/cycle/37' && !walk.getItem('test:typed')) {
+        // Hidden or not: nothing in this corpus is in cycle 37, so the prefill
+        // hides every row, and typing the row's id is what brings it back.
+        const row = betRows().find(tr => tr.querySelector('.betname a'));
+        if (!row) return 'the betting table has no row with a title link to open';
+        BETFIND.value = row.dataset.id;
+        BETFIND.dispatchEvent(new Event('input', {bubbles: true}));
+        walk.setItem('test:typed', JSON.stringify({
+          term: row.dataset.id, address: location.pathname + location.search}));
+        row.querySelector('.betname a').click();
+        return null;
+      }
+      if (location.pathname.startsWith('/detail/')) {
+        const back = document.querySelector('a.origin');
+        if (!back || walk.getItem('test:back')) return null;
+        walk.setItem('test:back', back.getAttribute('href') + ' | ' + back.textContent);
+        back.click();
+        return null;
+      }
+      if (location.pathname === '/cycle/37' && walk.getItem('test:back')) {
+        return {typed: JSON.parse(walk.getItem('test:typed')), back: walk.getItem('test:back'),
+                box: BETFIND.value, address: location.pathname + location.search,
+                shown: betRows().filter(tr => !tr.hidden).map(tr => tr.dataset.id)};
+      }
+      return null;
+    })()
+    """
+    answer, said = in_a_live_page(
+        chrome(), f"{live_server}/cycle/37", journey, tmp_path / "profile", seconds=40
+    )
+    assert isinstance(answer, dict), (answer, said)
+    term, address = answer["typed"]["term"], answer["typed"]["address"]
+    assert address == f"/cycle/37?q={term}", (
+        f"typing {term!r} left the address at {address}, so nothing can come back to it"
+    )
+    assert answer["back"] == f"{address} | ← Cycles", (
+        f"the record page sends you back to {answer['back']!r} and not to the search "
+        f"you left at {address}"
+    )
+    assert answer["address"] == address, answer
+    assert answer["box"] == term, f"back on the cycle page, the box says {answer['box']!r}"
+    assert term in answer["shown"], answer
+
+
 def test_a_write_is_broadcast_to_everybody_watching(live_server: str):
     """The stream is opened before the write, because an event emitted into a
     stream nobody is holding yet is precisely the bug this is here to catch.
