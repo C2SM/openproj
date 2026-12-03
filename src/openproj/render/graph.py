@@ -214,7 +214,7 @@ _GRAPH = """
       has no size of its own — whatever it is told, it draws — so of the three
       boxes the shell measures (the table's, this one, the timeline's) it is
       the one that takes a `height` rather than a cap. -#}
-  <div id="cy" data-fills></div>
+  <div id="cy" data-fills data-keys="pan"></div>
   {#- Written by the script, because which emptiness this is is not known until
       the payload has been parsed and the filter has run. -#}
   <div id="nothing" hidden>
@@ -1612,6 +1612,44 @@ function cardOnTap(node, evt) {
 // it safe to call from a handler cytoscape also passes its own event object to.
 cy.on('drag pan zoom', () => { onLabelOf = null; unlightEdges(); hideCardNow(); popClose(); });
 
+// --- Space held, a drag pans from wherever it starts ----------------------
+//
+// A plain drag pans only from empty ground, because a drag that starts on a card
+// or a box moves it — and on a crowded plan the ground is wherever nothing is.
+// Holding Space is the drawing tools' convention for "the next drag is the view,
+// not what is under the pointer", and cytoscape already has the mechanism: a
+// pannable node passes a drag through as a pan instead of being grabbed.
+//
+// Only while the pointer is over the canvas. Space is also how a focused button
+// is pressed, and the button nearest this canvas is Save. The default is refused
+// on keyup too, because Firefox presses a button on keyup. Not `covered()`: that
+// counts a pinned card, and pinning one is what a click on a node does, which is
+// exactly the moment somebody reaches for Space to go and look beside it.
+let overCanvas = false;
+let spacePanning = false;
+CYBOX.addEventListener('pointerenter', () => { overCanvas = true; });
+CYBOX.addEventListener('pointerleave', () => { overCanvas = false; });
+function spacePan(on) {
+  if (on === spacePanning) return;
+  spacePanning = on;
+  CYBOX.classList.toggle('spacepan', on);
+  if (on) cy.nodes().panify(); else cy.nodes().unpanify();
+}
+addEventListener('keydown', event => {
+  if (event.key !== ' ' || !overCanvas || event.ctrlKey || event.metaKey || event.altKey
+      || isTyping(event.target) || isTyping(document.activeElement)
+      || document.querySelector('#pop:not([hidden]), dialog[open]')) return;
+  event.preventDefault();
+  spacePan(true);
+});
+addEventListener('keyup', event => {
+  if (event.key !== ' ' || !spacePanning) return;
+  event.preventDefault();
+  spacePan(false);
+});
+// A key let go in another window never arrives here
+addEventListener('blur', () => spacePan(false));
+
 // --- the right-click menu, on a node --------------------------------------
 //
 // `cxttap` and nothing else. The first shape of this offered `taphold` as well,
@@ -2146,6 +2184,9 @@ _GRAPH_STYLE = """
    back to floating over what it covers — at a window that short there is no
    arrangement that fits. */
 #cy { height: var(--room); border: 1px solid var(--line); }
+/* Cytoscape sets no cursor of its own, so this is the only word the pointer says */
+#cy.spacepan { cursor: grab; }
+#cy.spacepan:active { cursor: grabbing; }
 /* Over the canvas rather than instead of it: cytoscape measures its container
    when it is built, and a container that was display:none at that moment comes
    back sized zero. */
