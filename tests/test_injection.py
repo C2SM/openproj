@@ -867,7 +867,11 @@ def marker_plan(values: tuple[str, ...]) -> dict[str, str]:
 
 # Same shape, same count, same ids as the marker plan: only the words differ, so
 # any difference in the element census is a word that became markup.
-BENIGN_VALUES = tuple(f"an ordinary value number {n}" for n in range(len(MARKERS)))
+#
+# One word each, as every marker is. The value is also an owner, and an owner
+# with a space in it is two names and a warning on every page, which the
+# markers never draw: a census difference that is the plan's and not markup's.
+BENIGN_VALUES = tuple(f"ordinary_value_{n}" for n in range(len(MARKERS)))
 
 # The ids the marker plan uses, and the three of them whose own detail page is
 # opened. Three and not all of them: a record's page carries the whole plan's
