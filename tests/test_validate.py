@@ -1423,6 +1423,28 @@ def test_a_name_nobody_recognises_is_a_warning_not_a_refusal():
     )
 
 
+@pytest.mark.parametrize("owner", ["jackdawrie, merganserly", "jackdawrie merganserly"])
+def test_two_names_in_owner_are_reported_as_two_owners_not_as_a_stranger(owner):
+    """`owner` holds one login. Two of them, both on the roster, were looked up
+    as one name and reported as somebody missing from config/people.yaml, a
+    sentence sending the reader to fix a file with nothing wrong in it."""
+    roster = Config(known_people=["jackdawrie", "merganserly"])
+
+    problem = only(check(task(owner=owner), config=roster), TASK_ID)
+    assert summary(problem) == (
+        "warning",
+        "owner",
+        "An owner is a single person. Move the extra one(s) to developers or reviewers",
+        1,
+    )
+
+
+def test_two_owners_are_reported_with_no_roster_at_all():
+    """Two owners is wrong whether or not anybody has written the roster."""
+    problem = only(check(task(owner="jackdawrie,merganserly"), config=Config()), TASK_ID)
+    assert problem.message.startswith("An owner is a single person")
+
+
 def test_a_roster_that_does_not_exist_checks_nothing():
     """An empty roster means the check is off. A tracker that refuses a name
     because nobody has written the roster yet is a tracker nobody finishes setting

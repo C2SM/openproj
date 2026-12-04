@@ -3388,6 +3388,47 @@ def test_the_graph_carries_one_hint_and_no_mode_paragraph(rendered: Path):
     assert 'id="connect"' not in graph, "and no edit mode to explain"
 
 
+def _meta_line(index: Index, record_id: str) -> list:
+    """The elements of the line under a record's title, as the server draws it."""
+    page = render_detail(index, ROUTES, only=record_id)
+    line = re.search(r'<p class="meta">.*?</p>', page, re.S).group(0)
+    return elements(line)
+
+
+def test_the_line_under_the_title_names_what_a_record_contains(demo_root: Path):
+    """The parent was the one half of the tree the line under the title said.
+    It names the children too now, the ones Progress counts: up to four by
+    title, then three and "N more", which opens the record list filtered to this
+    holder."""
+    records, config, _ = load_repo(demo_root)
+    index = build_index(records, config, date(2026, 8, 17))
+    counted = {
+        holder: [k for k in kids if k in index.plan and index.plan[k].status != "shelved"]
+        for holder, kids in index.children.items()
+    }
+
+    many = next(h for h, kids in counted.items() if len(kids) > 4)
+    line = _meta_line(index, many)
+    links = [e for e in line if e.tag == "a"]
+    kids = counted[many]
+    assert [a.text for a in links[-4:-1]] == [index.plan[k].title for k in kids[:3]]
+    assert links[-1].text == f"{len(kids) - 3} more"
+    kind = index.plan[many].kind
+    assert links[-1].attrs["href"] == f"/?q={kind}%3A{many}"
+    assert "contains" in line[0].text
+
+    few = next(h for h, kids in counted.items() if 1 <= len(kids) <= 4)
+    line = _meta_line(index, few)
+    assert [a.text for a in line if a.tag == "a"][-len(counted[few]) :] == [
+        index.plan[k].title for k in counted[few]
+    ]
+    assert "more" not in line[0].text
+
+    # Every child shelved is nothing to name, as it is nothing for Progress to count.
+    idle = next(h for h, kids in index.children.items() if kids and not counted[h])
+    assert "contains" not in _meta_line(index, idle)[0].text
+
+
 def test_the_parent_reads_as_a_title_and_edits_as_an_id(demo_rendered: tuple[Path, Index]):
     """`blocked_by` already lists what it points at by title. `parent` showed a
     bare id in two places — the facts list and the line under the heading — and an

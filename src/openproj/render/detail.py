@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from urllib.parse import urlencode
 
 from markupsafe import Markup, escape
 
-from ..index import Index, cascade_of
+from ..index import _HOLDER_FACETS, Index, cascade_of
 from ..model import KINDS as KIND_LADDER
 from ..model import (
     NOTE_STATES,
@@ -1606,7 +1607,11 @@ _DETAIL = """
   <p class="meta">the id and the file are the server's to choose</p>
   {% else %}
   <p class="meta"><code>{{ e.id }}</code>
-     {% if e.parent %}· in {{ e.parent_link }}{% endif %}</p>
+     {% if e.parent %}· in {{ e.parent_link }}{% endif %}
+     {#- One span, because `.meta` is a flex row with a gap: as loose items the
+         commas between the titles were items too, each a gap away from the
+         title it follows. -#}
+     {% if e.contains %}<span>· contains {{ e.contains }}</span>{% endif %}</p>
   {% endif %}
   <div class="panes">
     <aside class="facts">
@@ -4413,6 +4418,43 @@ def _tasks_under(index: Index, record_id: str) -> list[str]:
     ]
 
 
+# How many children the line under the title names before it says "and N more".
+# A project holds twenty, and a meta line that lists them all is a paragraph
+# between the title and the page. Four are still named whole, because "and 1 more"
+# takes as long to read as the title it stands for.
+_CONTAINS_NAMED = 3
+
+
+def _contains(index: Index, record: Record, links: Links) -> Markup:
+    """The children under the title, opposite the parent: "contains A, B and 9 more".
+
+    The parent was the one half of the tree a record page said out loud; what it
+    holds was only countable, in Progress, and never named (jcanton, 2026-12-04).
+    The same children Progress counts, from `_tasks_under`, so a shelved pitch is
+    absent from both and "contains" never disagrees with the number beside it.
+
+    "and N more" opens the record list filtered to this holder. That list is the
+    whole subtree and not the direct children, because `project:` walks up the
+    chain, and that is what anybody following the link is after. A kind that is no
+    holder facet has nothing to filter by, and says the number unlinked.
+    """
+    kids = _tasks_under(index, record.id)
+    if not kids:
+        return Markup("")
+    named = kids if len(kids) <= _CONTAINS_NAMED + 1 else kids[:_CONTAINS_NAMED]
+    shown = _links(named, index, links)
+    rest = len(kids) - len(named)
+    if not rest:
+        return shown
+    more = f"{rest} more"
+    if record.kind in _HOLDER_FACETS:
+        search = urlencode({"q": f"{record.kind}:{record.id}"})
+        return Markup('{} and <a href="{}?{}" title="Everything in {}">{}</a>').format(
+            shown, links.records, search, record.title, more
+        )
+    return Markup("{} and {}").format(shown, more)
+
+
 def _tasks_add_up_to(index: Index, record: Record) -> float | None:
     """How long the tasks under this one actually take, or None if it has none.
 
@@ -4628,6 +4670,7 @@ def _detail_rows(index: Index, links: Links = STATIC, only: str | None = None) -
             # names a parent and `_links` renders it as itself.
             "parent": record.parent,
             "parent_link": _links([record.parent], index, links) if record.parent else "",
+            "contains": _contains(index, record, links),
             # `drawn` and not `message`: these are drawn as prose on the page,
             # which is the page that reads a date out day-first everywhere else —
             # in the fact rows, in the date boxes and in the "Why then" sentence
@@ -4961,6 +5004,7 @@ def render_detail(
                 "kind": creating,
                 "parent": None,
                 "parent_link": "",
+                "contains": "",
                 "problems": [],
                 "hints": [],
                 "progress": None,

@@ -4371,6 +4371,18 @@ def _vocabulary_problems(record: Record) -> Iterator[tuple[str, str | None, str,
         )
 
 
+_ONE_OWNER = "An owner is a single person. Move the extra one(s) to developers or reviewers"
+
+
+def _names_in(value: str | None) -> list[str]:
+    """The logins one person field's text holds, split the way a hand types two.
+
+    A login has no comma and no space in it, so either one between two words is
+    somebody writing a second name into a box that holds one.
+    """
+    return [name for name in re.split(r"[,\s]+", value or "") if name]
+
+
 def _people_problems(record: Record, config: Config) -> Iterator[tuple[str, str | None, str, int]]:
     """Names that are nobody, reported as a warning.
 
@@ -4379,6 +4391,14 @@ def _people_problems(record: Record, config: Config) -> Iterator[tuple[str, str 
     colleague must not be unassignable on their first day. It catches the case
     that actually happens — a typo that quietly makes a task nobody reviews.
     """
+    # More than one name in `owner`, said as that. The field holds one login by
+    # design (see `shaped_by` above), so `jcanton, msimberg` was looked up whole,
+    # matched nobody and was reported as one person missing from the roster,
+    # with both of them in it. The sentence named a file to go and fix that had
+    # nothing wrong in it. Asked before the roster is, because two owners is
+    # wrong whether or not anybody has written one.
+    if "owner" not in unread_fields(record.kind) and len(_names_in(record.owner)) > 1:
+        yield "warning", "owner", _ONE_OWNER, 1
     if not config.known_people:
         return
     # Only about fields this rung reads. A project's `reviewers` is already
@@ -4393,6 +4413,8 @@ def _people_problems(record: Record, config: Config) -> Iterator[tuple[str, str 
             continue
         value = getattr(record, field, None)
         for login in value if isinstance(value, list) else [value] if value else []:
+            if field == "owner" and len(_names_in(login)) > 1:
+                continue
             if login not in config.known_people:
                 yield "warning", field, f"{login} is not in config/people.yaml", 1
 
