@@ -5359,42 +5359,64 @@ if (BUILD_MORE) {
   });
 }
 
-// No third state to cycle through: with nothing stored the page follows the
-// system, and the first click stores the opposite of whatever is on screen.
+// Three states, and the button walks them: following the browser, light, dark.
+// There were two, with nothing stored meaning "follow" and the first click
+// storing the opposite of what was on screen, and that was a door with no way
+// back: once clicked, the page was pinned for good, and following the browser
+// again meant clearing localStorage by hand. jcanton, 2026-12-04, chose the
+// cycle over clearing the choice whenever it matched the browser.
 const THEME = document.getElementById('theme');
+const THEMES = ['', 'light', 'dark'];
 
-function theme() {
-  return document.documentElement.dataset.theme
-    || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+function chosenTheme() {
+  const chosen = document.documentElement.dataset.theme || '';
+  return THEMES.includes(chosen) ? chosen : '';
 }
 
-// The glyph is the STATE, not the destination: a sun while the page is light, a
-// moon while it is dark. It was the other way round — a moon on a light page,
-// meaning "click for dark" — and jcanton read it as a label rather than as a
-// button and found it inverted (2026-09-16: "swap light/dark icons: currently the
-// moon is shown in light mode and vice-versa"). The title and the aria-label stay
-// the destination, because those are read as an action by anybody who reaches
-// them: "Dark mode" on the sun is what the click does.
+// The glyph is the STATE, not the destination: a sun while the page is pinned
+// light, a moon while it is pinned dark, and a half circle while it follows the
+// browser. It was the other way round once — a moon on a light page, meaning
+// "click for dark" — and jcanton read it as a label rather than as a button and
+// found it inverted (2026-09-16: "swap light/dark icons: currently the moon is
+// shown in light mode and vice-versa"). The title and the aria-label stay the
+// destination, because those are read as an action by anybody who reaches them:
+// "Dark mode" on the sun is what the click does.
+const THEME_GLYPH = {'': '\u25d0', light: '\u2600', dark: '\u263e'};
+const THEME_NAME = {'': 'Follow the browser', light: 'Light mode', dark: 'Dark mode'};
+
+function nextTheme() {
+  return THEMES[(THEMES.indexOf(chosenTheme()) + 1) % THEMES.length];
+}
+
 function labelTheme() {
-  const dark = theme() === 'dark';
-  THEME.textContent = dark ? '\u263e' : '\u2600';
-  THEME.title = dark ? 'Light mode' : 'Dark mode';
+  THEME.textContent = THEME_GLYPH[chosenTheme()];
+  THEME.title = THEME_NAME[nextTheme()];
   THEME.setAttribute('aria-label', THEME.title);
 }
 
 THEME.onclick = () => {
-  const next = theme() === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = next;
-  remembered.set('openproj:theme', next);   // and a browser that refuses still switches
+  const next = nextTheme();
+  if (next) {
+    document.documentElement.dataset.theme = next;
+    remembered.set('openproj:theme', next);   // and a browser that refuses still switches
+  } else {
+    // No attribute at all, which is what the guarded media query answers.
+    delete document.documentElement.dataset.theme;
+    remembered.forget('openproj:theme');
+  }
   labelTheme();
   // Anything painted by script rather than by the stylesheet — the graph — has
   // to be told, because its colours were read once when it was built.
   dispatchEvent(new Event('themechange'));
 };
 
-// A page opened while the system is dark and never clicked has no stored value,
-// so it follows the system as it changes.
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', labelTheme);
+// A page that follows the browser follows it as it changes, the graph included:
+// only the label was told before, and a canvas drawn at noon stayed light on a
+// page that had turned dark around it.
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  labelTheme();
+  if (!chosenTheme()) dispatchEvent(new Event('themechange'));
+});
 labelTheme();
 
 // The palette. A scheme is sixteen colours on the root element and nothing else,
