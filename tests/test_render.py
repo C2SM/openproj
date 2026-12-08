@@ -7751,8 +7751,12 @@ const name = el => el.tagName.toLowerCase()
      ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.') : '');
 const said = el => (el.getAttribute('aria-label') || el.textContent || el.value || '')
   .trim().replace(/\\s+/g, ' ').slice(0, 30);
+// `checkVisibility`, because a closed `<details>` keeps boxes for what is inside
+// it: the footer's folded items sat at real coordinates over the theme toggle,
+// unseen and untappable, and were counted as crowding it.
 const shown = el => {
   if (el.closest('[inert], [aria-hidden="true"]')) return false;
+  if (!el.checkVisibility()) return false;
   const box = el.getBoundingClientRect();
   const style = getComputedStyle(el);
   return box.width > 0 && box.height > 0 && style.visibility !== 'hidden';
