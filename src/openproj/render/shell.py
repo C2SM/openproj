@@ -607,6 +607,9 @@ if (storedScheme) document.documentElement.dataset.scheme = storedScheme;
      9%: enough to follow at a glance across fourteen columns, light enough that
      the chips and the severity grounds under it read unchanged. */
   --row-hover: color-mix(in srgb, var(--accent) 9%, transparent);
+  /* The words a review comment is on: the same kind of wash, a little stronger,
+     so a highlight reads over a hovered row and in every theme. */
+  --comment-mark: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {

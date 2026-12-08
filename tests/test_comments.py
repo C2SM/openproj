@@ -17,8 +17,9 @@ from pages import unreadable_in
 from pydantic import ValidationError
 from test_gitdoor import ROUTES
 from test_store import commit_directly
-from test_web import SEED, TASK
+from test_web import SECRET, SEED, SESSION_COOKIE, TASK
 
+from openproj.auth import User, sign_session
 from openproj.cli import main
 from openproj.comments import (
     Anchor,
@@ -490,3 +491,171 @@ def test_a_mark_that_cannot_be_placed_does_not_break_the_page():
 def _body_html_of(body: str, marks):
     record = Record(id="task-c00001", kind="task", title="t", body=body)
     return _body_html(record, STATIC, marks=marks)
+
+
+class Node:
+    """A parsed element with its children — enough tree to ask what is inside what."""
+
+    def __init__(self, tag: str, attrs: dict[str, str], parent: Node | None = None):
+        self.tag, self.attrs, self.parent = tag, attrs, parent
+        self.children: list[Node | str] = []
+
+    def text(self) -> str:
+        return "".join(c if isinstance(c, str) else c.text() for c in self.children)
+
+    def words(self) -> str:
+        return " ".join(self.text().split())
+
+    def all(self, tag: str | None = None, cls: str | None = None, **attrs: str) -> list[Node]:
+        found = []
+        for child in self.children:
+            if isinstance(child, str):
+                continue
+            classes = child.attrs.get("class", "").split()
+            if (
+                (tag is None or child.tag == tag)
+                and (cls is None or cls in classes)
+                and all(child.attrs.get(k.replace("_", "-")) == v for k, v in attrs.items())
+            ):
+                found.append(child)
+            found.extend(child.all(tag, cls, **attrs))
+        return found
+
+    def first(self, tag: str | None = None, cls: str | None = None, **attrs: str) -> Node | None:
+        found = self.all(tag, cls, **attrs)
+        return found[0] if found else None
+
+
+class _Tree(HTMLParser):
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "wbr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = self.at = Node("#root", {})
+
+    def handle_starttag(self, tag, attrs):
+        node = Node(tag, {k: v or "" for k, v in attrs}, self.at)
+        self.at.children.append(node)
+        if tag not in self.VOID:
+            self.at = node
+
+    def handle_endtag(self, tag):
+        walk = self.at
+        while walk is not None and walk.tag != tag:
+            walk = walk.parent
+        if walk is not None and walk.parent is not None:
+            self.at = walk.parent
+
+    def handle_data(self, data):
+        self.at.children.append(data)
+
+
+def tree(html: str) -> Node:
+    parser = _Tree()
+    parser.feed(html)
+    return parser.root
+
+
+# The panel, server side.
+
+TASK_BODY = (
+    "\nThe artefact shows up at the drum seam only, and only with two ranks.\n"
+    "It is not visible in the tapdeck reference data.\n"
+)
+
+
+def review_of_task() -> str:
+    def on(quote: str) -> Anchor:
+        start = TASK_BODY.index(quote)
+        return anchor_for(TASK_BODY, start, start + len(quote), "0" * 40)
+
+    text = add_thread(None, Thread(id="t0000001", comments=[comment("c0000001", "bo", "Scope?")]))
+    text = add_thread(
+        text, Thread(id="t0000002", anchor=on("drum seam"), comments=[comment("c0000002")])
+    )
+    text = add_thread(
+        text,
+        Thread(
+            id="t0000003",
+            anchor=on("two ranks"),
+            suggestion="two or more ranks",
+            comments=[comment("c0000003", "cy", "Also three.")],
+        ),
+    )
+    gone = Anchor(commit="abcdef1234", quote="four ranks", line=2, column=40)
+    text = add_thread(text, Thread(id="t0000004", anchor=gone, comments=[comment("c0000004")]))
+    done = Resolution(by="ann", at=WHEN, how="resolved")
+    return add_thread(
+        text, Thread(id="t0000005", resolved=done, comments=[comment("c0000005", "bo", "Ok")])
+    )
+
+
+def signed_in(client: TestClient, login: str = "ann") -> TestClient:
+    client.cookies.set(SESSION_COOKIE, sign_session(User(login=login, member=True), SECRET))
+    return client
+
+
+@pytest.fixture
+def reviewed(door):
+    path, push = door
+    push({f"comments/{TASK}.yaml": review_of_task()})
+    with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
+        yield path, client
+
+
+def page_of(client: TestClient) -> Node:
+    return tree(client.get(f"/detail/{TASK}").text)
+
+
+def panel_of(page: Node) -> Node:
+    return page.first(id="comments")
+
+
+def card(page: Node, thread_id: str) -> Node:
+    return panel_of(page).first(cls="cm-thread", data_thread=thread_id)
+
+
+def test_the_record_page_draws_the_panel_and_its_marks(reviewed):
+    _, client = reviewed
+    page = page_of(signed_in(client))
+    marks = {mark.attrs["data-thread"]: mark.text() for mark in page.all("mark", "cm")}
+    assert marks == {"t0000002": "drum seam", "t0000003": "two ranks"}
+    assert page.first(id="comments-toggle").words() == "Comments 4"
+    cards = [one.attrs["data-thread"] for one in panel_of(page).all(cls="cm-thread")]
+    assert cards == ["t0000001", "t0000002", "t0000003", "t0000004", "t0000005"]
+
+
+def test_an_outdated_thread_shows_its_quote_and_no_link(reviewed):
+    _, client = reviewed
+    outdated = card(page_of(client), "t0000004")
+    assert "four ranks" in outdated.first(cls="cm-quote").text()
+    assert "abcdef1" in outdated.first(cls="cm-outdated").text()
+    assert outdated.all("a") == []
+
+
+def test_resolved_threads_are_folded(reviewed):
+    _, client = reviewed
+    fold = panel_of(page_of(client)).first("details", "cm-resolved-fold")
+    assert "1 resolved" in fold.first("summary").text()
+    assert fold.first(cls="cm-thread", data_thread="t0000005") is not None
+
+
+def test_a_suggestion_offers_accept_to_a_writer_and_nothing_to_a_reader(reviewed):
+    _, client = reviewed
+    reader = page_of(client)
+    assert panel_of(reader).all("button", "cm-accept") == []
+    assert panel_of(reader).all("textarea") == []
+    writer = page_of(signed_in(client))
+    assert len(card(writer, "t0000003").all("button", "cm-accept")) == 1
+    assert card(writer, "t0000004").all("button", "cm-accept") == []
+
+
+def test_a_comment_body_is_markdown_and_escaped(door):
+    path, push = door
+    hostile = "**bold** <script>alert(1)</script> x onmouseover=alert(1) y"
+    text = add_thread(None, Thread(id="t0000001", comments=[comment(body=hostile)]))
+    push({f"comments/{TASK}.yaml": text})
+    with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
+        body = panel_of(page_of(client)).first(cls="cm-body")
+    assert body.first("strong").text() == "bold"
+    assert body.all("script") == [] and "<script>" in body.text()

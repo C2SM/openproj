@@ -27,6 +27,14 @@ from ..model import (
 )
 from ..vendor import _ace, _yjs
 from .calendar import _CALENDAR_STYLE, _calendar_js
+from .comments import (
+    COMMENTS_STYLE,
+    comments_panel,
+    comments_toggle,
+    marks_of,
+    open_count,
+    threads_of,
+)
 from .controls import _REQUIRED_JS, _combobox_html, _control_html, _offered_templates
 from .editor import (
     _ACE_SURFACE,
@@ -1613,6 +1621,7 @@ _DETAIL = """
          title it follows. -#}
      {% if e.contains %}<span>· contains {{ e.contains }}</span>{% endif %}</p>
   {% endif %}
+  {% if e.comments %}<p class="cm-togglerow">{{ e.comments_toggle }}</p>{% endif %}
   <div class="panes">
     <aside class="facts">
       {#- The id only where there is one of these on the page. This template is
@@ -1813,6 +1822,10 @@ _DETAIL = """
       {% endif %}
       {% endif %}
     </div>
+    {#- The review, as a third column beside the document — or under it, stacked.
+        Only on one served record's own page: the static export presents the
+        plan, and review is a working state (design/review-comments.md). -#}
+    {{ e.comments }}
   </div>
   {% if editable %}
   </form>
@@ -5043,6 +5056,16 @@ def render_detail(
                 record.state(index.records), record.priority, record.owner, row["rows"]
             )
             row["raw_body"] = record.body
+            row["comments"] = row["comments_toggle"] = Markup("")
+            if base_commit is not None and only == row["id"] and creating is None:
+                threads = threads_of(record, index.comments.get(row["id"]))
+                marks = marks_of(threads)
+                if marks:
+                    row["body"] = _body_html(record, links, marks=marks)
+                row["comments"] = comments_panel(row["id"], threads, links, may_write)
+                row["comments_toggle"] = comments_toggle(
+                    open_count(index.comments.get(row["id"]))
+                )
             # Which gates the record has switched off, for `waivedOn` — read by
             # Save and by the marks on the labels. A switch with a box of its own
             # (`review_waived`) is read off the box instead; `prs_waived` has none,
@@ -5183,6 +5206,8 @@ def render_detail(
     # `str + Markup` would take markupsafe's `__radd__` and escape every `>` in
     # the two sheets in front of it.
     style = _DETAIL_STYLE + _SUGGEST_STYLE
+    if any(row.get("comments") for row in rows):
+        style += COMMENTS_STYLE
     if selecting:
         style += _POP_CORE_STYLE
     if base_commit is not None:
