@@ -17,6 +17,7 @@ from pages import unreadable_in
 from pydantic import ValidationError
 from test_coedit import Session, open_room
 from test_gitdoor import ROUTES
+from test_rekind_cli import plan  # noqa: F401 — the fixture
 from test_store import commit_directly
 from test_web import SECRET, SEED, SESSION_COOKIE, TASK
 
@@ -851,3 +852,62 @@ def test_the_panel_comes_back_as_server_markup(reviewed):
     assert answer["open"] == 4
     assert 'data-thread="t0000002"' in answer["panel"]
     assert '<mark class="cm" data-thread="t0000002">drum seam</mark>' in answer["body"]
+
+
+# A record's comments follow it: deleted with it, moved when its kind changes
+# (which mints a new id), and left on the source when it is promoted.
+
+
+def test_deleting_a_record_deletes_its_comments_in_the_same_commit(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    also = client.get(f"/api/cascade/{TASK}").json()["also"]
+    gone = client.request(
+        "DELETE", f"/api/record/{TASK}", json={"base_commit": base_of(client), "also": also}
+    )
+    assert gone.status_code == 200, gone.text
+    commit = str(last_commit(path).id)
+    assert git_file(path, commit, f"tasks/{TASK}.md") is None
+    assert git_file(path, commit, COMMENTS_OF_TASK) is None
+
+
+def test_changing_kind_moves_the_comments_in_the_same_commit(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    asked = {"id": TASK, "kind": "issue", "base_commit": base_of(client)}
+    answer = client.post("/api/rekind", json=asked)
+    if answer.status_code == 409 and "drops" in answer.json():
+        answer = client.post("/api/rekind", json={**asked, "drops": answer.json()["drops"]})
+    assert answer.status_code == 200, answer.text
+    new_id = answer.json()["id"]
+    commit = str(last_commit(path).id)
+    assert git_file(path, commit, COMMENTS_OF_TASK) is None
+    assert git_file(path, commit, f"comments/{new_id}.yaml") == review_of_task()
+
+
+def test_the_cli_rekind_moves_the_comments(plan):  # noqa: F811 — the imported fixture
+    (plan / "comments").mkdir()
+    (plan / "comments" / "pitch-ccc001.yaml").write_text(HAND_WRITTEN, encoding="utf-8")
+    assert main(["rekind", "pitch-ccc001", "project", str(plan)]) == 0
+    moved = sorted((plan / "comments").glob("*.yaml"))
+    assert [one.name for one in moved] != ["pitch-ccc001.yaml"]
+    assert len(moved) == 1 and moved[0].read_text(encoding="utf-8") == HAND_WRITTEN
+
+
+def test_promotion_leaves_the_comments_on_the_source(door):
+    path, push = door
+    with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
+        signed_in(client)
+        made = client.post(
+            "/api/record",
+            json={"kind": "note", "title": "An idea", "base_commit": base_of(client)},
+        )
+        note = made.json()["id"]
+        post(client, f"/api/comments/{note}", body="Worth a pitch.")
+        promoted = client.post(
+            "/api/promote", json={"source": note, "kind": "pitch", "base_commit": base_of(client)}
+        )
+        assert promoted.status_code == 201, promoted.text
+        commit = str(last_commit(path).id)
+    assert git_file(path, commit, f"comments/{note}.yaml") is not None
+    assert git_file(path, commit, f"comments/{promoted.json()['id']}.yaml") is None

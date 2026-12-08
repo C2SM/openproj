@@ -4298,6 +4298,10 @@ def create_app(
             f"{DIRECTORY[kind]}/{new_id}.md": content,
             path: None,
         }
+        # The review moves with the record, since the id it is filed under is gone.
+        if (review := store.read(base, comments_path(record_id))) is not None:
+            files[comments_path(new_id)] = review
+            files[comments_path(record_id)] = None
 
         # Everything that named the old id. Which fields those are, and why
         # `blocks` is not one of them, is `rekind_references`.
@@ -4812,6 +4816,11 @@ def create_app(
                 if target != record_id and target not in doomed
             ]
             files[where] = _patched(store.read(base, where), {"depends_on": kept}, None, where)
+        # A deleted record's review goes with it: comments on a record that is
+        # not in the plan are a warning in `openproj check`, and nothing else.
+        for gone_id in (record_id, *doomed):
+            if store.read(base, comments_path(gone_id)) is not None:
+                files[comments_path(gone_id)] = None
 
         written = await _write_or_refuse(
             store.write_all,

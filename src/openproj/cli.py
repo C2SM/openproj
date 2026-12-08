@@ -681,6 +681,11 @@ def _rekind(args) -> int:
         print("nothing written")
         return 1
 
+    # The review moves with the record, as `POST /api/rekind` moves it.
+    if (review := repo / comments_path(record_id)).is_file():
+        writes[repo / comments_path(new_id)] = review.read_text(encoding="utf-8")
+        writes[review] = None
+
     for where, text in writes.items():
         if text is None:
             where.unlink()
