@@ -229,7 +229,7 @@ _SLIDE = """
     {% else %}<span class="hint">on the {{ cycle_name(e.cycle) }} deck</span>{% endif %}</p>
 
   {% if editable %}
-  <input type="hidden" id="base" value="{{ base_commit }}">
+  <input type="hidden" id="base" value="{{ base_commit }}" autocomplete="off">
   {% endif %}
 
   {#- **No Hide button.** There was one, and it is gone because the drag now does
@@ -283,7 +283,8 @@ _SLIDE = """
     {#- CENTRE: what goes on the slide. -#}
     <section class="pane pick" aria-label="What goes on the slide">
       <p class="choice drop">
-        <label><input type="checkbox" id="skip" {% if e.slide.skip %}checked{% endif %}>
+        <label><input type="checkbox" id="skip" autocomplete="off"
+          {% if e.slide.skip %}checked{% endif %}>
           Leave this slide out of the deck</label>
         <span class="hint">It stays on the rail, greyed, so you can put it back.</span>
       </p>
@@ -293,21 +294,21 @@ _SLIDE = """
           requests sit above the rule the document starts under. -#}
       <fieldset class="choice">
         <legend>Above the line</legend>
-        <label><input type="checkbox" class="opt" data-key="progress"
+        <label><input type="checkbox" class="opt" data-key="progress" autocomplete="off"
           {% if e.slide.progress %}checked{% endif %}> Include progress</label>
-        <label><input type="checkbox" class="opt" data-key="prs"
+        <label><input type="checkbox" class="opt" data-key="prs" autocomplete="off"
           {% if e.slide.prs %}checked{% endif %}> Include PRs</label>
       </fieldset>
 
       <fieldset class="choice">
         <legend>From the record's body</legend>
         {% if e.lead_exists %}
-        <label><input type="checkbox" class="opt" data-key="lead"
+        <label><input type="checkbox" class="opt" data-key="lead" autocomplete="off"
           {% if e.slide.lead %}checked{% endif %}> Opening text</label>
         {% endif %}
         {% for box in e.boxes %}
         <label class="{% if box.new %}fresh{% endif %}">
-          <input type="checkbox" class="sec" value="{{ box.name }}"
+          <input type="checkbox" class="sec" value="{{ box.name }}" autocomplete="off"
             {% if box.on %}checked{% endif %}> {{ box.label }}
           {% if box.bet %}<span class="tag">the bet</span>{% endif %}
           {% if box.new %}<span class="tag new">new</span>{% endif %}
@@ -348,7 +349,7 @@ _SLIDE = """
         <span class="hint" id="gutter-note" role="status" aria-live="polite"></span>
       </p>
       <div class="bodywrap">
-        <textarea id="prose" name="prose" class="field body-field"
+        <textarea id="prose" name="prose" class="field body-field" autocomplete="off"
           aria-label="What this slide says in your own words">{{ e.slide.body }}</textarea>
       </div>
       <p class="field bodybar statusbar" id="statusbar"></p>

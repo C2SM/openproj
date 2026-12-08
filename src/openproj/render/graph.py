@@ -125,7 +125,7 @@ _GRAPH = """
   <button type="button" id="save" data-keys="save" hidden>Save</button>
   <button type="button" id="discard" hidden>Reset</button>
   <span id="state" role="status"></span>
-  <input type="hidden" id="base" value="{{ base_commit }}">
+  <input type="hidden" id="base" value="{{ base_commit }}" autocomplete="off">
 </div>
 {% endif %}
 <div class="canvas">

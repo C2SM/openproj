@@ -2704,7 +2704,7 @@ tr.nothing .hint { margin: 0 0 .75rem; }
     served markup. A label whose only text is invisible is a name for one of the
     two readers. -#}
 <span class="schemepick">
-  <select id="scheme" title="Colour scheme" aria-label="Colour scheme">
+  <select id="scheme" title="Colour scheme" aria-label="Colour scheme" autocomplete="off">
     <option value="">openproj</option>
     {% for family in families %}
     <option value="{{ family.key }}">{{ family.label }}</option>
@@ -5219,7 +5219,7 @@ function fitRoom() { roomSlack = 0; settleRoom(4, ++roomTurn); }
   <div class="keyhead"><h2 id="keysheet-h">Keyboard shortcuts</h2>
     <button type="button" id="keysheet-close">Close</button></div>
   <div class="keylist"></div>
-  <p class="keyswitch"><input type="checkbox" id="singlekeys">
+  <p class="keyswitch"><input type="checkbox" id="singlekeys" autocomplete="off">
     <label for="singlekeys">Single-key shortcuts</label> <span id="singlekeys-said"></span></p>
 </dialog>
 <script>
