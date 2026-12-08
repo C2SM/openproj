@@ -102,7 +102,13 @@ def test_no_server_page_offers_a_priority_or_a_status_as_a_select(index: Index):
         ]
         assert not selects, f"the {name} page still offers a rung as a select"
         if name in ("record", "create", "cycle"):
-            assert any("rungpick" in one.attrs.get("class", "") for one in found), name
+            # By vocabulary, since the colour-scheme button in every page's corner
+            # is a `rungpick` too.
+            assert any(
+                "rungpick" in one.attrs.get("class", "")
+                and one.attrs.get("data-vocab") in ("priority", "status")
+                for one in found
+            ), name
     # And one list per field, once, with a row per word carrying the mark.
     for field, list_id in (("priority", "pripop"), ("status", "stpop")):
         (listbox,) = re.findall(rf'<ul id="{list_id}".*?</ul>', pages["table"], re.S)

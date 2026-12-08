@@ -996,8 +996,17 @@ h1 { font-size: 1.35rem; margin: .2rem 0 .6rem; }
 /* The scheme picker, sized to the corner it stands in rather than to the control
    bars: it is the only select on the page that is not a filter, and at the
    filters' size it read as one more thing to answer. */
-.schemepick select, #who select { font-size: 12px; padding: .1rem 1.4rem .1rem .4rem;
-                                   background-position: right .3rem center; }
+#who select { font-size: 12px; padding: .1rem 1.4rem .1rem .4rem;
+              background-position: right .3rem center; }
+/* The scheme picker's face is a `.rungpick`, which has no box of its own because
+   on a status it is a chip. (0,2,0) here puts back the select's box it replaced,
+   over `.rungpick` and `.rungpick:hover` (both at most (0,2,0), earlier). */
+.schemepick .rungpick { font-size: 12px; line-height: 1.4; padding: .1rem .4rem;
+                        border: 1px solid var(--line-strong); border-radius: 3px;
+                        background: var(--surface); white-space: nowrap; }
+.schemepick .rungpick:hover { border-color: var(--accent); color: var(--accent);
+                              background: var(--surface); }
+.rungpop[data-vocab="scheme"] { font-size: 12px; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
            overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 /* The right end of the nav, as one group rather than two things each pushing
@@ -1140,7 +1149,7 @@ pre.mermaid[data-processed] svg { height: auto; }
 #planhead:empty { display: none; }
 #forgewarn { color: var(--warn); }
 .schemepick { min-width: 0; }
-.schemepick select { max-width: 100%; }
+.schemepick .rungpick { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 #who { display: flex; align-items: center; gap: .5rem; color: var(--muted); }
 #who form { margin: 0; }
 /* A sign-out that looks like the link it behaves as. It is a POST because a
@@ -2695,21 +2704,22 @@ tr.nothing .hint { margin: 0 0 .75rem; }
     this stays hidden. -#}
 <span id="who" hidden></span>
 {#- Between the two, because that is the order they are reached for: who you are,
-    then which palette, then how bright. A native select for the same reason the
-    filter bars use one — see `_CONTROL` — and it carries the app's own control
-    styling rather than the platform's. -#}
+    then which palette, then how bright.
+
+    A button and a list (the status picker's `rungpick`), not a native select.
+    On macOS every browser opens a select's menu with the chosen option over the
+    control, so with the last scheme chosen the menu opened nine rows up, above
+    the top of the window. The list is placed by `rungPlace`, under the button. -#}
 {#- `aria-label` and not a wrapping label with hidden text: this app's rule is
     that every control is named where a reader can find the name, and the check
     that holds it (`test_every_control_on_the_cycle_page_has_a_name`) reads the
     served markup. A label whose only text is invisible is a name for one of the
     two readers. -#}
 <span class="schemepick">
-  <select id="scheme" title="Colour scheme" aria-label="Colour scheme" autocomplete="off">
-    <option value="">openproj</option>
-    {% for family in families %}
-    <option value="{{ family.key }}">{{ family.label }}</option>
-    {% endfor %}
-  </select></span>
+  <button type="button" id="scheme" class="rungpick" value="" title="Colour scheme"
+          aria-label="Colour scheme" aria-haspopup="listbox" aria-expanded="false"
+          aria-controls="schemes"><span class="chipword">openproj</span><span
+          class="rungpick-chev" aria-hidden="true"></span></button></span>
 <button type="button" id="theme"></button></span></nav>
 {#- The home for a message on the pages that have nowhere to put one. Every page
     that announces anything had a `#state` of its own and every one of those was
@@ -2764,6 +2774,14 @@ tr.nothing .hint { margin: 0 0 .75rem; }
     table's cell and the edit card clone it rather than writing a second copy of
     the markup. Hanging off the body and fixed, so no scroll box or card clips it.
     Every row is the field's chip (`rung_chip`). -#}
+<ul id="schemes" class="rungpop" role="listbox" data-vocab="scheme"
+    aria-label="Colour scheme" hidden>
+  <li id="schemes-0" role="option" data-value="" aria-selected="false">openproj</li>
+  {%- for family in families %}
+  <li id="schemes-{{ loop.index }}" role="option" data-value="{{ family.key }}"
+      aria-selected="false">{{ family.label }}</li>
+  {%- endfor %}
+</ul>
 {%- for field, list_id in rung_lists.items() %}
 <ul id="{{ list_id }}" class="rungpop" role="listbox" data-vocab="{{ field }}"
     aria-label="{{ field|capitalize }}" hidden>
@@ -3599,7 +3617,11 @@ function rungFace(button) {
   const list = rungList(button);
   const row = list && [...list.querySelectorAll('[role="option"]')]
     .find(one => one.dataset.value === button.value);
-  if (row) {
+  if (row && !row.querySelector('.chip')) {
+    // A list of words (the colour scheme), so the face is the row's word.
+    const word = button.querySelector('.chipword');
+    if (word) word.textContent = row.textContent.trim();
+  } else if (row) {
     // The row reserves the chevron unseen, so it is the button's width; the face
     // wears the button's own, seen.
     const face = row.querySelector('.chip').cloneNode(true);
@@ -5425,6 +5447,7 @@ labelTheme();
 const SCHEME = document.getElementById('scheme');
 if (SCHEME) {
   SCHEME.value = document.documentElement.dataset.scheme || '';
+  rungFace(SCHEME);
   SCHEME.onchange = () => {
     const chosen = SCHEME.value;
     if (chosen) document.documentElement.dataset.scheme = chosen;

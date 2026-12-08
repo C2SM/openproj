@@ -282,7 +282,8 @@ const cleared = {scheme: document.documentElement.dataset.scheme ?? null,
                  stored: localStorage.getItem('openproj:scheme'),
                  bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()};
 return {before: before ?? null, chosen, cleared,
-        offered: [...select.options].map(o => o.value)};
+        offered: [...document.querySelectorAll('#schemes [role=option]')]
+          .map(o => o.dataset.value)};
 """
 
 
@@ -311,6 +312,58 @@ def test_the_picker_puts_the_scheme_on_the_page_and_takes_it_off_again(tmp_path:
     assert got["cleared"]["scheme"] is None, "the attribute stayed on the page"
     assert got["cleared"]["stored"] == ""
     assert got["cleared"]["bg"] == "#ffffff", got["cleared"]
+
+
+_OPENED_ON_THE_LAST = """
+const button = document.getElementById('scheme');
+const list = document.getElementById('schemes');
+button.value = LAST;
+button.dispatchEvent(new Event('change', {bubbles: true}));
+button.focus();
+button.click();
+const at = button.getBoundingClientRect(), drawn = list.getBoundingClientRect();
+const held = list.querySelector('[aria-selected="true"]');
+const opened = {top: drawn.top, bottom: drawn.bottom, under: at.bottom, open: !list.hidden,
+                held: held && held.dataset.value};
+button.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true}));
+button.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+await new Promise(done => setTimeout(done, 50));
+return {opened, picked: document.documentElement.dataset.scheme ?? null,
+        face: button.textContent.trim(), shut: list.hidden};
+"""
+
+
+def test_the_picker_opens_under_itself_whichever_scheme_is_chosen(tmp_path: Path):
+    """jcanton, 2026-12-08: with a scheme near the bottom of the list chosen, the
+    picker opened above the top of the page.
+
+    It was a native select, and on macOS every browser opens a select's menu with
+    the chosen option over the control. Nine rows of menu above a control in the
+    page's top corner is nine rows above the window. The list is the status
+    picker's now, placed under its button by `rungPlace` and inside the viewport.
+    """
+    page = render_table(
+        build_index(*_seed(), date(2026, 8, 17)), ROUTES, base_commit=HEAD, may_write=True
+    )
+    last = FAMILIES[-1].key
+    got = measured_in(
+        chrome(),
+        page,
+        tmp_path / "opened.html",
+        1200,
+        _OPENED_ON_THE_LAST.replace("LAST", repr(last)),
+        height=700,
+        patience=2000,
+    )
+
+    opened = got["opened"]
+    assert opened["open"], "clicking the picker opened nothing"
+    assert opened["held"] == last, opened
+    assert opened["top"] >= opened["under"], f"the list opened over its button: {opened}"
+    assert opened["bottom"] <= 700, f"the list runs off the bottom of the window: {opened}"
+    assert got["picked"] is None, "Home and Enter did not pick the app's own colours"
+    assert got["face"] == "openproj", got
+    assert got["shut"], "the list stayed open after a pick"
 
 
 _GLYPH = """
