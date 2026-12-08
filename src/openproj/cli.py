@@ -42,6 +42,7 @@ from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML
 
+from .comments import comments_path, load_comments
 from .index import build_index
 from .model import (
     DIRECTORY,
@@ -951,12 +952,14 @@ def _check(repo: Path, today: date | None) -> int:
     person names it.
     """
     records, config, unreadable = load_repo(repo)
+    comments, unreadable_comments = load_comments(repo)
+    unreadable = sorted([*unreadable, *unreadable_comments], key=lambda one: one.path)
     for one in unreadable:
         print(
             f"blocker: {one.path}: this file is not a record, so nothing in it is in the plan: "
             f"{one.why}"
         )
-    index = build_index(records, config, today or date.today(), unreadable)
+    index = build_index(records, config, today or date.today(), unreadable, comments)
     # The files that read and hold a number nothing can compute with, between the
     # files that did not read and the problems on records. Counted as blockers
     # for the same reason those are: the plan still draws, and every date or bar
@@ -979,9 +982,18 @@ def _check(repo: Path, today: date | None) -> int:
     unread = looked.unread_repositories()
     for url, why in unread:
         print(f"warning: repositories: {url}: {why}")
+    # Comments outlive nothing: a record deleted through the app takes its file
+    # with it, so one left behind was renamed or deleted by hand.
+    stray = sorted(record_id for record_id in comments if record_id not in index.records)
+    for record_id in stray:
+        print(
+            f"warning: {comments_path(record_id)}: these comments are on a record that is "
+            "not in the plan"
+        )
     blockers = [p for p in problems if p.severity == "blocker"]
     stopped = len(blockers) + len(unreadable) + len(index.unusable)
-    print(f"{stopped} blockers, {len(problems) - len(blockers) + len(unread)} warnings")
+    warned = len(problems) - len(blockers) + len(unread) + len(stray)
+    print(f"{stopped} blockers, {warned} warnings")
     return 1 if blockers or unreadable or index.unusable else 0
 
 

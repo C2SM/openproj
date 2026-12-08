@@ -31,13 +31,17 @@ a file this tool writes is in ruamel's own style anyway.
 from __future__ import annotations
 
 import secrets
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from io import StringIO
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarstring import LiteralScalarString
+
+from openproj.model import Unreadable, _round_trip_yaml, readable
 
 COMMENTS_DIR = "comments"
 
@@ -105,9 +109,6 @@ def mint(prefix: Literal["t", "c"]) -> str:
 
 
 def _yaml():
-    # Imported here to keep the one tuned round-trip parser in one place.
-    from openproj.model import _round_trip_yaml
-
     return _round_trip_yaml()
 
 
@@ -274,6 +275,55 @@ def delete_comment(text: str | None, comment_id: str) -> str:
     else:
         del thread["comments"][at]
     return _dump(data)
+
+
+# --- finding the files ---------------------------------------------------------
+
+
+def comment_paths_in(paths: Iterable[str]) -> tuple[list[str], list[Unreadable]]:
+    """The comments files among these plan paths, and one `Unreadable` for every
+    other file under `comments/`.
+
+    The served pages and `openproj check` both ask this, for the reason
+    `record_paths_in` exists: two readers of one tree must agree on which files
+    count. A file one directory down, or one that is not YAML, was put there on
+    purpose by somebody who is waiting to see it, so it is named, not skipped.
+    """
+    found: list[str] = []
+    refused: list[Unreadable] = []
+    for path in paths:
+        if not path.startswith(f"{COMMENTS_DIR}/"):
+            continue
+        name = path.removeprefix(f"{COMMENTS_DIR}/")
+        if "/" in name or not name.endswith(".yaml"):
+            refused.append(
+                Unreadable(
+                    path=path,
+                    why=f"comments are one file per record, directly in {COMMENTS_DIR}/ and "
+                    f"named <record id>.yaml — move it to {COMMENTS_DIR}/"
+                    f"{Path(name).stem}.yaml",
+                )
+            )
+        else:
+            found.append(path)
+    return found, refused
+
+
+def record_of(path: str) -> str:
+    return Path(path).stem
+
+
+def load_comments(root: Path) -> tuple[dict[str, Comments], list[Unreadable]]:
+    """Every comments file in a plan on disk, the CLI's half of `_comments_at`."""
+    folder = root / COMMENTS_DIR
+    found = sorted(path for path in folder.rglob("*") if path.is_file()) if folder.is_dir() else []
+    wanted, nested = comment_paths_in(path.relative_to(root).as_posix() for path in found)
+
+    def parsed(relative: str) -> tuple[str, Comments]:
+        return record_of(relative), parse_comments((root / relative).read_text("utf-8"))
+
+    held, refused = readable(wanted, parsed)
+    return dict(held), [*refused, *nested]
 
 
 # --- merging ------------------------------------------------------------------

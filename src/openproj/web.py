@@ -79,6 +79,7 @@ from .auth import (
     sign_session,
     signed_at,
 )
+from .comments import Comments, comment_paths_in, parse_comments, record_of
 from .index import Index, build_index, cascade_of
 from .model import (
     CONFIG_FILES,
@@ -936,6 +937,27 @@ def _read_records(store: Store, commit: str, where, parse):
 
 def _records_at(store: Store, commit: str) -> tuple[list[Record], list[Unreadable]]:
     return _read_records(store, commit, DIRECTORY.values(), parse_text)
+
+
+def _comments_at(store: Store, commit: str) -> tuple[dict[str, Comments], list[Unreadable]]:
+    """Every record's comments at this commit, parsed once per (blob, path).
+
+    Through `comment_paths_in`, the filter `openproj check` uses too, and the
+    same `_PARSED` cache the record walk prunes against the whole tree.
+    """
+    blobs = store.blobs(commit)
+    paths, misplaced = comment_paths_in(sorted(blobs))
+
+    def parsed(path: str) -> tuple[str, Comments]:
+        key = (blobs[path], path)
+        held = _PARSED.get(key)
+        if held is None:
+            held = parse_comments(store.read(commit, path) or "")
+            _PARSED[key] = held
+        return record_of(path), held
+
+    found, refused = readable(paths, parsed)
+    return dict(found), [*refused, *misplaced]
 
 
 # A form returns strings, and `priority: soon` is valid YAML that parses fine and
@@ -2404,6 +2426,7 @@ def create_app(
     def _build_index_at(commit: str, drawn: date) -> tuple[str, Index, render.Links]:
         config, unreadable_config = _config_at(store, commit)
         records, unreadable_records = _records_at(store, commit)
+        comments, unreadable_comments = _comments_at(store, commit)
         index = build_index(
             records,
             config,
@@ -2416,7 +2439,11 @@ def create_app(
             drawn,
             # Sorted by path, because a reader works through the list by opening
             # files and two walks finishing in whatever order is not that order.
-            unreadable=sorted([*unreadable_config, *unreadable_records], key=lambda one: one.path),
+            unreadable=sorted(
+                [*unreadable_config, *unreadable_records, *unreadable_comments],
+                key=lambda one: one.path,
+            ),
+            comments=comments,
         )
         if tailscale is not None:
             index = index.model_copy(update={"writers": sorted(tailscale.users.values())})
@@ -3693,6 +3720,9 @@ def create_app(
                     # holds sixteen tasks" from "the plan holds sixteen tasks
                     # that parsed", and nothing else in this payload says so.
                     "unreadable": [u.model_dump(mode="json") for u in index.unreadable],
+                    "comments": {
+                        i: c.model_dump(mode="json") for i, c in index.comments.items()
+                    },
                 }
             )
         )

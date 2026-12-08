@@ -11,9 +11,14 @@ from datetime import UTC, datetime
 
 import pygit2
 import pytest
+from fastapi.testclient import TestClient
+from pages import unreadable_in
 from pydantic import ValidationError
+from test_gitdoor import ROUTES
 from test_store import commit_directly
+from test_web import SEED, TASK
 
+from openproj.cli import main
 from openproj.comments import (
     Anchor,
     Comment,
@@ -36,6 +41,7 @@ from openproj.comments import (
     unique_span,
 )
 from openproj.store import Store, _verdict
+from openproj.web import create_app
 
 WHEN = datetime(2026, 12, 8, 9, 12, tzinfo=UTC)
 
@@ -296,3 +302,72 @@ def test_a_record_file_still_merges_as_before():
     theirs = "---\ntitle: a\nstatus: done\n---\nbody\n"
     text, problem = _verdict("tasks/task-c00001.md", base, mine, theirs)
     assert problem is None and "title: b" in text and "status: done" in text
+
+
+# Reading. A comments file that will not read costs that record's comments and
+# nothing else, and says so on every page and in `openproj check` — the rule
+# every plan file is held to.
+
+
+@pytest.fixture
+def door(tmp_path):
+    path = tmp_path / "plan.git"
+    pygit2.init_repository(str(path), bare=True, initial_head="main")
+    commit_directly(path, SEED, "seed the corpus")
+
+    def push(files: dict[str, str]) -> None:
+        commit_directly(path, SEED | files, "a person edits comments")
+
+    return path, push
+
+
+def test_a_broken_comments_file_costs_that_file_and_nothing_else(door):
+    path, push = door
+    push({f"comments/{TASK}.yaml": "threads: [\n"})
+    with TestClient(create_app(path, auth="dev")) as client:
+        for route in ROUTES:
+            assert client.get(route).status_code == 200, route
+        for route in ROUTES:
+            if route in ("/api/index.json", "/healthz"):
+                continue
+            named = unreadable_in(client.get(route).text)
+            assert any(f"comments/{TASK}.yaml" in line for line in named), route
+
+
+def test_a_nested_comments_file_is_named_not_read(door):
+    path, push = door
+    push({f"comments/old/{TASK}.yaml": HAND_WRITTEN})
+    with TestClient(create_app(path, auth="dev")) as client:
+        named = unreadable_in(client.get(f"/detail/{TASK}").text)
+    assert any(f"comments/old/{TASK}.yaml" in line for line in named)
+
+
+def test_index_carries_the_comments_of_each_record(door):
+    path, push = door
+    push({f"comments/{TASK}.yaml": HAND_WRITTEN})
+    with TestClient(create_app(path, auth="dev")) as client:
+        answer = client.get("/api/index.json").json()
+    assert answer["unreadable"] == []
+    assert [t["id"] for t in answer["comments"][TASK]["threads"]] == ["t0000001", "t0000002"]
+
+
+def write_plan(root, files: dict[str, str]) -> None:
+    for relative, text in files.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+
+def test_check_names_a_broken_comments_file_as_a_blocker(tmp_path, capsys):
+    write_plan(tmp_path, SEED | {f"comments/{TASK}.yaml": "threads: [\n"})
+    code = main(["check", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert f"comments/{TASK}.yaml" in out
+
+
+def test_check_warns_about_comments_on_a_missing_record(tmp_path, capsys):
+    write_plan(tmp_path, SEED | {"comments/task-ffffff.yaml": HAND_WRITTEN})
+    main(["check", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "warning: comments/task-ffffff.yaml: " in out
