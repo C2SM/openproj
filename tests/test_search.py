@@ -1064,7 +1064,9 @@ def test_the_two_field_lists_are_the_same():
     from openproj.index import _HOLDER_FACETS, _LIST_FACETS, _SCALAR_FACETS
     from openproj.render import _FILTER_JS
 
-    here = [*_SCALAR_FACETS, *_LIST_FACETS, *_HOLDER_FACETS, "id", "title", "prs", "predicate"]
+    here = [
+        *_SCALAR_FACETS, *_LIST_FACETS, *_HOLDER_FACETS, "id", "title", "prs", "predicate", "has"
+    ]
     said = re.search(r"const QUERY_FIELDS = \[([^\]]*)\]", _FILTER_JS).group(1)
     there = re.findall(r"'([^']+)'", said)
 

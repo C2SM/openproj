@@ -20,7 +20,7 @@ from typing import Any, NamedTuple
 
 from pydantic import BaseModel, model_validator
 
-from .comments import Comments
+from .comments import Comments, open_count
 from .model import (
     _SWITCHES,
     KIND_NAMES,
@@ -1375,6 +1375,14 @@ def holder_fields(record: Record, by_id: dict[str, Record]) -> dict[str, str | N
     return fields
 
 
+def review_fields(index: Index, record_id: str) -> dict:
+    """How many review threads are open on a record, and `has` for the query
+    language — `has:comments` — spelled once for the table's rows, the landing's
+    and `query_fields`, which are handed the same data."""
+    count = open_count(index.comments.get(record_id))
+    return {"comments": count, "has": ["comments"] if count else []}
+
+
 def query_fields(index: Index, record_id: str) -> dict[str, list[str]]:
     """One record's values per field, lowered — what `query.evaluate` asks about.
 
@@ -1411,6 +1419,7 @@ def query_fields(index: Index, record_id: str) -> dict[str, list[str]]:
     named = (reference_of(pr, index.repositories) for pr in record.prs)
     fields["prs"] = [pr.lower() for pr in record.prs] + [ref.lower() for ref in named if ref]
     fields["predicate"] = predicates_of(index, record_id)
+    fields["has"] = review_fields(index, record_id)["has"]
     return fields
 
 

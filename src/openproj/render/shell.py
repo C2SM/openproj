@@ -1838,6 +1838,13 @@ span.bar > span { display: block; height: 100%; background: var(--accent); }
 .chip { display: inline-block; font-family: var(--font-mono); font-size: 11px;
         line-height: 1.45; text-transform: uppercase; letter-spacing: .04em;
         padding: .1rem .4rem; border-radius: 2px; white-space: nowrap; }
+/* How many review threads are open on a record, beside its title wherever a list
+   draws one. Outside the title's link, so it is not part of the link's name, and
+   named for a screen reader by its own `aria-label`. */
+.cm-count { display: inline-block; margin-left: .35rem; padding: 0 .35rem;
+            border-radius: 8px; font-size: 11px; line-height: 1.5;
+            font-variant-numeric: tabular-nums; color: var(--fg);
+            background: var(--comment-mark); vertical-align: 1px; }
 /* The record references a box holds, by title, above the box that adds one
    (`refChips`). Not `.chip`, which is the uppercase mono label a kind or a status
    wears: these are titles somebody reads, at the page's own size. One line each,

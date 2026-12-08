@@ -995,6 +995,9 @@ PRESS = """
   for (let i = 0; i < 50; i++) await Promise.resolve();
   return {
     panel: document.getElementById('comments').innerHTML,
+    // The shim keeps a parsed element's markup as children, not as innerHTML,
+    // so whether the card is still there is asked of the document.
+    kept: !!document.getElementById('thread-t0000002'),
     count: document.querySelector('#comments-toggle .cm-n').textContent,
     // Where the shell's `announce` writes: the page's own `#state` when it has
     // one, which the record page does.
@@ -1056,7 +1059,7 @@ def test_a_refused_press_says_why_and_leaves_the_panel(reviewed):
     assert answer["settled"], answer["errors"]
     assert review_calls(answer) == [("POST", f"/api/comments/{TASK}/t0000002/resolve")]
     assert "already resolved" in answer["value"]["said"]
-    assert 'data-thread="t0000002"' in answer["value"]["panel"]
+    assert answer["value"]["kept"]
 
 
 def test_delete_asks_on_the_button_before_it_writes(reviewed):
@@ -1138,3 +1141,67 @@ def test_promotion_leaves_the_comments_on_the_source(door):
         commit = str(last_commit(path).id)
     assert git_file(path, commit, f"comments/{note}.yaml") is not None
     assert git_file(path, commit, f"comments/{promoted.json()['id']}.yaml") is None
+
+
+# Counts and `has:comments`: an open thread is visible from the lists, and the
+# query language can ask for it, in the browser and on the server alike.
+
+
+def test_has_comments_finds_records_with_open_threads(tmp_path):
+    from datetime import date
+
+    from openproj.comments import load_comments
+    from openproj.index import apply_filters, build_index
+    from openproj.model import load_repo
+
+    write_plan(tmp_path, SEED | {COMMENTS_OF_TASK: review_of_task()})
+    records, config, unreadable = load_repo(tmp_path)
+    comments, _ = load_comments(tmp_path)
+    index = build_index(records, config, date(2026, 8, 1), unreadable, comments=comments)
+    assert apply_filters(index, {}, "has:comments", over=index.records) == [TASK]
+    assert TASK not in apply_filters(index, {}, "-has:comments", over=index.records)
+
+
+def test_a_record_whose_threads_are_all_resolved_has_none(tmp_path):
+    from datetime import date
+
+    from openproj.comments import load_comments
+    from openproj.index import apply_filters, build_index
+    from openproj.model import load_repo
+
+    done = Resolution(by="ann", at=WHEN, how="resolved")
+    text = add_thread(None, Thread(id="t0000001", resolved=done, comments=[comment()]))
+    write_plan(tmp_path, SEED | {COMMENTS_OF_TASK: text})
+    records, config, unreadable = load_repo(tmp_path)
+    comments, _ = load_comments(tmp_path)
+    index = build_index(records, config, date(2026, 8, 1), unreadable, comments=comments)
+    assert apply_filters(index, {}, "has:comments", over=index.records) == []
+
+
+def test_the_table_row_carries_the_open_count(reviewed):
+    _, client = reviewed
+    rows = {row["id"]: row for row in client.get("/api/table.json").json()["rows"]}
+    assert rows[TASK]["comments"] == 4
+    assert rows[TASK]["has"] == ["comments"]
+    assert all(row["comments"] == 0 for key, row in rows.items() if key != TASK)
+
+
+def test_the_betting_table_shows_the_count_outside_the_link(reviewed):
+    _, client = reviewed
+    page = tree(client.get("/cycle/41").text)
+    named = [cell for cell in page.all("td", "betname") if cell.first("a") is not None]
+    ours = [cell for cell in named if cell.first("a").attrs["href"].endswith(TASK)]
+    # Under its pitch, which is ready and so on the table.
+    assert ours, "the betting table drew no row for the record"
+    badge = ours[0].first("span", "cm-count")
+    assert badge is not None and badge.text() == "4"
+    assert badge.attrs["aria-label"] == "4 open comments"
+    assert ours[0].first("a").first("span", "cm-count") is None
+
+
+def test_the_landing_list_shows_the_count_beside_the_title(reviewed):
+    _, client = reviewed
+    page = tree(client.get("/").text)
+    row = page.first("tr", data_id=TASK)
+    badge = row.first("span", "cm-count")
+    assert badge is not None and badge.text() == "4"
