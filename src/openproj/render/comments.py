@@ -36,13 +36,20 @@ def _shortened(text: str) -> str:
     return flat if len(flat) <= QUOTE_SHOWN else flat[: QUOTE_SHOWN - 1] + "…"
 
 
+# The section and what is inside it, apart: a refresh swaps the inside and keeps
+# the element, so the page's handle on it and its `hidden` survive the swap.
 _PANEL = """
 <section id="comments" class="comments" aria-labelledby="comments-heading"
          data-record="{{ record_id }}" data-open="{{ open }}"{% if hidden %} hidden{% endif %}>
+{{ inside }}
+</section>
+"""
+
+_PANEL_INSIDE = """
   <h2 id="comments-heading">Comments</h2>
   {% if may_write %}
-  <p class="hint cm-how">Select words in the document to comment on them or suggest a
-    change.</p>
+  <p class="hint cm-how" data-keys="comment">Select words in the document to comment on them
+    or suggest a change.</p>
   <form class="cm-form cm-new-whole">
     <label for="cm-whole">Comment on the whole record</label>
     <textarea id="cm-whole" name="body" rows="2"></textarea>
@@ -57,13 +64,15 @@ _PANEL = """
     {% for item in resolved %}{{ card(item) }}{% endfor %}
   </details>
   {% endif %}
-</section>
 """
 
 _CARD = """
 {%- set thread = item.thread -%}
 <article class="cm-thread" id="thread-{{ thread.id }}" data-thread="{{ thread.id }}"
-         data-state="{{ item.state }}" tabindex="-1">
+         data-state="{{ item.state }}" tabindex="-1"
+         {%- if thread.suggestion is not none %}
+         data-suggestion="{{ thread.suggestion }}"{% endif %}
+         {%- if thread.anchor %} data-quote="{{ thread.anchor.quote }}"{% endif %}>
   {% if thread.anchor %}
   <blockquote class="cm-quote">
     {% if item.state == "open" -%}
@@ -83,7 +92,8 @@ _CARD = """
   </div>
   {% endif %}
   {% for one in thread.comments %}
-  <div class="cm-comment" id="comment-{{ one.id }}" data-comment="{{ one.id }}">
+  <div class="cm-comment" id="comment-{{ one.id }}" data-comment="{{ one.id }}"
+       data-raw="{{ one.body }}">
     <p class="cm-by"><strong>{{ one.by }}</strong>
       <time datetime="{{ one.at.isoformat() }}">{{ day(one.at) }}</time>
       {%- if one.edited %} · edited{% endif %}</p>
@@ -120,8 +130,10 @@ def comments_panel(
     links: Links,
     may_write: bool,
     hidden: bool = True,
+    inside_only: bool = False,
 ) -> Markup:
-    """Every thread on one record, in the panel's order, as one `<section>`."""
+    """Every thread on one record, in the panel's order, as one `<section>` —
+    or only what goes inside it, which is what a refresh swaps in."""
     card_template = _compiled(_CARD)
 
     def card(item: Located) -> Markup:
@@ -135,15 +147,22 @@ def comments_panel(
             )
         )
 
+    inside = Markup(
+        _compiled(_PANEL_INSIDE).render(
+            threads=threads,
+            resolved=[item for item in threads if item.state == "resolved"],
+            card=card,
+            may_write=may_write,
+        )
+    )
+    if inside_only:
+        return inside
     return Markup(
         _compiled(_PANEL).render(
             record_id=record_id,
-            threads=threads,
-            resolved=[item for item in threads if item.state == "resolved"],
             open=sum(item.state != "resolved" for item in threads),
-            card=card,
-            may_write=may_write,
             hidden=hidden,
+            inside=inside,
         )
     )
 
@@ -156,7 +175,329 @@ def comments_toggle(count: int) -> Markup:
     ).format(count)
 
 
-__all__ = ["comments_panel", "comments_toggle", "marks_of", "open_count", "threads_of"]
+# The panel's behaviour. Every card and every highlight is the server's markup:
+# after any write this asks `GET /api/comments/{id}` and swaps the answer in. The
+# only elements built here are the short-lived forms, and they are built with
+# `textContent`, never with markup. Every write is one POST through `reviewWrite`,
+# which tells the shell a write is in the air so its own news is not reported
+# back as somebody else's.
+COMMENTS_JS = Markup(
+    r"""
+<script>
+(() => {
+const REVIEW = document.getElementById('comments');
+if (!REVIEW) return;
+const RECORD = REVIEW.dataset.record;
+const ARTICLE = REVIEW.closest('article.record');
+const TOGGLE = document.getElementById('comments-toggle');
+const WRITES = !!REVIEW.querySelector('.cm-new-whole');
+const REVIEW_KEY = 'openproj.comments.shown';
+// The head the panel and the highlighted body were drawn at. Anchors are asked
+// for against it, because that is the body the reader is selecting in.
+let reviewHead = (ARTICLE.querySelector('[name=base_commit]') || {}).value || '';
+const reading = () => ARTICLE.querySelector('.doc.read');
+
+function showReview(open) {
+  REVIEW.hidden = !open;
+  TOGGLE.setAttribute('aria-expanded', String(open));
+  ARTICLE.classList.toggle('with-comments', open);
+  remembered.set(REVIEW_KEY, open ? 'yes' : 'no');
+}
+TOGGLE.onclick = () => showReview(REVIEW.hidden);
+{
+  const said = remembered.get(REVIEW_KEY, '');
+  showReview(said ? said === 'yes' : Number(REVIEW.dataset.open) > 0);
+}
+
+async function refreshReview() {
+  try {
+    const response = await fetch(`/api/comments/${encodeURIComponent(RECORD)}`);
+    if (!response.ok) return;
+    const answer = await response.json();
+    REVIEW.innerHTML = answer.panel;
+    REVIEW.dataset.open = String(answer.open);
+    reading().innerHTML = answer.body;
+    TOGGLE.querySelector('.cm-n').textContent = String(answer.open);
+    reviewHead = answer.head;
+    dispatchEvent(new CustomEvent('openproj:review', {detail: answer}));
+  } catch (error) {
+    // The panel stays as it was; the next write or news tries again.
+  }
+}
+
+async function reviewWrite(path, payload) {
+  dispatchEvent(new Event('openproj:writing'));
+  let committed = null;
+  try {
+    const response = await fetch(`/api/comments/${encodeURIComponent(RECORD)}${path}`, {
+      method: 'POST', headers: {'content-type': 'application/json'},
+      body: JSON.stringify({base_commit: reviewHead, ...payload}),
+    });
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      announce(refusal(answer, response.status));
+      return null;
+    }
+    committed = answer.commit || null;
+    return answer;
+  } catch (error) {
+    announce('That did not reach the server. Nothing was written; try again.');
+    return null;
+  } finally {
+    dispatchEvent(new CustomEvent('openproj:wrote', {detail: committed}));
+  }
+}
+window.reviewWrite = reviewWrite;
+window.refreshReview = refreshReview;
+
+async function wrote(path, payload, said) {
+  const answer = await reviewWrite(path, payload);
+  if (answer === null) return false;
+  await refreshReview();
+  announce(said);
+  return true;
+}
+
+// A small form: a label, a box, and the buttons. Built with textContent.
+function draftForm(label, value, submitWords, onSubmit, extra) {
+  const form = document.createElement('form');
+  form.className = 'cm-form cm-draft';
+  const id = 'cm-draft-' + Math.random().toString(36).slice(2, 8);
+  if (extra) form.append(extra);
+  const name = document.createElement('label');
+  name.htmlFor = id;
+  name.textContent = label;
+  const box = document.createElement('textarea');
+  box.id = id;
+  box.rows = 3;
+  box.value = value;
+  const row = document.createElement('p');
+  row.className = 'cm-row';
+  const go = document.createElement('button');
+  go.type = 'submit';
+  go.textContent = submitWords;
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'Cancel';
+  cancel.onclick = () => form.remove();
+  row.append(go, cancel);
+  form.append(name, box, row);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    go.disabled = true;
+    if (!(await onSubmit(box.value, form))) go.disabled = false;
+  };
+  form.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.stopPropagation(); form.remove(); }
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) form.requestSubmit();
+  });
+  return {form, box};
+}
+
+// --- from a selection in the document to a new thread -------------------------
+
+let chooser = null;
+function dropChooser() { if (chooser) { chooser.remove(); chooser = null; } }
+
+function blockOf(node) {
+  const element = node.nodeType === 1 ? node : node.parentElement;
+  return element ? element.closest('[data-startline]') : null;
+}
+
+function selectionInDocument() {
+  const selection = getSelection();
+  if (!selection.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  const doc = reading();
+  if (!doc || !doc.contains(range.commonAncestorContainer)) return null;
+  const first = blockOf(range.startContainer), last = blockOf(range.endContainer);
+  if (!first || !last) return null;
+  const before = document.createRange();
+  before.selectNodeContents(first);
+  before.setEnd(range.startContainer, range.startOffset);
+  return {
+    selected: selection.toString(),
+    before: before.toString().slice(-64),
+    startline: Number(first.dataset.startline),
+    endline: Number(last.dataset.endline || last.dataset.startline),
+    rect: range.getBoundingClientRect(),
+  };
+}
+
+async function begin(kind, picked) {
+  dropChooser();
+  if (!picked || !picked.selected.trim()) {
+    announce('Select some words in the document first.');
+    return;
+  }
+  let response;
+  try {
+    response = await fetch(`/api/comments/${encodeURIComponent(RECORD)}/anchor`, {
+      method: 'POST', headers: {'content-type': 'application/json'},
+      body: JSON.stringify({
+        base_commit: reviewHead, selected: picked.selected, before: picked.before,
+        startline: picked.startline, endline: picked.endline,
+      }),
+    });
+  } catch (error) {
+    announce('That did not reach the server; try again.');
+    return;
+  }
+  const anchor = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    announce(refusal(anchor, response.status));
+    return;
+  }
+  showReview(true);
+  REVIEW.querySelectorAll('.cm-draft').forEach(old => old.remove());
+  const quote = document.createElement('blockquote');
+  quote.className = 'cm-quote';
+  quote.textContent = anchor.quote;
+  let suggestion = null;
+  const extra = document.createElement('div');
+  extra.append(quote);
+  if (kind === 'suggest') {
+    const id = 'cm-suggest-' + Math.random().toString(36).slice(2, 8);
+    const name = document.createElement('label');
+    name.htmlFor = id;
+    name.textContent = 'Replace those words with';
+    suggestion = document.createElement('textarea');
+    suggestion.id = id;
+    suggestion.rows = 3;
+    suggestion.value = anchor.quote;
+    extra.append(name, suggestion);
+  }
+  const {form, box} = draftForm(
+    kind === 'suggest' ? 'Why (optional)' : 'Comment', '',
+    kind === 'suggest' ? 'Suggest' : 'Comment',
+    async text => wrote('', {
+      body: text, anchor, ...(suggestion ? {suggestion: suggestion.value} : {}),
+    }, kind === 'suggest' ? 'Suggestion added' : 'Comment added'),
+    extra,
+  );
+  const heading = REVIEW.querySelector('h2');
+  REVIEW.insertBefore(form, heading.nextSibling);
+  (suggestion || box).focus();
+}
+
+function offerChooser() {
+  if (!WRITES) return;
+  const picked = selectionInDocument();
+  dropChooser();
+  if (!picked || !picked.selected.trim()) return;
+  chooser = document.createElement('div');
+  chooser.className = 'cm-chooser';
+  chooser.setAttribute('role', 'toolbar');
+  chooser.setAttribute('aria-label', 'Comment on the selected words');
+  for (const [kind, words] of [['comment', 'Comment'], ['suggest', 'Suggest a change']]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = words;
+    if (kind === 'comment') button.dataset.keys = 'comment';
+    // Down, not click: a click would first collapse the selection it is about.
+    button.addEventListener('mousedown', event => event.preventDefault());
+    button.onclick = () => begin(kind, picked);
+    chooser.append(button);
+  }
+  chooser.style.left = `${Math.max(8, picked.rect.left + scrollX)}px`;
+  chooser.style.top = `${picked.rect.bottom + scrollY + 6}px`;
+  document.body.append(chooser);
+}
+
+document.addEventListener('mouseup', event => {
+  if (chooser && chooser.contains(event.target)) return;
+  setTimeout(offerChooser, 0);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') dropChooser();
+  if (quiet(event) || shortcutsOff()) return;
+  if (event.key === 'c' && WRITES) {
+    const picked = selectionInDocument();
+    if (picked) { event.preventDefault(); begin('comment', picked); }
+  } else if (event.key === 'C') {
+    event.preventDefault();
+    showReview(REVIEW.hidden);
+  }
+});
+
+// --- the panel's own controls --------------------------------------------------
+
+function flash(element) {
+  element.classList.add('cm-lit');
+  setTimeout(() => element.classList.remove('cm-lit'), 1400);
+}
+
+ARTICLE.addEventListener('click', async event => {
+  const mark = event.target.closest('mark.cm');
+  if (mark && reading() && reading().contains(mark)) {
+    showReview(true);
+    const card = document.getElementById('thread-' + mark.dataset.thread);
+    if (card) { card.scrollIntoView({block: 'nearest'}); card.focus(); flash(card); }
+    return;
+  }
+  const button = event.target.closest('#comments button');
+  if (!button) return;
+  const card = button.closest('.cm-thread');
+  const thread = card && card.dataset.thread;
+  const comment = button.closest('.cm-comment');
+  if (button.classList.contains('cm-goto')) {
+    const first = reading().querySelector(`mark.cm[data-thread="${thread}"]`);
+    if (first) { first.scrollIntoView({block: 'center'}); flash(first); }
+  } else if (button.classList.contains('cm-reply')) {
+    card.querySelectorAll('.cm-draft').forEach(old => old.remove());
+    const {form, box} = draftForm('Reply', '', 'Reply',
+      text => wrote(`/${thread}/reply`, {body: text}, 'Reply added'));
+    card.append(form);
+    box.focus();
+  } else if (button.classList.contains('cm-edit')) {
+    comment.querySelectorAll('.cm-draft').forEach(old => old.remove());
+    const {form, box} = draftForm('Edit the comment', comment.dataset.raw, 'Save',
+      text => wrote(`/${comment.dataset.comment}/edit`, {body: text}, 'Comment edited'));
+    comment.append(form);
+    box.focus();
+  } else if (button.classList.contains('cm-delete')) {
+    // Asked on the button itself, the second press doing it: git keeps the
+    // comment either way, and a dialog would stop the page.
+    if (button.dataset.sure !== 'yes') {
+      button.dataset.sure = 'yes';
+      button.textContent = 'Delete — press again';
+      setTimeout(() => { button.dataset.sure = ''; button.textContent = 'Delete'; }, 4000);
+      return;
+    }
+    await wrote(`/${comment.dataset.comment}/delete`, {}, 'Deleted');
+  } else if (button.classList.contains('cm-resolve')) {
+    await wrote(`/${thread}/resolve`, {}, 'Resolved');
+  } else if (button.classList.contains('cm-accept')) {
+    const inEditor = ARTICLE.classList.contains('editing');
+    if (inEditor && window.acceptIntoDraft) {
+      window.acceptIntoDraft(card);
+    } else {
+      await wrote(`/${thread}/accept`, {}, 'Suggestion accepted');
+    }
+  }
+});
+
+ARTICLE.addEventListener('submit', async event => {
+  const form = event.target.closest('.cm-new-whole');
+  if (!form) return;
+  event.preventDefault();
+  const box = form.querySelector('textarea');
+  if (!box.value.trim()) { announce('Write the comment first.'); return; }
+  if (await wrote('', {body: box.value}, 'Comment added')) box.value = '';
+});
+
+addEventListener('openproj:comments', event => {
+  if (event.detail && event.detail.record === RECORD) refreshReview();
+});
+})();
+</script>
+"""
+)
+
+
+__all__ = [
+    "COMMENTS_JS",
+    "comments_panel", "comments_toggle", "marks_of", "open_count", "threads_of"]
 
 
 # The panel's stylesheet, inlined after the record page's own. Colours are the

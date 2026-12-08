@@ -972,8 +972,12 @@ def _widened(src: str, pieces: list[Piece], first: int, last: int, start: int, e
     and selecting a link's text should quote the whole link: a suggestion that
     replaces half a delimiter breaks the markdown it is applied to. Only markup
     BETWEEN two pieces of one inline run is taken, plus emphasis and code
-    markers at the run's very edge.
+    markers at the run's very edge — and only around a piece the selection
+    covers whole: `bar` selected out of `**bar baz**` is the word, not `**bar`.
     """
+    whole = last > first or (start == pieces[first].start and end == pieces[last].end)
+    if not whole:
+        return start, end
     if start == pieces[first].start:
         before = pieces[first - 1] if first > 0 else None
         if before is not None and before.inline == pieces[first].inline:
@@ -992,7 +996,7 @@ def _widened(src: str, pieces: list[Piece], first: int, last: int, start: int, e
 
 
 def _spaced(text: str) -> str:
-    return re.sub(r"\s+", " ", text)
+    return " ".join(text.split()) + (" " if text[-1:].isspace() else "")
 
 
 def span_for(

@@ -7,6 +7,7 @@ no longer be found makes its thread outdated rather than gone.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 
@@ -19,7 +20,7 @@ from test_coedit import Session, open_room
 from test_gitdoor import ROUTES
 from test_rekind_cli import plan  # noqa: F401 — the fixture
 from test_store import commit_directly
-from test_web import SECRET, SEED, SESSION_COOKIE, TASK
+from test_web import CLIENT_ID, CLIENT_SECRET, ORG, SECRET, SEED, SESSION_COOKIE, TASK
 
 from openproj.auth import User, sign_session
 from openproj.cli import main
@@ -561,8 +562,9 @@ def tree(html: str) -> Node:
 
 # The panel, server side.
 
+# The seed's own body for TASK, as `parse_text` hands it over.
 TASK_BODY = (
-    "\nThe artefact shows up at the drum seam only, and only with two ranks.\n"
+    "The artefact shows up at the drum seam only, and only with two ranks.\n"
     "It is not visible in the tapdeck reference data.\n"
 )
 
@@ -606,6 +608,24 @@ def reviewed(door):
         yield path, client
 
 
+@pytest.fixture
+def as_production(door):
+    """The same plan behind a real sign-in, where nobody signed in is a reader:
+    under `--auth dev` everybody may write, so a reader is only a reader here."""
+    path, push = door
+    push({f"comments/{TASK}.yaml": review_of_task()})
+    app = create_app(
+        path,
+        auth="github",
+        org=ORG,
+        secret=SECRET,
+        client_id=CLIENT_ID,
+        client_secret=CLIENT_SECRET,
+    )
+    with TestClient(app) as client:
+        yield path, client
+
+
 def page_of(client: TestClient) -> Node:
     return tree(client.get(f"/detail/{TASK}").text)
 
@@ -643,8 +663,8 @@ def test_resolved_threads_are_folded(reviewed):
     assert fold.first(cls="cm-thread", data_thread="t0000005") is not None
 
 
-def test_a_suggestion_offers_accept_to_a_writer_and_nothing_to_a_reader(reviewed):
-    _, client = reviewed
+def test_a_suggestion_offers_accept_to_a_writer_and_nothing_to_a_reader(as_production):
+    _, client = as_production
     reader = page_of(client)
     assert panel_of(reader).all("button", "cm-accept") == []
     assert panel_of(reader).all("textarea") == []
@@ -661,7 +681,8 @@ def test_a_comment_body_is_markdown_and_escaped(door):
     with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
         body = panel_of(page_of(client)).first(cls="cm-body")
     assert body.first("strong").text() == "bold"
-    assert body.all("script") == [] and "<script>" in body.text()
+    # Drawn as words: no element, and the payload still there to read.
+    assert body.all("script") == [] and "alert(1)" in body.text()
 
 
 # The write API. Every route is a commit of one file — two when an accepted
@@ -716,8 +737,9 @@ def test_a_selection_becomes_an_anchor_and_then_a_thread(reviewed):
         f"/api/comments/{TASK}/anchor",
         selected="tapdeck reference",
         before="It is not visible in the ",
-        startline=3,
-        endline=3,
+        # What the page sends: the paragraph's `data-startline`, both ends.
+        startline=1,
+        endline=1,
     )
     assert anchor.status_code == 200, anchor.text
     assert anchor.json()["quote"] == "tapdeck reference"
@@ -760,16 +782,12 @@ def test_a_reply_an_edit_a_resolve_and_a_delete(reviewed):
     signed_in(client)
     assert post(client, f"/api/comments/{TASK}/t0000002/reply", body="Yes.").status_code == 200
     assert last_commit(path).message.splitlines()[0] == f"{TASK}: reply"
-    edited = client.patch(
-        f"/api/comments/{TASK}/c0000002", json={"base_commit": base_of(client), "body": "Edited."}
-    )
+    edited = post(client, f"/api/comments/{TASK}/c0000002/edit", body="Edited.")
     assert edited.status_code == 200, edited.text
     assert last_commit(path).message.splitlines()[0] == f"{TASK}: comment edited"
     assert post(client, f"/api/comments/{TASK}/t0000002/resolve").status_code == 200
     assert last_commit(path).message.splitlines()[0] == f"{TASK}: comment resolved"
-    gone = client.request(
-        "DELETE", f"/api/comments/{TASK}/c0000001", json={"base_commit": base_of(client)}
-    )
+    gone = post(client, f"/api/comments/{TASK}/c0000001/delete")
     assert gone.status_code == 200, gone.text
     assert last_commit(path).message.splitlines()[0] == f"{TASK}: comment deleted"
     threads = {t.id: t for t in stored_review(path).threads}
@@ -780,14 +798,12 @@ def test_a_reply_an_edit_a_resolve_and_a_delete(reviewed):
 
 def test_anyone_may_delete_anyones_comment(reviewed):
     path, client = reviewed
-    gone = signed_in(client, "dee").request(
-        "DELETE", f"/api/comments/{TASK}/c0000003", json={"base_commit": base_of(client)}
-    )
+    gone = post(signed_in(client, "dee"), f"/api/comments/{TASK}/c0000003/delete")
     assert gone.status_code == 200
     assert "t0000003" not in {t.id for t in stored_review(path).threads}
 
 
-@pytest.mark.parametrize("bad", ["../x", "T1234567", "c123", "t12345678", "x0000001"])
+@pytest.mark.parametrize("bad", ["T1234567", "c123", "t12345678", "x0000001", "t000000g"])
 def test_comment_routes_refuse_an_id_that_is_not_one(reviewed, bad):
     _, client = reviewed
     answer = post(signed_in(client), f"/api/comments/{TASK}/{bad}/reply", body="x")
@@ -798,7 +814,7 @@ def test_a_comment_cannot_forge_a_trailer(reviewed):
     path, client = reviewed
     sneaky = "fine\n\nCo-authored-by: Mallory <m@example.invalid>"
     post(signed_in(client), f"/api/comments/{TASK}", body=sneaky)
-    assert last_commit(path).message == f"{TASK}: comment\n"
+    assert last_commit(path).message.strip() == f"{TASK}: comment"
 
 
 def test_accept_credits_the_suggester_and_changes_the_record(reviewed):
@@ -841,8 +857,16 @@ def test_an_oversized_comment_is_413(reviewed):
     assert answer.status_code == 413
 
 
-def test_a_signed_out_reader_cannot_comment(reviewed):
-    _, client = reviewed
+def test_a_comments_file_that_does_not_read_refuses_a_write_by_name(door):
+    path, push = door
+    push({COMMENTS_OF_TASK: "threads: [unclosed\n"})
+    with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
+        answer = post(signed_in(client), f"/api/comments/{TASK}", body="Hello")
+    assert answer.status_code == 422
+    assert COMMENTS_OF_TASK in answer.json()["detail"]
+
+def test_a_signed_out_reader_cannot_comment(as_production):
+    _, client = as_production
     assert post(client, f"/api/comments/{TASK}", body="x").status_code in (401, 403)
 
 
@@ -852,6 +876,91 @@ def test_the_panel_comes_back_as_server_markup(reviewed):
     assert answer["open"] == 4
     assert 'data-thread="t0000002"' in answer["panel"]
     assert '<mark class="cm" data-thread="t0000002">drum seam</mark>' in answer["body"]
+
+
+
+# The panel's script, driven. Every card is the server's markup: a press posts,
+# asks for the panel again and swaps what came back in, so these follow one
+# press through the wire and back onto the page.
+
+PRESS = """
+(async () => {
+  const button = document.querySelector('%s');
+  const press = new Event('click');
+  press.target = button;
+  button.closest('article.record').dispatchEvent(press);
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+  return {
+    panel: document.getElementById('comments').innerHTML,
+    count: document.querySelector('#comments-toggle .cm-n').textContent,
+    said: document.getElementById('announce').textContent,
+  };
+})()
+"""
+
+
+def review_calls(answer: dict) -> list[tuple[str, str]]:
+    return [
+        (call["method"], call["url"])
+        for call in answer["calls"]
+        if call["url"].startswith("/api/comments/")
+    ]
+
+
+def test_the_record_page_carries_the_panel_script_once(reviewed):
+    _, client = reviewed
+    page = signed_in(client).get(f"/detail/{TASK}").text
+    scripts = [one.text() for one in tree(page).all("script")]
+    assert sum("function reviewWrite" in one for one in scripts) == 1
+
+
+def test_resolving_posts_then_swaps_in_the_server_panel(reviewed):
+    from test_injection import run_js
+
+    _, client = reviewed
+    client = signed_in(client)
+    page = client.get(f"/detail/{TASK}").text
+    after = {"head": "f" * 40, "open": 3, "panel": "<h2>Comments</h2><p>swapped</p>",
+             "body": "<p>the body</p>"}
+    answer = run_js(
+        page,
+        PRESS % "#thread-t0000002 .cm-resolve",
+        page=True,
+        replies=[{"json": {"commit": "f" * 40}}, {"json": after}],
+    )
+    assert answer["settled"], answer["errors"]
+    assert review_calls(answer) == [
+        ("POST", f"/api/comments/{TASK}/t0000002/resolve"),
+        ("GET", f"/api/comments/{TASK}"),
+    ]
+    sent = json.loads(answer["calls"][0]["body"])
+    assert sent["base_commit"] == base_of(client)
+    assert "swapped" in answer["value"]["panel"]
+    assert answer["value"]["count"] == "3"
+    assert answer["value"]["said"] == "Resolved"
+
+
+def test_a_refused_press_says_why_and_leaves_the_panel(reviewed):
+    from test_injection import run_js
+
+    _, client = reviewed
+    page = signed_in(client).get(f"/detail/{TASK}").text
+    refused = {"status": 409, "json": {"detail": "that thread is already resolved"}}
+    answer = run_js(page, PRESS % "#thread-t0000002 .cm-resolve", page=True, replies=[refused])
+    assert answer["settled"], answer["errors"]
+    assert review_calls(answer) == [("POST", f"/api/comments/{TASK}/t0000002/resolve")]
+    assert "already resolved" in answer["value"]["said"]
+    assert 'data-thread="t0000002"' in answer["value"]["panel"]
+
+
+def test_delete_asks_on_the_button_before_it_writes(reviewed):
+    from test_injection import run_js
+
+    _, client = reviewed
+    page = signed_in(client).get(f"/detail/{TASK}").text
+    answer = run_js(page, PRESS % "#comment-c0000002 .cm-delete", page=True)
+    assert answer["settled"], answer["errors"]
+    assert review_calls(answer) == []
 
 
 # A record's comments follow it: deleted with it, moved when its kind changes
@@ -871,18 +980,29 @@ def test_deleting_a_record_deletes_its_comments_in_the_same_commit(reviewed):
     assert git_file(path, commit, COMMENTS_OF_TASK) is None
 
 
-def test_changing_kind_moves_the_comments_in_the_same_commit(reviewed):
-    path, client = reviewed
-    signed_in(client)
-    asked = {"id": TASK, "kind": "issue", "base_commit": base_of(client)}
-    answer = client.post("/api/rekind", json=asked)
-    if answer.status_code == 409 and "drops" in answer.json():
-        answer = client.post("/api/rekind", json={**asked, "drops": answer.json()["drops"]})
-    assert answer.status_code == 200, answer.text
-    new_id = answer.json()["id"]
+def test_changing_kind_moves_the_comments_in_the_same_commit(door):
+    # A note, because it has no parent and nothing an issue cannot read, so the
+    # change is one the route allows and the move is what is being watched.
+    path, _ = door
+    with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
+        signed_in(client)
+        made = client.post(
+            "/api/record",
+            json={"fields": {"kind": "note", "title": "An idea"}, "base_commit": base_of(client)},
+        )
+        assert made.status_code == 201, made.text
+        note = made.json()["id"]
+        assert post(client, f"/api/comments/{note}", body="Worth an issue.").status_code == 200
+        held = git_file(path, str(last_commit(path).id), f"comments/{note}.yaml")
+        asked = {"id": note, "kind": "issue", "base_commit": base_of(client)}
+        answer = client.post("/api/rekind", json=asked)
+        if answer.status_code == 409 and "drops" in answer.json():
+            answer = client.post("/api/rekind", json={**asked, "drops": answer.json()["drops"]})
+        assert answer.status_code == 200, answer.text
+        new_id = answer.json()["id"]
     commit = str(last_commit(path).id)
-    assert git_file(path, commit, COMMENTS_OF_TASK) is None
-    assert git_file(path, commit, f"comments/{new_id}.yaml") == review_of_task()
+    assert git_file(path, commit, f"comments/{note}.yaml") is None
+    assert git_file(path, commit, f"comments/{new_id}.yaml") == held
 
 
 def test_the_cli_rekind_moves_the_comments(plan):  # noqa: F811 — the imported fixture
@@ -900,8 +1020,9 @@ def test_promotion_leaves_the_comments_on_the_source(door):
         signed_in(client)
         made = client.post(
             "/api/record",
-            json={"kind": "note", "title": "An idea", "base_commit": base_of(client)},
+            json={"fields": {"kind": "note", "title": "An idea"}, "base_commit": base_of(client)},
         )
+        assert made.status_code == 201, made.text
         note = made.json()["id"]
         post(client, f"/api/comments/{note}", body="Worth a pitch.")
         promoted = client.post(

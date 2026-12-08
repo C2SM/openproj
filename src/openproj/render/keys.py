@@ -48,6 +48,8 @@ KEYS: tuple[Key, ...] = (
     # for somebody who may write: a reader is offered no key whose answer is a 403
     Key("new", "Create a record", "page", ("n",)),
     Key("search", "Search", "page", ("/",)),
+    Key("comment", "Comment on the selected words", "page", ("c",), own=True),
+    Key("comments", "Show or hide the comments", "page", ("Shift+C",), own=True),
     Key("sheet", "Keyboard shortcuts", "page", ("?",), anywhere=True),
     Key("save", "Save", "editor", ("Mod+s",), own=True),
     Key("view-write", "Write", "editor", ("Ctrl+Shift+Digit1",), own=True),

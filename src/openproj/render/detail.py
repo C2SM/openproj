@@ -28,6 +28,7 @@ from ..model import (
 from ..vendor import _ace, _yjs
 from .calendar import _CALENDAR_STYLE, _calendar_js
 from .comments import (
+    COMMENTS_JS,
     COMMENTS_STYLE,
     comments_panel,
     comments_toggle,
@@ -2137,6 +2138,9 @@ grip.ondblclick = () => {
     the editor's selection — empty unless a writer is on one stored record's own
     page; the gate is at `selecting=` below. -#}
 {{ selecting }}
+{#- The comments panel's script — empty unless this is one served record's own
+    page, which is the only page that draws the panel; the gate is at `review=`. -#}
+{{ review }}
 {% if editable %}<script>
 // Only what changed travels. Serialising the whole form would send back every
 // field as this tab last saw it, overwriting whatever somebody else changed while
@@ -5198,6 +5202,7 @@ def render_detail(
         # — less everything only a row's menu runs, and the block that hosts it.
         selecting=(_pop_js(links, index, rows=False) + _SELECTION_JS) if selecting else Markup(""),
         selection=_selection_about(index.records[only], kinds, index) if selecting else None,
+        review=COMMENTS_JS if any(row.get("comments") for row in rows) else Markup(""),
     )
     # Beside the widget and under the same gate, and LAST in the concatenation:
     # the calendar's own rules are written to win their ties on source order —

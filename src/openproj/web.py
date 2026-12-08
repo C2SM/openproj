@@ -3830,7 +3830,9 @@ def create_app(
     # -- review comments ------------------------------------------------------
     #
     # `comments/<record id>.yaml`, one commit per action, written through the same
-    # store and refusal as every record. The page never builds a card: after a
+    # store and refusal as every record, and every write is a POST — the record
+    # page's census pairs each POST with the news of it on the event stream. The
+    # page never builds a card: after a
     # write it asks `GET /api/comments/{id}` for the server's markup. See
     # `design/review-comments.md`.
 
@@ -3841,11 +3843,21 @@ def create_app(
         if path is None:
             raise HTTPException(404, f"no record {record_id!r}")
         original = store.read(base, path) or ""
-        try:
-            record = parse_text(original, path)
-        except Exception as error:  # noqa: BLE001 — the banner already names why
-            raise HTTPException(422, f"{path} does not read as a record: {error}") from None
-        return base, path, original, record, store.read(base, comments_path(record_id))
+        # Through `readable`, the one place that catches whatever a hand-written
+        # file fails with: the record, and then its comments file, each refused
+        # with the line the banner already shows for it.
+        records, refused = readable([path], lambda source: parse_text(original, source))
+        if refused:
+            raise HTTPException(422, f"{path} does not read as a record: {refused[0].why}")
+        held = comments_path(record_id)
+        text = store.read(base, held)
+        if text is not None:
+            _, broken = readable([held], lambda source: parse_comments(text))
+            if broken:
+                raise HTTPException(
+                    422, f"{held} does not read, so fix it first: {broken[0].why}"
+                )
+        return base, path, original, records[0], text
 
     def _review_id(value: str, kind: str) -> str:
         if not REVIEW_ID.match(value) or value[0] != kind:
@@ -3863,17 +3875,15 @@ def create_app(
         return value
 
     def _reworked(change, *args) -> str:
-        """A comments-file operation, with its failures as answers a page can read."""
+        """A comments-file operation, with its failures as answers a page can read.
+
+        The file itself is known to read by now: `_reviewed` asked `readable`."""
         try:
             return change(*args)
         except LookupError as error:
             raise HTTPException(404, str(error)) from None
         except ValueError as error:
             raise HTTPException(409, str(error)) from None
-        except Exception as error:  # noqa: BLE001 — a hand-broken file, whatever broke it
-            raise HTTPException(
-                422, f"the comments file for this record does not read, so fix it first: {error}"
-            ) from None
 
     async def _committed_review(
         record_id: str, base: str, text: str, author: str, said: str, also: dict | None = None
@@ -3892,7 +3902,9 @@ def create_app(
         return _result(written, base)
 
     def _now() -> datetime:
-        return datetime.now(UTC).replace(microsecond=0)
+        # To the second: a comment file is read by people, and a stamp with
+        # microseconds in it is noise in every diff of it.
+        return datetime.fromtimestamp(int(time.time()), UTC)
 
     @app.post("/api/comments/{record_id}/anchor")
     async def comment_anchor(record_id: str, request: Request) -> JSONResponse:
@@ -3914,8 +3926,9 @@ def create_app(
         user = writer(request)
         payload = await _sent(request)
         base, _, _, record, text = _reviewed(record_id, payload)
-        body = _said(payload, "body")
         suggestion = _said(payload, "suggestion", required=False)
+        # A suggestion can speak for itself; a comment cannot be empty.
+        body = _said(payload, "body", required=suggestion is None) or ""
         anchor = None
         if payload.get("anchor") is not None:
             try:
@@ -3952,7 +3965,7 @@ def create_app(
         new = _reworked(add_reply, text, thread_id, reply)
         return await _committed_review(record_id, base, new, user.login, f"{record_id}: reply")
 
-    @app.patch("/api/comments/{record_id}/{item_id}")
+    @app.post("/api/comments/{record_id}/{item_id}/edit")
     async def comment_edit(record_id: str, item_id: str, request: Request) -> JSONResponse:
         user = writer(request)
         payload = await _sent(request)
@@ -3980,7 +3993,7 @@ def create_app(
         said = f"{record_id}: comment resolved"
         return await _committed_review(record_id, base, new, user.login, said)
 
-    @app.delete("/api/comments/{record_id}/{comment_id}")
+    @app.post("/api/comments/{record_id}/{comment_id}/delete")
     async def comment_delete(record_id: str, comment_id: str, request: Request) -> JSONResponse:
         user = writer(request)
         _review_id(comment_id, "c")
@@ -4051,7 +4064,7 @@ def create_app(
                 "open": open_count(held),
                 "panel": str(
                     render.comments_panel(
-                        record_id, threads, links, may_write(request), hidden=False
+                        record_id, threads, links, may_write(request), inside_only=True
                     )
                 ),
                 "body": str(render._body_html(record, links, marks=render.marks_of(threads))),
