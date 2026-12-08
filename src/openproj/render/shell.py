@@ -5953,6 +5953,12 @@ function onPlanNews(event) {
   if (message.t === 'landed') {
     dispatchEvent(new CustomEvent('openproj:landed', {detail: message}));
   }
+  // A review comment landed — {t: 'comments', record, commit}. The record page's
+  // panel refreshes itself; nothing about the record changed, so it is not a
+  // "changed by somebody else" banner.
+  if (message.t === 'comments') {
+    dispatchEvent(new CustomEvent('openproj:comments', {detail: message}));
+  }
   if (movedWriting) movedHeld.push(message); else showMoved(message);
 }
 listen();

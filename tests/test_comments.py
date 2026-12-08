@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pages import unreadable_in
 from pydantic import ValidationError
+from test_coedit import Session, open_room
 from test_gitdoor import ROUTES
 from test_store import commit_directly
 from test_web import SECRET, SEED, SESSION_COOKIE, TASK
@@ -24,6 +25,7 @@ from openproj.cli import main
 from openproj.comments import (
     Anchor,
     Comment,
+    Comments,
     Resolution,
     Thread,
     add_reply,
@@ -42,7 +44,7 @@ from openproj.comments import (
     resolve,
     unique_span,
 )
-from openproj.model import Record
+from openproj.model import MAX_BODY_BYTES, Record
 from openproj.render.markdown import _body_html, _markdown, span_for
 from openproj.render.shell import STATIC
 from openproj.store import Store, _verdict
@@ -659,3 +661,193 @@ def test_a_comment_body_is_markdown_and_escaped(door):
         body = panel_of(page_of(client)).first(cls="cm-body")
     assert body.first("strong").text() == "bold"
     assert body.all("script") == [] and "<script>" in body.text()
+
+
+# The write API. Every route is a commit of one file — two when an accepted
+# suggestion changes the record too — with a message made of server-minted ids
+# and fixed words.
+
+COMMENTS_OF_TASK = f"comments/{TASK}.yaml"
+
+
+def git_file(path, commit: str, name: str) -> str | None:
+    repo = pygit2.Repository(str(path))
+    try:
+        return repo.revparse_single(f"{commit}:{name}").data.decode("utf-8")
+    except KeyError:
+        return None
+
+
+def last_commit(path) -> pygit2.Commit:
+    repo = pygit2.Repository(str(path))
+    return repo.get(repo.head.target)
+
+
+def base_of(client: TestClient) -> str:
+    return client.get("/healthz").json()["head"]
+
+
+def post(client: TestClient, url: str, **payload):
+    return client.post(url, json={"base_commit": base_of(client), **payload})
+
+
+def stored_review(path) -> Comments:
+    return parse_comments(git_file(path, str(last_commit(path).id), COMMENTS_OF_TASK))
+
+
+def test_a_whole_record_comment_is_committed(reviewed):
+    path, client = reviewed
+    answer = post(signed_in(client), f"/api/comments/{TASK}", body="Looks right.")
+    assert answer.status_code == 200, answer.text
+    commit = last_commit(path)
+    assert commit.message.splitlines()[0] == f"{TASK}: comment"
+    assert commit.author.name == "ann"
+    newest = stored_review(path).threads[-1]
+    assert newest.anchor is None and newest.comments[0].body == "Looks right."
+    assert newest.comments[0].by == "ann"
+
+
+def test_a_selection_becomes_an_anchor_and_then_a_thread(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    anchor = post(
+        client,
+        f"/api/comments/{TASK}/anchor",
+        selected="tapdeck reference",
+        before="It is not visible in the ",
+        startline=3,
+        endline=3,
+    )
+    assert anchor.status_code == 200, anchor.text
+    assert anchor.json()["quote"] == "tapdeck reference"
+    made = post(
+        client,
+        f"/api/comments/{TASK}",
+        body="Which data?",
+        anchor=anchor.json(),
+        suggestion="tapdeck v2 reference",
+    )
+    assert made.status_code == 200, made.text
+    newest = stored_review(path).threads[-1]
+    assert newest.anchor.quote == "tapdeck reference"
+    assert newest.suggestion == "tapdeck v2 reference"
+
+
+def test_a_selection_that_cannot_be_matched_is_a_sentence(reviewed):
+    _, client = reviewed
+    answer = post(
+        signed_in(client),
+        f"/api/comments/{TASK}/anchor",
+        selected="not in this record",
+        before="",
+        startline=1,
+        endline=3,
+    )
+    assert answer.status_code == 422
+    assert "select" in answer.json()["detail"]
+
+
+def test_an_anchor_that_no_longer_fits_is_refused(reviewed):
+    _, client = reviewed
+    forged = {"commit": "x", "quote": "drum seam", "line": 9, "column": 1}
+    answer = post(signed_in(client), f"/api/comments/{TASK}", body="x", anchor=forged)
+    assert answer.status_code == 422
+
+
+def test_a_reply_an_edit_a_resolve_and_a_delete(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    assert post(client, f"/api/comments/{TASK}/t0000002/reply", body="Yes.").status_code == 200
+    assert last_commit(path).message.splitlines()[0] == f"{TASK}: reply"
+    edited = client.patch(
+        f"/api/comments/{TASK}/c0000002", json={"base_commit": base_of(client), "body": "Edited."}
+    )
+    assert edited.status_code == 200, edited.text
+    assert last_commit(path).message.splitlines()[0] == f"{TASK}: comment edited"
+    assert post(client, f"/api/comments/{TASK}/t0000002/resolve").status_code == 200
+    assert last_commit(path).message.splitlines()[0] == f"{TASK}: comment resolved"
+    gone = client.request(
+        "DELETE", f"/api/comments/{TASK}/c0000001", json={"base_commit": base_of(client)}
+    )
+    assert gone.status_code == 200, gone.text
+    assert last_commit(path).message.splitlines()[0] == f"{TASK}: comment deleted"
+    threads = {t.id: t for t in stored_review(path).threads}
+    assert "t0000001" not in threads
+    assert threads["t0000002"].resolved.by == "ann"
+    assert [c.body for c in threads["t0000002"].comments] == ["Edited.", "Yes."]
+
+
+def test_anyone_may_delete_anyones_comment(reviewed):
+    path, client = reviewed
+    gone = signed_in(client, "dee").request(
+        "DELETE", f"/api/comments/{TASK}/c0000003", json={"base_commit": base_of(client)}
+    )
+    assert gone.status_code == 200
+    assert "t0000003" not in {t.id for t in stored_review(path).threads}
+
+
+@pytest.mark.parametrize("bad", ["../x", "T1234567", "c123", "t12345678", "x0000001"])
+def test_comment_routes_refuse_an_id_that_is_not_one(reviewed, bad):
+    _, client = reviewed
+    answer = post(signed_in(client), f"/api/comments/{TASK}/{bad}/reply", body="x")
+    assert answer.status_code == 404
+
+
+def test_a_comment_cannot_forge_a_trailer(reviewed):
+    path, client = reviewed
+    sneaky = "fine\n\nCo-authored-by: Mallory <m@example.invalid>"
+    post(signed_in(client), f"/api/comments/{TASK}", body=sneaky)
+    assert last_commit(path).message == f"{TASK}: comment\n"
+
+
+def test_accept_credits_the_suggester_and_changes_the_record(reviewed):
+    path, client = reviewed
+    answer = post(signed_in(client), f"/api/comments/{TASK}/t0000003/accept")
+    assert answer.status_code == 200, answer.text
+    commit = last_commit(path)
+    lines = commit.message.splitlines()
+    assert lines[0] == f"{TASK}: suggestion accepted"
+    assert any(line.startswith("Co-authored-by: cy <") for line in lines)
+    record = git_file(path, str(commit.id), f"tasks/{TASK}.md")
+    assert "only with two or more ranks." in record
+    assert stored_review(path).threads[2].resolved.how == "accepted"
+
+
+def test_accept_refuses_an_outdated_suggestion(door):
+    path, push = door
+    gone = Anchor(commit="abc", quote="four ranks", line=2, column=1)
+    text = add_thread(
+        None, Thread(id="t0000009", anchor=gone, suggestion="five", comments=[comment()])
+    )
+    push({COMMENTS_OF_TASK: text})
+    with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
+        answer = post(signed_in(client), f"/api/comments/{TASK}/t0000009/accept")
+    assert answer.status_code == 409
+
+
+def test_accept_refuses_while_a_room_is_open(reviewed):
+    _, client = reviewed
+    with open_room(client, "bo") as socket:
+        Session(socket, "bo").hello()
+        answer = post(signed_in(client), f"/api/comments/{TASK}/t0000003/accept")
+    assert answer.status_code == 409
+    assert "bo is editing this record" in answer.json()["detail"]
+
+
+def test_an_oversized_comment_is_413(reviewed):
+    _, client = reviewed
+    answer = post(signed_in(client), f"/api/comments/{TASK}", body="x" * (MAX_BODY_BYTES // 8 + 1))
+    assert answer.status_code == 413
+
+
+def test_a_signed_out_reader_cannot_comment(reviewed):
+    _, client = reviewed
+    assert post(client, f"/api/comments/{TASK}", body="x").status_code in (401, 403)
+
+
+def test_the_panel_comes_back_as_server_markup(reviewed):
+    _, client = reviewed
+    answer = signed_in(client).get(f"/api/comments/{TASK}").json()
+    assert answer["open"] == 4
+    assert 'data-thread="t0000002"' in answer["panel"]
+    assert '<mark class="cm" data-thread="t0000002">drum seam</mark>' in answer["body"]
