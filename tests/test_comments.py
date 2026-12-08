@@ -1,0 +1,209 @@
+"""Review comments: the sidecar file, its operations, anchoring and merging.
+
+See `design/review-comments.md`. The file is `comments/<record id>.yaml`, one
+per record; the anchor is a quote re-found on every read, and a quote that can
+no longer be found makes its thread outdated rather than gone.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+from pydantic import ValidationError
+
+from openproj.comments import (
+    Anchor,
+    Comment,
+    Resolution,
+    Thread,
+    add_reply,
+    add_thread,
+    anchor_for,
+    comments_path,
+    delete_comment,
+    edit_comment,
+    edit_suggestion,
+    locate,
+    located,
+    mint,
+    open_count,
+    parse_comments,
+    resolve,
+    unique_span,
+)
+
+WHEN = datetime(2026, 12, 8, 9, 12, tzinfo=UTC)
+
+HAND_WRITTEN = """\
+threads:
+  # the appetite question, raised at the review
+  - id: t0000001
+    comments:
+      - id: c0000001
+        by: ann
+        at: 2026-12-08T09:12:00Z
+        body: "Is two weeks enough?"
+  - id: t0000002
+    comments:
+      - id: c0000002
+        by: bo
+        at: 2026-12-08T09:13:00Z
+        body: Fine by me.
+"""
+
+
+def comment(id: str = "c1234567", by: str = "ann", body: str = "Looks good.") -> Comment:
+    return Comment(id=id, by=by, at=WHEN, body=body)
+
+
+def thread(id: str = "t1234567", **fields) -> Thread:
+    return Thread(id=id, comments=[comment()], **fields)
+
+
+def test_comments_live_in_one_flat_file_per_record():
+    assert comments_path("pitch-b20000") == "comments/pitch-b20000.yaml"
+
+
+def test_a_file_round_trips_untouched_threads_byte_for_byte():
+    after = add_reply(HAND_WRITTEN, "t0000002", comment("c0000003", "cy", "Agreed."))
+    first_thread = HAND_WRITTEN.split("  - id: t0000002")[0]
+    assert after.startswith(first_thread)
+    replies = parse_comments(after).threads[1].comments
+    assert [c.id for c in replies] == ["c0000002", "c0000003"]
+
+
+def test_a_new_thread_is_written_into_a_file_that_did_not_exist():
+    text = add_thread(None, thread())
+    assert [t.id for t in parse_comments(text).threads] == ["t1234567"]
+
+
+def test_a_multi_line_comment_survives_the_trip():
+    body = "First line.\n\nSecond paragraph, with: a colon and # a hash.\n"
+    text = add_thread(None, Thread(id="t1234567", comments=[comment(body=body)]))
+    assert parse_comments(text).threads[0].comments[0].body == body
+
+
+def test_editing_a_comment_marks_it_edited():
+    text = edit_comment(HAND_WRITTEN, "c0000002", "Fine by me, mostly.", WHEN)
+    edited = parse_comments(text).threads[1].comments[0]
+    assert (edited.body, edited.edited) == ("Fine by me, mostly.", WHEN)
+
+
+def test_deleting_an_opening_comment_deletes_its_thread():
+    text = delete_comment(HAND_WRITTEN, "c0000001")
+    assert [t.id for t in parse_comments(text).threads] == ["t0000002"]
+
+
+def test_deleting_a_reply_keeps_its_thread():
+    text = add_reply(HAND_WRITTEN, "t0000001", comment("c0000009"))
+    text = delete_comment(text, "c0000009")
+    assert [c.id for c in parse_comments(text).threads[0].comments] == ["c0000001"]
+
+
+def test_deleting_the_last_thread_leaves_an_empty_list():
+    text = delete_comment(delete_comment(HAND_WRITTEN, "c0000001"), "c0000002")
+    assert parse_comments(text).threads == []
+
+
+def test_a_suggestion_cannot_be_edited_once_resolved():
+    text = add_thread(None, thread(suggestion="three weeks"))
+    text = resolve(text, "t1234567", Resolution(by="bo", at=WHEN, how="resolved"))
+    with pytest.raises(ValueError):
+        edit_suggestion(text, "t1234567", "four weeks", WHEN)
+
+
+def test_an_unknown_id_is_a_lookup_error():
+    with pytest.raises(LookupError):
+        add_reply(HAND_WRITTEN, "t9999999", comment())
+    with pytest.raises(LookupError):
+        delete_comment(HAND_WRITTEN, "c9999999")
+
+
+def test_minted_ids_have_the_shape_the_routes_accept():
+    assert mint("t")[0] == "t" and len(mint("t")) == 8
+    assert mint("c")[0] == "c" and int(mint("c")[1:], 16) >= 0
+
+
+def test_parse_refuses_a_list_and_a_thread_without_comments():
+    with pytest.raises(ValueError):
+        parse_comments("- just\n- a list\n")
+    with pytest.raises(ValidationError):
+        parse_comments("threads:\n  - id: t1234567\n")
+
+
+# Anchoring. Offsets are Python string indices and never leave Python.
+
+BODY = "The appetite is two weeks of build, then cool-down.\nTwo weeks is tight.\n"
+
+
+def test_an_anchor_records_line_and_column():
+    start = BODY.index("Two weeks")
+    anchor = anchor_for(BODY, start, start + len("Two weeks"), "abc123")
+    assert (anchor.quote, anchor.line, anchor.column) == ("Two weeks", 2, 1)
+    assert anchor.before.endswith("cool-down.\n")
+
+
+def test_locate_finds_a_unique_quote():
+    anchor = anchor_for(BODY, 16, 25, "abc")
+    assert BODY[slice(*locate(anchor, BODY))] == "two weeks"
+
+
+def test_locate_picks_between_repeats_by_context():
+    body = "alpha beta gamma\nzeta beta eta\n"
+    second = body.index("beta", 10)
+    anchor = anchor_for(body, second, second + 4, "abc")
+    edited = "inserted line\n" + body
+    assert locate(anchor, edited)[0] == edited.index("beta", 25)
+
+
+def test_locate_falls_back_to_the_nearest_line():
+    body = "x beta\nx beta\nx beta\n"
+    third = body.rindex("beta")
+    anchor = Anchor(commit="abc", quote="beta", line=3, column=3)
+    assert locate(anchor, body) == (third, third + 4)
+
+
+def test_locate_answers_none_when_the_quote_is_gone():
+    anchor = anchor_for(BODY, 16, 25, "abc")
+    assert locate(anchor, BODY.replace("two weeks", "three weeks")) is None
+
+
+def test_a_quote_beside_an_emoji_round_trips():
+    body = "👍 done — ok"
+    start = body.index("done")
+    anchor = anchor_for(body, start, start + 4, "abc")
+    assert anchor.column == 3
+    assert body[slice(*locate(anchor, body))] == "done"
+
+
+def test_unique_span_names_the_count():
+    assert unique_span(BODY, "two weeks") == (16, 25)
+    assert "not in the record" in unique_span(BODY, "four weeks")
+    assert "2 times" in unique_span("ab ab", "ab")
+
+
+def test_located_orders_whole_open_outdated_resolved():
+    gone = Anchor(commit="abc", quote="nowhere", line=1, column=1)
+    late = anchor_for(BODY, BODY.index("tight"), BODY.index("tight") + 5, "abc")
+    early = anchor_for(BODY, 16, 25, "abc")
+    done = Resolution(by="ann", at=WHEN, how="resolved")
+    text = None
+    for each in (
+        thread("t0000005", resolved=done),
+        thread("t0000004", anchor=gone),
+        thread("t0000003", anchor=late),
+        thread("t0000002", anchor=early),
+        thread("t0000001"),
+    ):
+        text = add_thread(text, each)
+    comments = parse_comments(text)
+    states = [(item.thread.id, item.state) for item in located(comments, BODY)]
+    assert states == [
+        ("t0000001", "whole"),
+        ("t0000002", "open"),
+        ("t0000003", "open"),
+        ("t0000004", "outdated"),
+        ("t0000005", "resolved"),
+    ]
+    assert open_count(comments) == 4
