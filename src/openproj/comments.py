@@ -194,6 +194,11 @@ def _load(text: str | None) -> CommentedMap:
 
 
 def _dump(data: CommentedMap) -> str:
+    if not data["threads"]:
+        # A YAML comment that sat above the last thread stays attached to the
+        # emptied list, and ruamel then writes it between `threads:` and `[]` —
+        # a file it cannot read back. An empty list has nothing to annotate.
+        data["threads"] = CommentedSeq()
     out = StringIO()
     _yaml().dump(data, out)
     text = out.getvalue()
