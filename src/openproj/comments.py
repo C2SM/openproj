@@ -488,6 +488,8 @@ class Located(BaseModel):
     thread: Thread
     state: Literal["open", "outdated", "resolved", "whole"]
     span: tuple[int, int] | None = None
+    # The first and last line of `span`, counted from 0 — what the editor marks.
+    lines: tuple[int, int] | None = None
 
 
 def located(comments: Comments, body: str) -> list[Located]:
@@ -501,9 +503,26 @@ def located(comments: Comments, body: str) -> list[Located]:
         elif (span := locate(thread.anchor, body)) is None:
             outdated.append(Located(thread=thread, state="outdated"))
         else:
-            open_.append(Located(thread=thread, state="open", span=span))
+            rows = (body.count("\n", 0, span[0]), body.count("\n", 0, max(span[1] - 1, span[0])))
+            open_.append(Located(thread=thread, state="open", span=span, lines=rows))
     open_.sort(key=lambda item: item.span)
     return [*whole, *open_, *outdated, *resolved]
+
+
+def accepted_in(thread: Thread, committed: str, body: str) -> bool:
+    """Whether `body` still carries the suggestion that was accepted into it.
+
+    Asked when the text is committed, not when Accept was pressed: an accept
+    undone before the save is a thread that stays open, and nothing has to
+    watch the undo to know it. Counted, because the words may be in the body
+    elsewhere already; a suggestion of nothing is a deletion, so for that one
+    the quote has to be there fewer times instead.
+    """
+    if thread.suggestion is None or thread.anchor is None:
+        return False
+    if thread.suggestion:
+        return body.count(thread.suggestion) > committed.count(thread.suggestion)
+    return body.count(thread.anchor.quote) < committed.count(thread.anchor.quote)
 
 
 def open_count(comments: Comments | None) -> int:

@@ -50,7 +50,7 @@ import socket
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
@@ -85,6 +85,7 @@ from .comments import (
     Comments,
     Resolution,
     Thread,
+    accepted_in,
     add_reply,
     add_thread,
     anchor_for,
@@ -3906,6 +3907,62 @@ def create_app(
         # microseconds in it is noise in every diff of it.
         return datetime.fromtimestamp(int(time.time()), UTC)
 
+    def _not_acceptable(room: coedit.Room, thread_id: object) -> str | None:
+        """Why this thread cannot be accepted into the room's text, or None."""
+        if not isinstance(thread_id, str) or not REVIEW_ID.match(thread_id):
+            return "that is not a thread"
+        held_path = comments_path(room.record_id)
+        text = store.read(room.base, held_path)
+        held, broken = readable([held_path], lambda source: parse_comments(text or ""))
+        if broken:
+            return f"{held_path} does not read, so fix it first: {broken[0].why}"
+        thread = next((one for one in held[0].threads if one.id == thread_id), None)
+        if thread is None:
+            return "that thread is not on this record any more"
+        if thread.resolved is not None or thread.anchor is None or thread.suggestion is None:
+            return "only an open suggestion can be accepted"
+        return None
+
+    def _accepting(
+        record_id: str, base: str, ids: Iterable[str], committed: str, body: str, by: str
+    ) -> tuple[str | None, list[str]]:
+        """The comments file with each accept this text carries resolved, and
+        the suggesters to credit — or `(None, [])` when none lands.
+
+        For a save from the editor, by a room or by PATCH: Accept there put the
+        suggestion into the text, and the thread is resolved by the commit that
+        writes that text and by nothing earlier. Read at `base`, the commit the
+        text is a delta against; a reply that landed since is merged in by the
+        store like any other change to the file. An accept this text no longer
+        carries, or one on a thread that is not an open suggestion any more, is
+        dropped without a word: the save is what was asked for, and it lands.
+        """
+        wanted = [one for one in ids if isinstance(one, str) and REVIEW_ID.match(one)]
+        held_path = comments_path(record_id)
+        text = store.read(base, held_path) if wanted else None
+        if text is None:
+            return None, []
+        held, broken = readable([held_path], lambda source: parse_comments(text))
+        if broken:
+            return None, []
+        threads = {one.id: one for one in held[0].threads}
+        credited: list[str] = []
+        landed = False
+        for thread_id in dict.fromkeys(wanted):
+            thread = threads.get(thread_id)
+            if thread is None or thread.resolved is not None:
+                continue
+            if not accepted_in(thread, committed, body):
+                continue
+            text = resolve(text, thread_id, Resolution(by=by, at=_now(), how="accepted"))
+            landed = True
+            suggester = thread.comments[0].by
+            # Only a login: the name comes out of a file anybody can edit, and a
+            # newline in it would be a trailer this server signs.
+            if suggester != by and LOGIN_PATTERN.match(suggester) and suggester not in credited:
+                credited.append(suggester)
+        return (text if landed else None), credited
+
     @app.post("/api/comments/{record_id}/anchor")
     async def comment_anchor(record_id: str, request: Request) -> JSONResponse:
         writer(request)
@@ -4033,8 +4090,10 @@ def create_app(
         content = _patched(original, {}, body, path)
         try:
             parse_text(content, path)
-        except Exception as error:  # noqa: BLE001 — refuse a write that will not read back
-            raise HTTPException(422, f"that would not read back as a record: {error}") from None
+        except ValueError as error:
+            raise HTTPException(
+                422, f"that would not read back as a record: {why_it_will_not_read(error)}"
+            ) from None
         done = Resolution(by=user.login, at=_now(), how="accepted")
         new = _reworked(resolve, text, thread_id, done)
         said = f"{record_id}: suggestion accepted"
@@ -4173,15 +4232,26 @@ def create_app(
         # — rather than at HEAD, so that the windows this date is judged by are
         # the ones the person typing it was looking at.
         _reject_dates_this_write_cannot_mean(fields, candidate, lambda: _config_at(store, base)[0])
+        message = f"{record_id}: {_named(fields, RECORD_FIELDS) or 'body'}"
+        accepts = payload.get("accepts")
+        resolved, credited = (None, [])
+        if isinstance(accepts, list) and body is not None:
+            stored = parse_text(original, path).body
+            resolved, credited = _accepting(record_id, base, accepts, stored, body, user.login)
+        files = {path: content}
+        if resolved is not None:
+            files[comments_path(record_id)] = resolved
+            message += ", suggestion accepted"
+            if credited:
+                message += "\n\n" + "\n".join(
+                    f"Co-authored-by: {login} <{store.address(login)}>" for login in credited
+                )
         written = await _write_or_refuse(
-            store.write,
-            path=path,
-            content=content,
-            base_commit=base,
-            author=user.login,
-            message=f"{record_id}: {_named(fields, RECORD_FIELDS) or 'body'}",
+            store.write_all, files, base_commit=base, author=user.login, message=message
         )
         if written.commit:
+            if resolved is not None:
+                broadcast({"t": "comments", "record": record_id, "commit": written.commit})
             await announce(written.commit, [record_id])
         return _result(written, base)
 
@@ -5714,6 +5784,17 @@ def create_app(
             _reject_a_parent_this_write_cannot_mean(fields, candidate, index_now()[1].records)
 
             message = f"{room.record_id}: {_named(fields, RECORD_FIELDS) or 'body'}"
+            # Accepts made in the editor land with the text that carries them,
+            # in this commit; read synchronously, like everything else between
+            # the snapshot and `settled`.
+            resolved, credited = _accepting(
+                room.record_id, room.base, room.accepts, room.committed, body, author
+            )
+            files = {room.path: content}
+            if resolved is not None:
+                files[comments_path(room.record_id)] = resolved
+                message += ", suggestion accepted"
+                others = [*others, *(login for login in credited if login not in others)]
             if others:
                 # The trailer git itself reads. `store._commit` puts the author
                 # in the author field, so `git log --format='%an'` is unchanged
@@ -5739,12 +5820,8 @@ def create_app(
             # and buying the thread would mean making the absorb tolerant of text
             # that arrived mid-commit, which is a change to the co-editing
             # invariant rather than to where a call runs.
-            written = store.write(
-                path=room.path,
-                content=content,
-                base_commit=room.base,
-                author=author,
-                message=message,
+            written = store.write_all(
+                files, base_commit=room.base, author=author, message=message
             )
             if written.outcome == "conflict":
                 # Into the room's own box, never into the editing surface: text
@@ -5790,6 +5867,8 @@ def create_app(
                     "update": _b64(update) if update else None,
                 },
             )
+            if resolved is not None:
+                broadcast({"t": "comments", "record": room.record_id, "commit": written.commit})
             await announce(written.commit, [room.record_id])
         except WRITE_FAILURES as error:
             # Everything a write is documented to fail with, said in its own
@@ -6101,6 +6180,16 @@ def create_app(
                         {"t": "who", "people": room.people(), "where": room.where()},
                         skip=connection,
                     )
+                elif kind == "accept":
+                    # A suggestion somebody accepted into the text. Remembered,
+                    # not written: the commit that writes the text resolves the
+                    # thread, if the text it writes still carries it.
+                    thread_id = message.get("thread")
+                    why = _not_acceptable(room, thread_id)
+                    if why:
+                        _to(connection, {"t": "accept-refused", "thread": thread_id, "why": why})
+                        continue
+                    room.accepts.add(thread_id)
                 elif kind == "save":
                     fields = message.get("fields")
                     fields = dict(fields) if isinstance(fields, dict) else {}

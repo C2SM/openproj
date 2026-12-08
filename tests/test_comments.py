@@ -30,6 +30,7 @@ from openproj.comments import (
     Comments,
     Resolution,
     Thread,
+    accepted_in,
     add_reply,
     add_thread,
     anchor_for,
@@ -851,6 +852,108 @@ def test_accept_refuses_while_a_room_is_open(reviewed):
     assert "bo is editing this record" in answer.json()["detail"]
 
 
+
+# Accept from the editor: the suggestion goes into the text, and the commit that
+# writes the text resolves the thread — in a room or through PATCH alike.
+
+ACCEPTED_BODY = TASK_BODY.replace("two ranks", "two or more ranks")
+
+
+def test_an_accept_in_the_room_lands_with_the_text_in_one_commit(reviewed):
+    path, client = reviewed
+    with open_room(client, "bo") as socket:
+        bo = Session(socket, "bo")
+        bo.hello()
+        bo.type(TASK_BODY.index("two ranks") + len("two"), " or more")
+        socket.send_json({"t": "accept", "thread": "t0000003"})
+        bo.save()
+        bo.take("saved")
+    commit = last_commit(path)
+    lines = commit.message.splitlines()
+    assert lines[0] == f"{TASK}: body, suggestion accepted"
+    assert any(line.startswith("Co-authored-by: cy <") for line in lines)
+    assert "two or more ranks" in git_file(path, str(commit.id), f"tasks/{TASK}.md")
+    assert stored_review(path).threads[2].resolved.how == "accepted"
+
+
+def test_an_accept_undone_before_the_commit_leaves_the_thread_open(reviewed):
+    path, client = reviewed
+    at = TASK_BODY.index("two ranks") + len("two")
+    with open_room(client, "bo") as socket:
+        bo = Session(socket, "bo")
+        bo.hello()
+        bo.type(at, " or more")
+        socket.send_json({"t": "accept", "thread": "t0000003"})
+        before = bo.doc.get_state()
+        del bo.text[at : at + len(" or more")]
+        bo.send(bo.doc.get_update(before))
+        bo.type(0, "Note: ")
+        bo.save()
+        bo.take("saved")
+    commit = last_commit(path)
+    assert commit.message.splitlines()[0] == f"{TASK}: body"
+    assert stored_review(path).threads[2].resolved is None
+
+
+def test_an_accept_frame_for_a_resolved_thread_is_refused(reviewed):
+    _, client = reviewed
+    with open_room(client, "bo") as socket:
+        bo = Session(socket, "bo")
+        bo.hello()
+        socket.send_json({"t": "accept", "thread": "t0000005"})
+        refused = bo.take("accept-refused")
+    assert refused["thread"] == "t0000005"
+    assert "open suggestion" in refused["why"]
+
+
+def test_an_accept_through_patch_lands_with_the_save(reviewed):
+    path, client = reviewed
+    answer = signed_in(client).patch(
+        f"/api/record/{TASK}",
+        json={"base_commit": base_of(client), "fields": {}, "body": ACCEPTED_BODY,
+              "accepts": ["t0000003"]},
+    )
+    assert answer.status_code == 200, answer.text
+    commit = last_commit(path)
+    lines = commit.message.splitlines()
+    assert lines[0] == f"{TASK}: body, suggestion accepted"
+    assert any(line.startswith("Co-authored-by: cy <") for line in lines)
+    assert stored_review(path).threads[2].resolved.how == "accepted"
+
+
+def test_a_patch_without_the_suggestion_in_it_leaves_the_thread_open(reviewed):
+    path, client = reviewed
+    answer = signed_in(client).patch(
+        f"/api/record/{TASK}",
+        json={"base_commit": base_of(client), "fields": {}, "body": "Note: " + TASK_BODY,
+              "accepts": ["t0000003"]},
+    )
+    assert answer.status_code == 200, answer.text
+    assert last_commit(path).message.splitlines()[0] == f"{TASK}: body"
+    assert stored_review(path).threads[2].resolved is None
+
+
+def test_accepted_in_counts_rather_than_finds():
+    thread = Thread(
+        id="t0000001",
+        anchor=Anchor(commit="a", quote="two ranks", line=1, column=1),
+        suggestion="ranks",
+        comments=[comment()],
+    )
+    # "ranks" is already in the text once; the accept is there only if there
+    # are more of them than before.
+    assert not accepted_in(thread, "two ranks", "two ranks")
+    assert accepted_in(thread, "two ranks", "two ranks, ranks")
+    deletion = thread.model_copy(update={"suggestion": ""})
+    assert accepted_in(deletion, "a two ranks b", "a  b")
+    assert not accepted_in(deletion, "a two ranks b", "a two ranks b")
+
+
+def test_an_open_thread_carries_its_lines_for_the_editor(reviewed):
+    _, client = reviewed
+    drum = card(page_of(signed_in(client)), "t0000002")
+    assert drum.attrs["data-lines"] == "0 0"
+
 def test_an_oversized_comment_is_413(reviewed):
     _, client = reviewed
     answer = post(signed_in(client), f"/api/comments/{TASK}", body="x" * (MAX_BODY_BYTES // 8 + 1))
@@ -893,7 +996,10 @@ PRESS = """
   return {
     panel: document.getElementById('comments').innerHTML,
     count: document.querySelector('#comments-toggle .cm-n').textContent,
-    said: document.getElementById('announce').textContent,
+    // Where the shell's `announce` writes: the page's own `#state` when it has
+    // one, which the record page does.
+    said: (document.getElementById('state') || document.getElementById('announce'))
+      .textContent,
   };
 })()
 """

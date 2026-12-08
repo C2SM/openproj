@@ -72,7 +72,8 @@ _CARD = """
          data-state="{{ item.state }}" tabindex="-1"
          {%- if thread.suggestion is not none %}
          data-suggestion="{{ thread.suggestion }}"{% endif %}
-         {%- if thread.anchor %} data-quote="{{ thread.anchor.quote }}"{% endif %}>
+         {%- if thread.anchor %} data-quote="{{ thread.anchor.quote }}"{% endif %}
+         {%- if item.lines %} data-lines="{{ item.lines[0] }} {{ item.lines[1] }}"{% endif %}>
   {% if thread.anchor %}
   <blockquote class="cm-quote">
     {% if item.state == "open" -%}
@@ -510,6 +511,10 @@ COMMENTS_STYLE = """
 mark.cm { background: var(--comment-mark); color: inherit; padding: 0;
           border-bottom: 2px solid var(--accent); cursor: pointer; }
 mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The editor's band on a commented line: Ace draws a `fullLine` marker as a div
+   with this class, under the text. */
+.ace_editor .cm-line { position: absolute; background: var(--comment-mark); }
+.cm-pending { margin: .3rem 0 0; color: var(--muted); }
 .comments { font-size: .92rem; }
 .comments h2 { font-size: 1rem; margin: 0 0 .4rem; }
 .cm-how { margin: 0 0 .6rem; }

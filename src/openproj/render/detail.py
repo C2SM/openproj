@@ -2167,6 +2167,61 @@ const TITLED = document.querySelector('.title-field');
 // shared block. Nothing below this line touches `.value` or a selection.
 const SURFACE = bodySurface(BODY);
 attachUploads(SURFACE, document.getElementById('upload'));
+// Review suggestions accepted into this draft and not saved yet. Sent with the
+// next PATCH; in a room the room holds them instead (`COEDIT.accept`). Either
+// way the server resolves a thread only if the text it commits still carries
+// the suggestion, so an accept undone before the save leaves it open.
+const ACCEPTED = new Set();
+window.acceptIntoDraft = card => {
+  const quote = card.dataset.quote, suggestion = card.dataset.suggestion;
+  const thread = card.dataset.thread;
+  const text = SURFACE.text();
+  const at = quote ? text.indexOf(quote) : -1;
+  const note = card.querySelector('.cm-pending') || document.createElement('p');
+  note.className = 'cm-pending';
+  if (at === -1 || text.indexOf(quote, at + 1) !== -1 || suggestion === undefined) {
+    note.textContent = 'The quoted text has changed in your draft, so this cannot go in by itself.';
+    card.append(note);
+    announce(note.textContent);
+    return;
+  }
+  // A person's edit, not the page's: one undo step, and in a room it goes up
+  // the socket like a keystroke, which `apply` would stop.
+  SURFACE.splice(at, at + quote.length, suggestion);
+  if (COEDIT.live()) COEDIT.accept(thread);
+  else ACCEPTED.add(thread);
+  note.textContent = 'Accepted — lands with your next save.';
+  card.append(note);
+  const accept = card.querySelector('.cm-accept');
+  if (accept) accept.disabled = true;
+  announce('Suggestion put into the draft; it lands with your next save');
+};
+addEventListener('openproj:accept-refused', event => {
+  const card = document.getElementById('thread-' + (event.detail || {}).thread);
+  ACCEPTED.delete((event.detail || {}).thread);
+  if (card) {
+    const note = card.querySelector('.cm-pending');
+    if (note) note.textContent = `Not accepted: ${event.detail.why}`;
+  }
+  announce(`Not accepted: ${(event.detail || {}).why}`);
+});
+// The lines each open thread is on, as of the last save, marked in Ace's gutter
+// band. Redrawn whenever the panel is drawn again, which is after every save.
+let reviewMarkers = [];
+function markReviewLines() {
+  const editor = SURFACE.editor;
+  if (!editor || typeof ace === 'undefined') return;
+  const session = editor.session;
+  const Range = ace.require('ace/range').Range;
+  for (const id of reviewMarkers) session.removeMarker(id);
+  reviewMarkers = [];
+  for (const card of document.querySelectorAll('#comments .cm-thread[data-lines]')) {
+    const [first, last] = card.dataset.lines.split(' ').map(Number);
+    reviewMarkers.push(session.addMarker(new Range(first, 0, last, 1), 'cm-line', 'fullLine'));
+  }
+}
+markReviewLines();
+addEventListener('openproj:review', markReviewLines);
 // The bodies the toolbar's Template button offers — `_offered_templates`, one
 // per kind this plan has switched on. Top level and not inside the create
 // form's block below, because the record page offers them too.
@@ -3421,7 +3476,10 @@ async function save() {
   try {
     const response = await fetch(`/api/record/${encodeURIComponent(FORM.dataset.id)}`, {
       method: 'PATCH', headers: {'content-type': 'application/json'},
-      body: JSON.stringify({base_commit: BASE.value, fields, body}),
+      body: JSON.stringify({
+        base_commit: BASE.value, fields, body,
+        ...(ACCEPTED.size && body !== null ? {accepts: [...ACCEPTED]} : {}),
+      }),
     });
     const answer = await answerOf(response);
     const box = document.getElementById('conflict');
@@ -3435,7 +3493,9 @@ async function save() {
     }
     if (!response.ok) { announce(refusal(answer, response.status)); return; }
     committed = answer.commit;
+    ACCEPTED.clear();
     settle(answer, fields, body);
+    if (typeof refreshReview === 'function') refreshReview();
   } catch (error) {
     // The same missing `catch` as the uploader's, and worse, because this is the
     // path everybody walks. `announce('saving…')` above puts a word in the live

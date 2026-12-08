@@ -181,6 +181,11 @@ class Room:
         # nothing is selected
         self.seats: dict[int, tuple[int, int]] = {}
         self.refusal: str | None = None
+        # Review threads whose suggestion somebody accepted into this text since
+        # the last commit. Ids only: the next commit reads each thread at its own
+        # base and resolves it only if the text it writes still carries the
+        # suggestion, so an accept undone before then leaves the thread open.
+        self.accepts: set[str] = set()
         self._quiet_since = time.monotonic()
         self._who: str | None = None
         # Held on the room, or the subscription is collected and the counting
@@ -360,6 +365,7 @@ class Room:
         self.base = commit
         self.committed = body
         self.typed.clear()
+        self.accepts.clear()
         self.refusal = None
 
 

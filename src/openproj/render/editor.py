@@ -1258,7 +1258,8 @@ _COEDIT = Markup(r"""
 const COEDIT = (() => {
   // What every refusal returns: an object that says it is not live, so `save()`
   // above takes the path it took before any of this existed.
-  const asleep = {live: () => false, joined: () => false, save: () => {}, mark: () => null};
+  const asleep = {live: () => false, joined: () => false, save: () => {}, mark: () => null,
+                  accept: () => {}};
   if (typeof YJS === 'undefined' || typeof WebSocket === 'undefined') return asleep;
 
   const doc = new YJS.Doc();
@@ -2118,6 +2119,12 @@ const COEDIT = (() => {
       sent = null;
       return;
     }
+    if (message.t === 'accept-refused') {
+      // About one card, never the room's box: the text is fine, the thread is
+      // not acceptable any more. The panel's script puts it on the card.
+      dispatchEvent(new CustomEvent('openproj:accept-refused', {detail: message}));
+      return;
+    }
     if (message.t === 'refused') {
       // No fold: the store's conflict report is a handful of lines naming the
       // file and each place two edits met, not a document — and every one of
@@ -2330,7 +2337,14 @@ const COEDIT = (() => {
     };
   }
 
-  return {live, joined, mark, save(fields) {
+  return {live, joined, mark, accept(thread) {
+    // A suggestion this tab put into the text. The room remembers it, and its
+    // next commit resolves the thread if the text still carries the words —
+    // so the text goes up first, as `save` sends it, or a commit landing
+    // between the two frames would judge the accept against the text before it.
+    typed();
+    send({t: 'accept', thread});
+  }, save(fields) {
     // Anything typed since the last input event, then one commit over the
     // socket: the fields from this form, the body from the room, one
     // `store.write` against the room's base.
