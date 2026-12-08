@@ -11,6 +11,7 @@ import io
 import math
 import re
 import secrets
+from bisect import bisect_right
 from collections.abc import (
     Callable,
     Collection,
@@ -3000,12 +3001,50 @@ def without_comments(body: str) -> str:
     A comment leaves its line breaks behind, so every block below it keeps the
     source line it is stamped with and the split view's scroll sync stays level.
     """
+    return without_comments_mapped(body)[0]
+
+
+def without_comments_mapped(body: str) -> tuple[str, Callable[[int], int]]:
+    """`without_comments`, and the way back from an offset in it to the body.
+
+    A review comment anchors to the body as it is in the file, while the page is
+    rendered from this stripped copy. Selecting text below a `<!-- … -->` and
+    highlighting it both cross between the two, so the crossing is computed
+    here, in the same pass that strips — a second pass written elsewhere is a
+    second opinion about where the comments were.
+    """
     if "<!--" not in body:
-        return body
-    return "".join(
-        part if part.lstrip("\n").startswith(("```", "~~~")) else _COMMENT.sub(_blanked, part)
-        for part in _FENCED.split(body)
-    )
+        return body, lambda at: at
+    pieces: list[str] = []
+    # (offset in the stripped text, offset in the body) where each run begins.
+    runs: list[tuple[int, int]] = []
+    stripped = raw = 0
+
+    def emit(text: str, came_from: int) -> None:
+        nonlocal stripped
+        runs.append((stripped, came_from))
+        pieces.append(text)
+        stripped += len(text)
+
+    for part in _FENCED.split(body):
+        if part.lstrip("\n").startswith(("```", "~~~")):
+            emit(part, raw)
+        else:
+            done = 0
+            for comment in _COMMENT.finditer(part):
+                emit(part[done : comment.start()], raw + done)
+                emit(_blanked(comment), raw + comment.start())
+                done = comment.end()
+            emit(part[done:], raw + done)
+        raw += len(part)
+    starts = [where for where, _ in runs]
+
+    def to_body(at: int) -> int:
+        run = bisect_right(starts, at) - 1
+        where, came_from = runs[max(run, 0)]
+        return came_from + (at - where)
+
+    return "".join(pieces), to_body
 
 
 def _blanked(comment: re.Match[str]) -> str:

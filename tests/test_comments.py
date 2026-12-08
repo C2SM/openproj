@@ -8,6 +8,7 @@ no longer be found makes its thread outdated rather than gone.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 
 import pygit2
 import pytest
@@ -40,6 +41,9 @@ from openproj.comments import (
     resolve,
     unique_span,
 )
+from openproj.model import Record
+from openproj.render.markdown import _body_html, _markdown, span_for
+from openproj.render.shell import STATIC
 from openproj.store import Store, _verdict
 from openproj.web import create_app
 
@@ -371,3 +375,118 @@ def test_check_warns_about_comments_on_a_missing_record(tmp_path, capsys):
     main(["check", str(tmp_path)])
     out = capsys.readouterr().out
     assert "warning: comments/task-ffffff.yaml: " in out
+
+
+# From a selection in the rendered page to the exact source, and from a source
+# span to a highlight. Python does both, from one walk over the tokens.
+
+
+def selected(body: str, text: str, before: str = "", lines: tuple[int, int] | None = None):
+    first, last = lines or (1, body.count("\n") + 1)
+    answer = span_for(body, first, last, text, before)
+    return answer if isinstance(answer, str) else body[slice(*answer)]
+
+
+def test_a_selection_across_bold_takes_the_bold_with_it():
+    assert selected("foo **bar** baz\n", "foo bar") == "foo **bar**"
+
+
+def test_a_selection_inside_bold_leaves_the_markers():
+    assert selected("foo **bar baz** qux\n", "bar") == "bar"
+
+
+def test_a_selection_of_a_link_takes_the_whole_link():
+    body = "see [the docs](https://example.org/x) now\n"
+    assert selected(body, "the docs") == "[the docs](https://example.org/x)"
+
+
+def test_a_selection_in_a_code_span_takes_the_backticks():
+    assert selected("run `make test` now\n", "make test") == "`make test`"
+
+
+def test_a_selection_inside_a_list_item():
+    body = "- first point\n- second point here\n"
+    assert selected(body, "second point") == "second point"
+
+
+def test_a_selection_inside_a_table_cell():
+    body = "| a | b |\n|---|---|\n| one | two words |\n"
+    assert selected(body, "two words") == "two words"
+
+
+def test_a_selection_across_two_paragraphs():
+    body = "First para ends here.\n\nSecond starts now.\n"
+    assert selected(body, "ends here.\n\nSecond") == "ends here.\n\nSecond"
+
+
+def test_a_selection_below_an_html_comment_maps_to_the_raw_body():
+    body = "<!-- guidance\nfor the shaper -->\nThe real text is here.\n"
+    assert selected(body, "real text") == "real text"
+
+
+def test_a_selection_beside_an_emoji_maps_to_source():
+    body = "👍 done — and **🎉 shipped**\n"
+    assert selected(body, "done") == "done"
+    assert selected(body, "🎉 shipped") == "**🎉 shipped**"
+
+
+def test_the_text_before_tells_repeats_apart():
+    body = "alpha beta. gamma beta.\n"
+    span = span_for(body, 1, 1, "beta", "gamma ")
+    assert span == (body.rindex("beta"), body.rindex("beta") + 4)
+
+
+def test_an_ambiguous_selection_is_refused_with_a_sentence():
+    answer = span_for("beta beta\n", 1, 1, "beta", "")
+    assert isinstance(answer, str) and "select" in answer
+
+
+def test_a_selection_that_is_not_there_is_refused():
+    assert isinstance(span_for("alpha\n", 1, 1, "omega", ""), str)
+
+
+class Nesting(HTMLParser):
+    VOID = {"br", "hr", "img", "input", "meta", "link"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack: list[str] = []
+        self.marks = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "mark":
+            self.marks += 1
+        if tag not in self.VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        assert self.stack and self.stack[-1] == tag, (self.stack, tag)
+        self.stack.pop()
+
+
+def test_a_mark_across_bold_is_split_into_valid_markup():
+    body = "foo **bar baz** qux\n"
+    start = body.index("bar")
+    html = str(_markdown(body, STATIC, marks=[(start - 4, start + 7, "t1234567")]))
+    parser = Nesting()
+    parser.feed(html)
+    assert parser.stack == [] and parser.marks >= 2
+    assert 'data-thread="t1234567"' in html
+
+
+def test_a_mark_below_an_html_comment_lands_on_its_words():
+    body = "<!-- a\nb -->\nThe real text.\n"
+    start = body.index("real")
+    record_html = str(_body_html_of(body, [(start, start + 4, "t1234567")]))
+    assert '<mark class="cm" data-thread="t1234567">real</mark>' in record_html
+
+
+def test_a_mark_that_cannot_be_placed_does_not_break_the_page():
+    body = "```\ncode here\n```\n"
+    html = str(_markdown(body, STATIC, marks=[(4, 8, "t1234567")]))
+    assert "code here" in html
+
+
+def _body_html_of(body: str, marks):
+    record = Record(id="task-c00001", kind="task", title="t", body=body)
+    return _body_html(record, STATIC, marks=marks)

@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable, Sequence
 from functools import lru_cache
 from html import escape
+from typing import NamedTuple
 
 from latex2mathml.converter import convert as _latex_to_mathml
 from markdown_it import MarkdownIt
@@ -25,7 +26,14 @@ from pygments.lexers import get_lexer_by_name
 from pygments.token import Name
 from pygments.util import ClassNotFound
 
-from ..model import ID_PATTERN, Record, closed_without_a_pr, pr_reference, without_comments
+from ..model import (
+    ID_PATTERN,
+    Record,
+    closed_without_a_pr,
+    pr_reference,
+    without_comments,
+    without_comments_mapped,
+)
 from .shell import ROUTES, STATIC, Links
 from .styles import CODE_FORMATTER
 from .tokens import NO_PR_SAID
@@ -872,6 +880,238 @@ def _heading_ids(state: StateCore) -> None:
         found.append({"level": level, "id": identifier, "text": text})
 
 
+# --- review comments: between rendered text and source --------------------------
+#
+# A comment anchors to the body's source; a reviewer selects rendered text, and
+# the page highlights rendered text. Both crossings are made here from one walk
+# over markdown-it's tokens, in Python, so the browser never counts an offset —
+# it counts UTF-16 units, the CRDT counts bytes, and `AGENTS.md` records what
+# mixing those spaces cost twice.
+
+# What the selection gives back when it cannot be matched exactly. Refused rather
+# than anchored somewhere near: a comment on the wrong words is worse than none.
+UNMATCHED = (
+    "That selection can't be matched to the text — select within one paragraph or "
+    "list item, or select a little more so it appears only once."
+)
+
+# Markers that open or close emphasis, strikethrough and code at the edge of an
+# inline run, taken into a selection that starts or ends at that edge.
+_EDGE_MARKS = "*_~`"
+
+
+class Piece(NamedTuple):
+    """A run of rendered text and the source span it came from (in `state.src`).
+
+    `inline` is the index of the inline token it belongs to, so that markup
+    between two pieces is only ever taken from inside one run of prose.
+    """
+
+    text: str
+    start: int
+    end: int
+    inline: int
+
+
+def _line_starts(src: str) -> list[int]:
+    return [0, *(match.end() for match in re.finditer("\n", src)), len(src)]
+
+
+def _pieces(tokens: Sequence[Token], src: str, lines: tuple[int, int] | None = None) -> list[Piece]:
+    """Every rendered text run in these tokens, located in the source.
+
+    Each text and code child of an inline token is found by a forward search
+    from where the last one ended, bounded by the lines its block came from;
+    markdown-it gives lines, not characters, and the children are what the page
+    actually draws. A child that cannot be found ends that run — its words get
+    no highlight and cannot be selected, which is the honest failure. Breaks
+    count as one space; images and maths draw no text a selection can hold.
+    `lines` is 1-based and inclusive, as the page's `data-startline` is.
+    """
+    starts = _line_starts(src)
+
+    def offset(line: int) -> int:
+        return starts[min(line, len(starts) - 1)]
+
+    found: list[Piece] = []
+    cursor = 0
+    block: list[int] | None = None
+    for at, token in enumerate(tokens):
+        if token.map and token.type != "inline":
+            block = token.map
+        span = token.map or block
+        if span is None:
+            continue
+        if lines is not None and (span[1] < lines[0] or span[0] + 1 > lines[1]):
+            continue
+        if token.type in ("fence", "code_block") and token.content:
+            where = src.find(token.content, offset(span[0]), offset(span[1]))
+            if where != -1:
+                found.append(Piece(token.content, where, where + len(token.content), at))
+                cursor = where + len(token.content)
+            continue
+        if token.type != "inline":
+            continue
+        cursor, end = max(cursor, offset(span[0])), offset(span[1])
+        for child in token.children or []:
+            if child.type in ("text", "code_inline") and child.content:
+                where = src.find(child.content, cursor, end)
+                if where == -1:
+                    break
+                found.append(Piece(child.content, where, where + len(child.content), at))
+                cursor = where + len(child.content)
+            elif child.type in ("softbreak", "hardbreak"):
+                found.append(Piece(" ", cursor, cursor, at))
+    return found
+
+
+def _widened(src: str, pieces: list[Piece], first: int, last: int, start: int, end: int):
+    """Take the markup around a selection that begins or ends on a run's edge.
+
+    Selecting the word **bar** should quote `**bar**`, not `bar**` or `**bar`,
+    and selecting a link's text should quote the whole link: a suggestion that
+    replaces half a delimiter breaks the markdown it is applied to. Only markup
+    BETWEEN two pieces of one inline run is taken, plus emphasis and code
+    markers at the run's very edge.
+    """
+    if start == pieces[first].start:
+        before = pieces[first - 1] if first > 0 else None
+        if before is not None and before.inline == pieces[first].inline:
+            start = before.end
+        else:
+            while start > 0 and src[start - 1] in _EDGE_MARKS:
+                start -= 1
+    if end == pieces[last].end:
+        after = pieces[last + 1] if last + 1 < len(pieces) else None
+        if after is not None and after.inline == pieces[last].inline:
+            end = after.start
+        else:
+            while end < len(src) and src[end] in _EDGE_MARKS:
+                end += 1
+    return start, end
+
+
+def _spaced(text: str) -> str:
+    return re.sub(r"\s+", " ", text)
+
+
+def span_for(
+    body: str, first_line: int, last_line: int, selected: str, before: str = ""
+) -> tuple[int, int] | str:
+    """Where in the body a selection made on the rendered page came from.
+
+    `selected` is the selection's text and `before` what the block showed in
+    front of it; whitespace is compared collapsed, since the page and the source
+    break lines differently. Answers a span of the body as the FILE holds it —
+    below any `<!-- … -->` guidance — or `UNMATCHED`.
+    """
+    src, to_body = without_comments_mapped(body)
+    tokens = _MD.parse(src, {"links": STATIC, "assets": {}})
+    pieces = _pieces(tokens, src, (first_line, last_line))
+    # The rendered text, whitespace collapsed, and for each character the piece
+    # and the source offset it came from.
+    text: list[str] = []
+    origin: list[tuple[int, int]] = []
+    last_inline = None
+    for number, piece in enumerate(pieces):
+        if last_inline is not None and piece.inline != last_inline:
+            text.append(" ")
+            origin.append((number, piece.start))
+        last_inline = piece.inline
+        for offset, char in enumerate(piece.text):
+            text.append(char)
+            here = piece.start + offset if piece.end > piece.start else piece.start
+            origin.append((number, here))
+    joined, kept = "", []
+    for char, came in zip(text, origin, strict=True):
+        if char.isspace():
+            if joined.endswith(" ") or not joined:
+                continue
+            char = " "
+        joined += char
+        kept.append(came)
+    wanted = _spaced(selected).strip()
+    context = _spaced(before).lstrip()[-40:]
+    if not wanted:
+        return UNMATCHED
+    hits = [m.start() for m in re.finditer(re.escape(context + wanted), joined)]
+    if len(hits) != 1 and context:
+        hits = [m.start() for m in re.finditer(re.escape(wanted), joined)] if not hits else hits
+    if len(hits) != 1:
+        return UNMATCHED
+    head = hits[0] + (len(context) if joined.startswith(context + wanted, hits[0]) else 0)
+    tail = head + len(wanted) - 1
+    (first, start), (last, final) = kept[head], kept[tail]
+    start, end = _widened(src, pieces, first, last, start, final + 1)
+    return to_body(start), to_body(end - 1) + 1
+
+
+def _comment_marks(state: StateCore) -> None:
+    """Wrap the words each open comment thread is anchored to in `<mark>`.
+
+    `env["marks"]` holds (start, end, thread id) in the BODY's offsets and
+    `env["to_body"]` maps the parsed text back to it. Every text piece a mark
+    covers is wrapped on its own, so a mark across `**bold**` is several marks
+    and the markup stays nested; a code span is wrapped whole. Made as tokens,
+    never by editing finished markup. A mark that cannot be placed is skipped —
+    the thread is still in the panel, and the page still draws.
+    """
+    marks = state.env.get("marks") or ()
+    if not marks:
+        return
+    to_body = state.env.get("to_body") or (lambda at: at)
+    placed: dict[int, list[Piece]] = {}
+    for piece in _pieces(state.tokens, state.src):
+        placed.setdefault(piece.inline, []).append(piece)
+    for at, pieces in placed.items():
+        token = state.tokens[at]
+        if token.type != "inline":
+            continue
+        queue = [piece for piece in pieces if piece.end > piece.start]
+        children: list[Token] = []
+        for child in token.children or []:
+            ours = child.type in ("text", "code_inline") and queue
+            if not ours or child.content != queue[0].text:
+                children.append(child)
+                continue
+            piece = queue.pop(0)
+            children.extend(_marked(child, to_body(piece.start), marks))
+        token.children = children
+
+
+def _mark(thread: str, closing: bool, level: int) -> Token:
+    opening = Markup('<mark class="cm" data-thread="{}">').format(thread)
+    tag = Markup("</mark>") if closing else opening
+    return _inline_token("html_inline", str(tag), level)
+
+
+def _marked(child: Token, start: int, marks: Sequence[tuple[int, int, str]]) -> list[Token]:
+    """One text or code child, split where marks begin and end, marked pieces wrapped."""
+    end = start + len(child.content)
+    covering = [
+        (max(s, start), min(e, end), thread) for s, e, thread in marks if s < end and e > start
+    ]
+    if not covering:
+        return [child]
+    if child.type == "code_inline":
+        thread = covering[0][2]
+        return [_mark(thread, False, child.level), child, _mark(thread, True, child.level)]
+    cuts = sorted({start, end, *(s for s, _, _ in covering), *(e for _, e, _ in covering)})
+    out: list[Token] = []
+    for left, right in zip(cuts, cuts[1:], strict=False):
+        text = child.content[left - start : right - start]
+        if not text:
+            continue
+        thread = next((t for s, e, t in covering if s <= left and right <= e), None)
+        if thread is None:
+            out.append(_inline_token("text", text, child.level))
+        else:
+            out.append(_mark(thread, False, child.level))
+            out.append(_inline_token("text", text, child.level))
+            out.append(_mark(thread, True, child.level))
+    return out
+
+
 # Only a URL that spells its scheme. linkify-it's default also guesses at bare
 # domains, and in a plan about Python code `model.py` is a domain in Paraguay: it
 # was drawn as a link to `http://model.py`. `www.…` is the casualty, and is one
@@ -879,6 +1119,9 @@ def _heading_ids(state: StateCore) -> None:
 # what a person meant is a link nobody asked for.
 _MD.linkify.set({"fuzzy_link": False, "fuzzy_email": False})
 _MD.core.ruler.push("openproj_source_lines", _source_lines)
+# Before the PR and mention rules, which split text tokens of their own: a mark
+# is placed on the text as parsed, and they then work inside it.
+_MD.core.ruler.push("openproj_comment_marks", _comment_marks)
 _MD.core.ruler.push("openproj_pr_refs", _pr_refs)
 _MD.core.ruler.push("openproj_pr_autolinks", _pr_autolinks)
 _MD.core.ruler.push("openproj_mentions", _mentions)
@@ -894,7 +1137,13 @@ _MD.add_render_rule("math_inline_double", _math_double)
 _MD.add_render_rule("math_block", _math_block)
 
 
-def _markdown(text: str, links: Links, assets: dict[str, str] | None = None) -> Markup:
+def _markdown(
+    text: str,
+    links: Links,
+    assets: dict[str, str] | None = None,
+    marks: Sequence[tuple[int, int, str]] = (),
+    to_body: Callable[[int], int] | None = None,
+) -> Markup:
     """A shaping document, rendered, exactly as every view of it renders.
 
     One entry point because the preview has to show what the page will show.
@@ -909,8 +1158,12 @@ def _markdown(text: str, links: Links, assets: dict[str, str] | None = None) -> 
 
     `assets` is asset name to `data:` URI, for the one view that has to carry its
     pictures inside it. See `_image` and `_inlined_assets`.
+
+    `marks` are review-comment highlights, in the offsets of the body `to_body`
+    maps back to; see `_comment_marks`.
     """
-    return Markup(_MD.render(text, {"links": links, "assets": assets or {}}))
+    env = {"links": links, "assets": assets or {}, "marks": marks, "to_body": to_body}
+    return Markup(_MD.render(text, env))
 
 
 def document_html(text: str, links: Links, anchor: str) -> tuple[Markup, tuple[dict, ...]]:
@@ -985,8 +1238,13 @@ def _drop_repeated_title(body: str, title: str) -> str:
     return "\n" * body[: len(body) - len(rest)].count("\n") + rest
 
 
-def _body_html(record: Record, links: Links = STATIC) -> Markup:
-    return _markdown(without_comments(record.body), links)
+def _body_html(
+    record: Record, links: Links = STATIC, marks: Sequence[tuple[int, int, str]] = ()
+) -> Markup:
+    if not marks:
+        return _markdown(without_comments(record.body), links)
+    src, to_body = without_comments_mapped(record.body)
+    return _markdown(src, links, marks=marks, to_body=to_body)
 
 
 def _inlined_assets(bodies: Iterable[str], read: Callable[[str], bytes | None]) -> dict[str, str]:
