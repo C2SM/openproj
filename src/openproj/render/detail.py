@@ -3493,9 +3493,10 @@ async function save() {
     }
     if (!response.ok) { announce(refusal(answer, response.status)); return; }
     committed = answer.commit;
+    // The panel redraws itself on the comments news the save broadcasts when an
+    // accept went with it; nothing to ask for here.
     ACCEPTED.clear();
     settle(answer, fields, body);
-    if (typeof refreshReview === 'function') refreshReview();
   } catch (error) {
     // The same missing `catch` as the uploader's, and worse, because this is the
     // path everybody walks. `announce('saving…')` above puts a word in the live
