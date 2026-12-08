@@ -2535,6 +2535,9 @@ tr.nothing .hint { margin: 0 0 .75rem; }
    phone on its side, which is wider than 40rem and has least room of all. */
 @media {{ phone }} {
   input, select, textarea { font-size: 16px !important; }
+  /* The scheme picker was a select and grew with the rule above, which kept it
+     a target a thumb can hit. It is a button now and does not match it. */
+  .schemepick .rungpick { font-size: 16px; }
   /* The search box is `min-width: 16rem`, which was 256px of 13px text and is
      256px of 16px text — the same box holding a fifth fewer characters, so
      "Search titles, tags, PRs, people" came back from this change clipped at

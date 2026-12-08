@@ -521,7 +521,8 @@ def test_the_promote_control_is_not_offered_where_it_cannot_work(
         (f"/detail/{note_id}", list(PROMOTABLE["note"])),
         (f"/detail/{opened}", list(PROMOTABLE["issue"])),
     ):
-        picker = re.search(r'<select id="into">.*?</select>', client.get(page).text, re.S).group(0)
+        drawn = client.get(page).text
+        picker = re.search(r'<select id="into"[^>]*>.*?</select>', drawn, re.S).group(0)
         assert expected == re.findall(r'value="(\w+)"', picker), page
 
     assert ["pitch", "task", "project"] == list(PROMOTABLE["note"])

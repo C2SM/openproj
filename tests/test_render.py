@@ -416,7 +416,10 @@ def test_a_rendered_file_dresses_its_cells_the_way_the_server_does(rendered: Pat
         assert rule in index, rule
     assert "'The plan could not be loaded.'" in index
     assert '<span class="facetname">Flags' in index
-    assert '<input type="checkbox" value="has_blocker">Has a blocking problem</label>' in index
+    assert (
+        '<input type="checkbox" value="has_blocker" autocomplete="off">Has a blocking problem'
+        "</label>" in index
+    )
 
 
 def test_filter_state_lives_in_query_parameters(rendered: Path):
@@ -2839,7 +2842,8 @@ def test_the_people_page_draws_the_control_bar_the_plan_draws(rendered: Path):
     people, index = read(rendered, "people.html"), read(rendered, "table.html")
     shape = (
         r'<div id="controls">\s*<div class="searching">\s*'
-        r'<input id="q" type="search" aria-label="([^"]+)" placeholder="\1"\s*data-keys="search">'
+        r'<input id="q" type="search" aria-label="([^"]+)" placeholder="\1"\s*data-keys="search"'
+        r' autocomplete="off">'
     )
 
     for name, page in (("people", people), ("index", index)):
