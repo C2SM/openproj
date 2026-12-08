@@ -1475,3 +1475,92 @@ def test_the_app_refuses_github_auth_without_an_org(tmp_path: Path):
 
     with pytest.raises(ValueError, match="org"):
         create_app(tmp_path, auth="github", secret="s" * 40, client_id="a", client_secret="b")
+
+
+# --------------------------------------------------------------------------- #
+# `openproj comment` and `openproj comments`
+# --------------------------------------------------------------------------- #
+
+COMMENTED = "issue"
+
+
+def commented(plan: Path) -> str:
+    """One issue in the plan, whose body the comment tests quote from."""
+    assert main(["new", COMMENTED, str(plan), "--title", "Two extrapolations",
+                 "--json"]) == 0
+    record = next(plan.rglob("issue-*.md"))
+    return record.name.split("--")[0].removesuffix(".md")
+
+
+def test_comment_writes_a_thread_check_then_accepts(plan: Path, monkeypatch, capsys):
+    record_id = commented(plan)
+    capsys.readouterr()
+    monkeypatch.setenv("OPENPROJ_AS", "ann")
+    assert main(["comment", record_id, str(plan), "Which extrapolation is the second?"]) == 0
+    assert main(["comment", record_id, str(plan), "--json", "Worth a pitch."]) == 0
+    made = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert made["path"] == f"comments/{record_id}.yaml"
+    assert main(["comment", record_id, str(plan), "--reply", made["id"], "Agreed."]) == 0
+    assert main(["comment", record_id, str(plan), "--resolve", made["id"]]) == 0
+    assert main(["check", str(plan)]) == 0
+
+    assert main(["comments", record_id, str(plan), "--json"]) == 0
+    threads = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert [thread["state"] for thread in threads] == ["whole", "resolved"]
+    assert [one["by"] for one in threads[1]["comments"]] == ["ann", "ann"]
+
+
+def test_comment_on_words_anchors_and_suggests(plan: Path, monkeypatch, capsys):
+    record_id = commented(plan)
+    body = next(plan.rglob("issue-*.md")).read_text(encoding="utf-8").split("---\n", 2)[2]
+    quote = next(line for line in body.splitlines() if line.strip() and body.count(line) == 1)
+    monkeypatch.setenv("OPENPROJ_AS", "ann")
+    assert main(["comment", record_id, str(plan), "--on", quote, "--suggest", "Shorter."]) == 0
+    capsys.readouterr()
+    assert main(["comments", record_id, str(plan), "--json"]) == 0
+    [thread] = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert thread["state"] == "open"
+    assert thread["quote"] == quote and thread["suggestion"] == "Shorter."
+
+
+def test_comment_on_an_ambiguous_quote_says_how_to_fix_it(plan: Path, monkeypatch, capsys):
+    record_id = commented(plan)
+    capsys.readouterr()
+    monkeypatch.setenv("OPENPROJ_AS", "ann")
+    assert main(["comment", record_id, str(plan), "--on", "the", "Hm."]) == 2
+    said = capsys.readouterr().out
+    assert "quote more of it so it appears once" in said
+    assert not (plan / "comments").exists()
+
+
+def test_comment_without_an_identity_refuses(plan: Path, monkeypatch, capsys):
+    record_id = commented(plan)
+    capsys.readouterr()
+    monkeypatch.delenv("OPENPROJ_AS", raising=False)
+    assert main(["comment", record_id, str(plan), "Hello"]) == 2
+    assert capsys.readouterr().out.strip() == (
+        "nothing says who is commenting. Pass --as with your login in the plan, "
+        "or set OPENPROJ_AS."
+    )
+    assert not (plan / "comments").exists()
+
+
+def test_comments_lists_the_threads(plan: Path, capsys):
+    record_id = commented(plan)
+    assert main(["comment", record_id, str(plan), "--as", "bo", "Looks right."]) == 0
+    capsys.readouterr()
+    assert main(["comments", record_id, str(plan)]) == 0
+    listed = capsys.readouterr().out
+    assert "whole" in listed and "bo" in listed and "Looks right." in listed
+
+
+def test_comment_commit_is_one_commit_of_the_comments_file(plan: Path, monkeypatch):
+    repo = pygit2.init_repository(str(plan), initial_head="main")
+    repo.config["user.name"] = "Ann"
+    repo.config["user.email"] = "ann@example.invalid"
+    record_id = commented(plan)
+    monkeypatch.setenv("OPENPROJ_AS", "ann")
+    assert main(["comment", record_id, str(plan), "--commit", "Hello"]) == 0
+    head = repo.get(repo.head.target)
+    assert head.message.strip() == f"{record_id}: comment"
+    assert [entry.name for entry in head.tree["comments"]] == [f"{record_id}.yaml"]

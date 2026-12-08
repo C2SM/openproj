@@ -1,0 +1,16 @@
+threads:
+  - id: t0a10001
+    anchor:
+      commit: '0000000000000000000000000000000000000000'
+      quote: |-
+        keeps it green whatever it
+        measures
+      before: 'OMPARE_PRINT_INSTEAD_OF_FAIL=1` '
+      after: ': needed while measuring, since '
+      line: 8
+      column: 73
+    comments:
+      - id: c0a10001
+        by: nightjarelli
+        at: '2026-11-26T10:00:00Z'
+        body: Turn it off in the same PR that makes the job meaningful, or it never goes.

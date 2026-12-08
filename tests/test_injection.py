@@ -185,6 +185,26 @@ def corpus(text: str) -> dict[str, str]:
             f"status: '{quoted}'\nwritten_by: '{quoted}'\nwritten_on: 2026-08-11\n"
             f"tags: ['{quoted}']\nbecame: ['{text_yaml(pitch_id)}']\n---\n{body}"
         ),
+        # Review comments on the pitch: the payload in every field a person
+        # writes — the comments, the quoted words and the text around them, the
+        # suggestion, and who said it — on a thread anchored to the payload in
+        # the body, and on one about the whole record.
+        f"comments/{pitch_id}.yaml": (
+            "threads:\n"
+            "- id: t0000001\n"
+            "  anchor:\n"
+            f"    commit: '{quoted}'\n    quote: '{quoted}'\n"
+            f"    before: '{quoted}'\n    after: '{quoted}'\n"
+            "    line: 1\n    column: 34\n"
+            f"  suggestion: '{quoted}'\n"
+            "  comments:\n"
+            f"  - id: c0000001\n    by: '{quoted}'\n    at: '2026-08-12T10:00:00Z'\n"
+            f"    body: '{quoted}'\n"
+            "- id: t0000002\n"
+            "  comments:\n"
+            f"  - id: c0000002\n    by: '{quoted}'\n    at: '2026-08-12T11:00:00Z'\n"
+            f"    body: '{quoted}'\n"
+        ),
         "cycles/41.md": (
             f"---\ncycle: 41\nstarts_on: 2026-08-17\nbuild_weeks: 4\ncooldown_weeks: 2\n"
             f"availability:\n  '{quoted}': 0.5\n---\n"
