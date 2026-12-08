@@ -9,8 +9,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pygit2
 import pytest
 from pydantic import ValidationError
+from test_store import commit_directly
 
 from openproj.comments import (
     Anchor,
@@ -26,12 +28,14 @@ from openproj.comments import (
     edit_suggestion,
     locate,
     located,
+    merge_comments,
     mint,
     open_count,
     parse_comments,
     resolve,
     unique_span,
 )
+from openproj.store import Store, _verdict
 
 WHEN = datetime(2026, 12, 8, 9, 12, tzinfo=UTC)
 
@@ -207,3 +211,88 @@ def test_located_orders_whole_open_outdated_resolved():
         ("t0000005", "resolved"),
     ]
     assert open_count(comments) == 4
+
+
+# The store merges a comments file by thread. Its record merge would line-merge
+# the YAML and wrap it in `---` frontmatter delimiters — a clean merge,
+# committed, that nothing can read back.
+
+PLAN_COMMENTS = "comments/task-c00001.yaml"
+
+
+@pytest.fixture
+def plan_store(tmp_path):
+    path = tmp_path / "plan.git"
+    pygit2.init_repository(str(path), bare=True, initial_head="main")
+    commit_directly(path, {PLAN_COMMENTS: HAND_WRITTEN}, "seed")
+    store = Store(path)
+    yield store
+    store.close()
+
+
+def test_two_new_threads_from_two_writers_both_survive(plan_store):
+    base = plan_store.head()
+    first = plan_store.write(
+        PLAN_COMMENTS, add_thread(HAND_WRITTEN, thread("t000000a")), base, "ann", "c: comment"
+    )
+    second = plan_store.write(
+        PLAN_COMMENTS, add_thread(HAND_WRITTEN, thread("t000000b")), base, "bo", "c: comment"
+    )
+    assert first.outcome == "committed" and second.outcome == "merged"
+    stored = parse_comments(plan_store.read(plan_store.head(), PLAN_COMMENTS))
+    assert [t.id for t in stored.threads] == ["t0000001", "t0000002", "t000000a", "t000000b"]
+
+
+def test_a_resolve_and_a_reply_on_one_thread_both_survive(plan_store):
+    base = plan_store.head()
+    done = Resolution(by="ann", at=WHEN, how="resolved")
+    plan_store.write(PLAN_COMMENTS, resolve(HAND_WRITTEN, "t0000001", done), base, "ann", "c")
+    answer = plan_store.write(
+        PLAN_COMMENTS, add_reply(HAND_WRITTEN, "t0000001", comment("c000000f")), base, "bo", "c"
+    )
+    assert answer.outcome == "merged"
+    merged = parse_comments(plan_store.read(plan_store.head(), PLAN_COMMENTS)).threads[0]
+    assert merged.resolved == done
+    assert [c.id for c in merged.comments] == ["c0000001", "c000000f"]
+
+
+def test_two_edits_of_one_comment_refuse(plan_store):
+    base = plan_store.head()
+    edited = edit_comment(HAND_WRITTEN, "c0000002", "A", WHEN)
+    plan_store.write(PLAN_COMMENTS, edited, base, "a", "c")
+    answer = plan_store.write(
+        PLAN_COMMENTS, edit_comment(HAND_WRITTEN, "c0000002", "B", WHEN), base, "b", "c"
+    )
+    assert answer.outcome == "conflict"
+    assert "t0000002" in answer.conflict
+
+
+def test_a_delete_and_an_edit_of_one_comment_refuse():
+    edited = edit_comment(HAND_WRITTEN, "c0000002", "changed", WHEN)
+    deleted = delete_comment(HAND_WRITTEN, "c0000002")
+    text, problem = merge_comments(HAND_WRITTEN, deleted, edited)
+    assert text is None and "t0000002" in problem
+
+
+def test_the_replay_merges_comments_the_way_a_write_does():
+    mine = add_thread(HAND_WRITTEN, thread("t000000a"))
+    theirs = add_reply(HAND_WRITTEN, "t0000002", comment("c000000e"))
+    assert _verdict(PLAN_COMMENTS, HAND_WRITTEN, mine, theirs) == merge_comments(
+        HAND_WRITTEN, mine, theirs
+    )
+
+
+def test_two_writers_creating_the_file_both_survive():
+    mine = add_thread(None, thread("t000000a"))
+    theirs = add_thread(None, thread("t000000b"))
+    text, problem = _verdict(PLAN_COMMENTS, None, mine, theirs)
+    assert problem is None
+    assert [t.id for t in parse_comments(text).threads] == ["t000000b", "t000000a"]
+
+
+def test_a_record_file_still_merges_as_before():
+    base = "---\ntitle: a\nstatus: ready\n---\nbody\n"
+    mine = "---\ntitle: b\nstatus: ready\n---\nbody\n"
+    theirs = "---\ntitle: a\nstatus: done\n---\nbody\n"
+    text, problem = _verdict("tasks/task-c00001.md", base, mine, theirs)
+    assert problem is None and "title: b" in text and "status: done" in text

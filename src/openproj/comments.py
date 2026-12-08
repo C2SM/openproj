@@ -276,6 +276,103 @@ def delete_comment(text: str | None, comment_id: str) -> str:
     return _dump(data)
 
 
+# --- merging ------------------------------------------------------------------
+
+
+def _models(text: str) -> dict[str, Thread]:
+    return {thread.id: thread for thread in parse_comments(text).threads}
+
+
+def merge_comments(base: str, mine: str, theirs: str) -> tuple[str | None, str | None]:
+    """Three-way merge of one comments file: (merged_text, conflict_sentence).
+
+    The store's record merge would line-merge this file and wrap it in `---`
+    delimiters — a clean merge that ruamel then refuses to load, committed with
+    a real sha. So `store._merge` sends `comments/` here, and the deferred-push
+    replay gets the same answer because it goes through the same `_verdict`.
+
+    Adding a comment never depends on what else was added, so what this side
+    did since `base` is replayed onto `theirs`: threads and comments added,
+    resolutions and suggestions set, comments edited or deleted. Two sides
+    changing the same field differently, or one deleting what the other
+    changed, is the only refusal, and it names the thread.
+    """
+    try:
+        was, now, stored = _models(base), _models(mine), _models(theirs)
+    except Exception as error:  # noqa: BLE001 — any unreadable side is a refusal, not a merge
+        return None, f"a comments file did not read ({error}); nothing was merged"
+    data = _load(theirs)
+
+    def clash(thread_id: str) -> tuple[None, str]:
+        return None, f"somebody changed thread {thread_id} before you, in the same place"
+
+    for thread_id, thread in now.items():
+        if thread_id not in was:
+            if thread_id in stored:
+                return clash(thread_id)
+            data["threads"].append(_thread_map(thread))
+            continue
+        before = was[thread_id]
+        if thread == before:
+            continue
+        if thread_id not in stored:
+            return clash(thread_id)
+        held = _thread_in(data, thread_id)
+        there = stored[thread_id]
+        if thread.suggestion != before.suggestion:
+            if there.suggestion not in (before.suggestion, thread.suggestion):
+                return clash(thread_id)
+            held["suggestion"] = _text_value(thread.suggestion or "")
+        if thread.resolved != before.resolved:
+            if there.resolved not in (before.resolved, thread.resolved):
+                return clash(thread_id)
+            if thread.resolved is None:
+                held.pop("resolved", None)
+            elif "resolved" in held:
+                held["resolved"] = _resolution_map(thread.resolved)
+            else:
+                at = list(held).index("comments")
+                held.insert(at, "resolved", _resolution_map(thread.resolved))
+        if _merge_replies(held, before, thread, there) is False:
+            return clash(thread_id)
+
+    for thread_id, before in was.items():
+        if thread_id in now or thread_id not in stored:
+            continue
+        if stored[thread_id] != before:
+            return clash(thread_id)
+        data["threads"].remove(_thread_in(data, thread_id))
+    return _dump(data), None
+
+
+def _merge_replies(held: CommentedMap, before: Thread, mine: Thread, there: Thread) -> bool:
+    """Replay one thread's comment changes onto `held`; False on a clash."""
+    was = {comment.id: comment for comment in before.comments}
+    now = {comment.id: comment for comment in mine.comments}
+    stored = {comment.id: comment for comment in there.comments}
+    seq = held["comments"]
+
+    def index_of(comment_id: str) -> int:
+        return next(at for at, item in enumerate(seq) if item.get("id") == comment_id)
+
+    for comment_id, comment in now.items():
+        if comment_id not in was:
+            if comment_id in stored:
+                return False
+            seq.append(_comment_map(comment))
+        elif comment != was[comment_id]:
+            if comment_id not in stored or stored[comment_id] not in (was[comment_id], comment):
+                return False
+            seq[index_of(comment_id)] = _comment_map(comment)
+    for comment_id, comment in was.items():
+        if comment_id in now or comment_id not in stored:
+            continue
+        if stored[comment_id] != comment:
+            return False
+        del seq[index_of(comment_id)]
+    return True
+
+
 # --- anchoring ----------------------------------------------------------------
 
 
