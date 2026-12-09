@@ -218,7 +218,29 @@ async function refreshReview() {
     const response = await fetch(`/api/comments/${encodeURIComponent(RECORD)}`);
     if (!response.ok) return;
     const answer = await response.json();
+    // Whatever is being written in the panel survives the swap: the news that
+    // triggers this is somebody else's comment, and taking a reader's half-typed
+    // reply away for it would lose the reply without a word.
+    const drafts = [...REVIEW.querySelectorAll('.cm-draft')]
+      .filter(form => !form.dataset.sent)
+      .map(form => ({
+        form,
+        comment: form.closest('.cm-comment')?.dataset.comment,
+        thread: form.closest('.cm-thread')?.dataset.thread,
+      }));
+    const whole = document.getElementById('cm-whole');
+    const kept = whole ? whole.value : '';
+    const focused = document.activeElement;
     REVIEW.innerHTML = answer.panel;
+    for (const {form, comment, thread} of drafts) {
+      const home = (comment && REVIEW.querySelector(`[data-comment="${comment}"]`))
+        || (thread && REVIEW.querySelector(`.cm-thread[data-thread="${thread}"]`));
+      if (home) home.append(form);
+      else REVIEW.insertBefore(form, REVIEW.querySelector('h2').nextSibling);
+    }
+    const again = document.getElementById('cm-whole');
+    if (again && kept) again.value = kept;
+    if (focused && focused.isConnected && focused.focus) focused.focus();
     REVIEW.dataset.open = String(answer.open);
     reading().innerHTML = answer.body;
     TOGGLE.querySelector('.cm-n').textContent = String(answer.open);
@@ -290,7 +312,14 @@ function draftForm(label, value, submitWords, onSubmit, extra) {
   form.onsubmit = async event => {
     event.preventDefault();
     go.disabled = true;
-    if (!(await onSubmit(box.value, form))) go.disabled = false;
+    // Sent: the refresh its own write sets off must not carry it across.
+    form.dataset.sent = '1';
+    if (await onSubmit(box.value, form)) {
+      form.remove();
+    } else {
+      delete form.dataset.sent;
+      go.disabled = false;
+    }
   };
   form.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.stopPropagation(); form.remove(); }
@@ -322,7 +351,8 @@ function selectionInDocument() {
   before.setEnd(range.startContainer, range.startOffset);
   return {
     selected: selection.toString(),
-    before: before.toString().slice(-64),
+    // By code points: a UTF-16 slice can start on the second half of an emoji.
+    before: Array.from(before.toString()).slice(-64).join(''),
     startline: Number(first.dataset.startline),
     endline: Number(last.dataset.endline || last.dataset.startline),
     rect: range.getBoundingClientRect(),
@@ -354,7 +384,8 @@ async function begin(kind, picked) {
     return;
   }
   showReview(true);
-  REVIEW.querySelectorAll('.cm-draft').forEach(old => old.remove());
+  // Only an earlier new thread: a reply being written elsewhere is kept.
+  REVIEW.querySelectorAll('.cm-draft.cm-opening').forEach(old => old.remove());
   const quote = document.createElement('blockquote');
   quote.className = 'cm-quote';
   quote.textContent = anchor.quote;
@@ -381,6 +412,7 @@ async function begin(kind, picked) {
     }, kind === 'suggest' ? 'Suggestion added' : 'Comment added'),
     extra,
   );
+  form.classList.add('cm-opening');
   const heading = REVIEW.querySelector('h2');
   REVIEW.insertBefore(form, heading.nextSibling);
   (suggestion || box).focus();
@@ -485,8 +517,13 @@ ARTICLE.addEventListener('click', async event => {
 
 async function commentOnTheWhole(group) {
   const box = group.querySelector('textarea');
-  if (!box.value.trim()) { announce('Write the comment first.'); return; }
-  if (await wrote('', {body: box.value}, 'Comment added')) box.value = '';
+  const text = box.value;
+  if (!text.trim()) { announce('Write the comment first.'); return; }
+  // Emptied first, so the refresh this write sets off does not carry it back.
+  box.value = '';
+  if (!(await wrote('', {body: text}, 'Comment added'))) {
+    document.getElementById('cm-whole').value = text;
+  }
 }
 ARTICLE.addEventListener('click', event => {
   const go = event.target.closest('.cm-whole-go');

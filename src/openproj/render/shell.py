@@ -6766,6 +6766,12 @@ addEventListener('openproj:me', event => {
   // A palette or a polarity change is a re-render, because every colour above was
   // read off the root element when the drawing was built.
   addEventListener('themechange', draw);
+  // The comments panel swaps the reading view for one with new highlights in
+  // it, and what it swaps in is diagram source again.
+  addEventListener('openproj:review', () => {
+    for (const block of BLOCKS()) if (!block.dataset.src) block.dataset.src = block.textContent;
+    draw();
+  });
 })();
 </script>
 {% endif %}

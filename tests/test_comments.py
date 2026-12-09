@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pygit2
 import pytest
@@ -38,6 +39,7 @@ from openproj.comments import (
     delete_comment,
     edit_comment,
     edit_suggestion,
+    fits,
     locate,
     located,
     merge_comments,
@@ -48,7 +50,7 @@ from openproj.comments import (
     unique_span,
 )
 from openproj.model import MAX_BODY_BYTES, Record
-from openproj.render.markdown import _body_html, _markdown, span_for
+from openproj.render.markdown import UNMATCHED, _body_html, _markdown, span_for
 from openproj.render.shell import STATIC
 from openproj.store import Store, _verdict
 from openproj.web import create_app
@@ -933,20 +935,22 @@ def test_a_patch_without_the_suggestion_in_it_leaves_the_thread_open(reviewed):
     assert stored_review(path).threads[2].resolved is None
 
 
-def test_accepted_in_counts_rather_than_finds():
+def test_accepted_in_judges_by_position():
+    committed = "Only with two ranks of the run.\n"
     thread = Thread(
         id="t0000001",
-        anchor=Anchor(commit="a", quote="two ranks", line=1, column=1),
+        anchor=anchor_for(committed, committed.index("two ranks"), committed.index(" of"), "a"),
         suggestion="ranks",
         comments=[comment()],
     )
-    # "ranks" is already in the text once; the accept is there only if there
-    # are more of them than before.
-    assert not accepted_in(thread, "two ranks", "two ranks")
-    assert accepted_in(thread, "two ranks", "two ranks, ranks")
+    # A suggestion that is part of its own quote: counting it saw no change.
+    assert accepted_in(thread, committed, committed.replace("two ranks", "ranks"))
+    assert not accepted_in(thread, committed, committed)
+    # The words somewhere else are not the suggestion where the quote was.
+    assert not accepted_in(thread, committed, committed + "ranks\n")
     deletion = thread.model_copy(update={"suggestion": ""})
-    assert accepted_in(deletion, "a two ranks b", "a  b")
-    assert not accepted_in(deletion, "a two ranks b", "a two ranks b")
+    assert accepted_in(deletion, committed, committed.replace("two ranks", ""))
+    assert not accepted_in(deletion, committed, committed)
 
 
 def test_an_open_thread_carries_its_lines_for_the_editor(reviewed):
@@ -1297,3 +1301,231 @@ def test_selecting_text_offers_comment_and_suggest(reviewed, tmp_path):
     assert got["chooser"], "selecting words drew no chooser"
     assert got["words"] == ["Comment", "Suggest a change"]
     assert got["visible"] and got["focused"], got
+
+
+
+# What the final review found, each one through the door it was found at.
+
+
+def two_sides(*threads: Thread) -> str:
+    text = None
+    for one in threads:
+        text = add_thread(text, one)
+    return text
+
+
+def test_a_merge_takes_the_same_thread_on_both_sides_as_agreement():
+    base = two_sides(thread("t0000001"))
+    both = two_sides(thread("t0000001"), thread("t0000002"))
+    merged, problem = merge_comments(base, both, both)
+    assert problem is None
+    assert [one.id for one in parse_comments(merged).threads] == ["t0000001", "t0000002"]
+
+
+def test_a_merge_takes_a_resolve_on_both_sides_as_agreement():
+    base = two_sides(thread("t0000001"))
+    mine = resolve(base, "t0000001", Resolution(by="ann", at=WHEN, how="accepted"))
+    theirs = resolve(base, "t0000001", Resolution(by="bo", at=WHEN, how="resolved"))
+    merged, problem = merge_comments(base, mine, theirs)
+    assert problem is None
+    assert parse_comments(merged).threads[0].resolved.by == "bo"
+
+
+def test_a_merge_drops_a_resolve_of_a_thread_deleted_there():
+    base = two_sides(
+        Thread(id="t0000001", comments=[comment("c0000001")]),
+        Thread(id="t0000002", comments=[comment("c0000002")]),
+    )
+    mine = resolve(base, "t0000001", Resolution(by="ann", at=WHEN, how="accepted"))
+    theirs = delete_comment(base, "c0000001")
+    merged, problem = merge_comments(base, mine, theirs)
+    assert problem is None
+    assert [one.id for one in parse_comments(merged).threads] == ["t0000002"]
+
+
+def test_a_save_carrying_an_accept_lands_when_somebody_resolved_the_thread_first(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    base = base_of(client)
+    assert post(client, f"/api/comments/{TASK}/t0000003/resolve").status_code == 200
+    answer = client.patch(
+        f"/api/record/{TASK}",
+        json={"base_commit": base, "fields": {}, "body": ACCEPTED_BODY,
+              "accepts": ["t0000003"]},
+    )
+    assert answer.status_code == 200, answer.text
+    commit = last_commit(path)
+    assert commit.message.splitlines()[0] == f"{TASK}: body"
+    assert "two or more ranks" in git_file(path, str(commit.id), f"tasks/{TASK}.md")
+    assert stored_review(path).threads[2].resolved.how == "resolved"
+
+
+def test_a_room_carrying_an_accept_commits_when_somebody_resolved_the_thread_first(reviewed):
+    path, client = reviewed
+    with open_room(client, "bo") as socket:
+        bo = Session(socket, "bo")
+        bo.hello()
+        bo.type(TASK_BODY.index("two ranks") + len("two"), " or more")
+        socket.send_json({"t": "accept", "thread": "t0000003"})
+        assert post(signed_in(client), f"/api/comments/{TASK}/t0000003/resolve").status_code == 200
+        bo.save()
+        bo.take("saved")
+    commit = last_commit(path)
+    assert commit.message.splitlines()[0] == f"{TASK}: body"
+    assert "two or more ranks" in git_file(path, str(commit.id), f"tasks/{TASK}.md")
+
+
+def suggest_on_tapdeck(client: TestClient) -> None:
+    anchor = post(
+        client, f"/api/comments/{TASK}/anchor", selected="tapdeck reference",
+        before="It is not visible in the ", startline=1, endline=1,
+    ).json()
+    made = post(client, f"/api/comments/{TASK}", body="Which?", anchor=anchor,
+                suggestion="tapdeck v2 reference")
+    assert made.status_code == 200, made.text
+
+
+def newest_thread(path) -> Thread:
+    return stored_review(path).threads[-1]
+
+
+def test_a_suggestion_made_after_the_editor_opened_is_accepted_with_the_save(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    base = base_of(client)
+    suggest_on_tapdeck(client)
+    made = newest_thread(path)
+    answer = client.patch(
+        f"/api/record/{TASK}",
+        json={"base_commit": base, "fields": {},
+              "body": TASK_BODY.replace("tapdeck reference", "tapdeck v2 reference"),
+              "accepts": [made.id]},
+    )
+    assert answer.status_code == 200, answer.text
+    assert last_commit(path).message.splitlines()[0] == f"{TASK}: body, suggestion accepted"
+    assert newest_thread(path).resolved.how == "accepted"
+
+
+def test_a_room_accepts_a_suggestion_made_after_it_opened(reviewed):
+    path, client = reviewed
+    with open_room(client, "bo") as socket:
+        bo = Session(socket, "bo")
+        bo.hello()
+        suggest_on_tapdeck(signed_in(client))
+        made = newest_thread(path)
+        at = TASK_BODY.index("tapdeck") + len("tapdeck")
+        bo.type(at, " v2")
+        socket.send_json({"t": "accept", "thread": made.id})
+        bo.save()
+        bo.take("saved")
+    assert last_commit(path).message.splitlines()[0] == f"{TASK}: body, suggestion accepted"
+    assert newest_thread(path).resolved.how == "accepted"
+
+
+def test_a_shortening_suggestion_accepted_with_a_save_resolves_its_thread(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    edited = post(client, f"/api/comments/{TASK}/t0000003/edit", suggestion="ranks")
+    assert edited.status_code == 200, edited.text
+    answer = client.patch(
+        f"/api/record/{TASK}",
+        json={"base_commit": base_of(client), "fields": {},
+              "body": TASK_BODY.replace("two ranks", "ranks"), "accepts": ["t0000003"]},
+    )
+    assert answer.status_code == 200, answer.text
+    assert stored_review(path).threads[2].resolved.how == "accepted"
+
+
+def test_accepting_from_the_read_view_refuses_when_only_another_copy_is_left(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    twice = "Item: TBD here.\nOther: TBD there.\n"
+    put = client.patch(f"/api/record/{TASK}",
+                       json={"base_commit": base_of(client), "fields": {}, "body": twice})
+    assert put.status_code == 200, put.text
+    anchor = post(client, f"/api/comments/{TASK}/anchor", selected="TBD",
+                  before="Item: ", startline=1, endline=2).json()
+    assert anchor["line"] == 1, anchor
+    made = post(client, f"/api/comments/{TASK}", body="Say it.", anchor=anchor,
+                suggestion="done")
+    assert made.status_code == 200, made.text
+    filled = client.patch(
+        f"/api/record/{TASK}",
+        json={"base_commit": base_of(client), "fields": {},
+              "body": twice.replace("Item: TBD", "Item: written")},
+    )
+    assert filled.status_code == 200, filled.text
+    answer = post(client, f"/api/comments/{TASK}/{newest_thread(path).id}/accept")
+    assert answer.status_code == 409, answer.text
+    assert "changed since" in answer.json()["detail"]
+
+
+def test_fits_wants_the_words_beside_the_quote():
+    body = "Item: TBD here.\nOther: TBD there.\n"
+    anchor = anchor_for(body, 6, 9, "a")
+    assert fits(anchor, body, (6, 9))
+    later = body.replace("Item: TBD", "Item: written")
+    at = later.index("TBD")
+    assert not fits(anchor, later, (at, at + 3))
+
+
+def test_a_selection_after_words_the_walk_cannot_place_is_refused_not_moved():
+    for body in ("GPU port, then **a &amp; b** and GPU port.\n",
+                 "GPU port, then a \\* b and GPU port.\n"):
+        for shown in ("a & b", "a * b"):
+            assert span_for(body, 1, 1, "GPU port", f"GPU port, then {shown} and ") == UNMATCHED
+    plain = "GPU port, then **a b** and GPU port.\n"
+    assert span_for(plain, 1, 1, "GPU port", "GPU port, then a b and ") == (27, 35)
+
+
+def test_half_an_emoji_in_what_a_page_sends_is_a_422(reviewed):
+    _, client = reviewed
+    answer = post(
+        signed_in(client), f"/api/comments/{TASK}/anchor", selected="tapdeck reference",
+        before="\udc4d It is not visible in the ", startline=1, endline=1,
+    )
+    assert answer.status_code == 422, answer.text
+
+
+DRAFTING = """
+(async () => {
+  const tick = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+  const reply = document.querySelector('#thread-t0000002 .cm-reply');
+  const press = new Event('click');
+  press.target = reply;
+  reply.closest('article.record').dispatchEvent(press);
+  await tick();
+  document.querySelector('.cm-draft textarea').value = 'Half a reply';
+  document.getElementById('cm-whole').value = 'Half a comment';
+  dispatchEvent(new CustomEvent('openproj:comments', {detail: {record: '%s'}}));
+  await tick();
+  const draft = document.querySelector('.cm-draft textarea');
+  return {
+    draft: draft ? draft.value : null,
+    home: !!(draft && draft.closest('#thread-t0000002')),
+    whole: document.getElementById('cm-whole').value,
+  };
+})()
+"""
+
+
+def test_somebody_elses_comment_does_not_take_away_what_is_being_written(reviewed):
+    from test_injection import run_js
+
+    _, client = reviewed
+    client = signed_in(client)
+    page = client.get(f"/detail/{TASK}").text
+    fresh = client.get(f"/api/comments/{TASK}").json()
+    answer = run_js(page, DRAFTING % TASK, page=True, replies=[{"json": fresh}])
+    assert answer["settled"], answer["errors"]
+    assert review_calls(answer) == [("GET", f"/api/comments/{TASK}")]
+    assert answer["value"] == {"draft": "Half a reply", "home": True, "whole": "Half a comment"}
+
+
+def test_a_diagram_is_drawn_again_after_the_panel_swaps_the_body():
+    from openproj.render import shell
+
+    source = Path(shell.__file__).read_text(encoding="utf-8")
+    loader = source[source.index("const BLOCKS = () =>"):]
+    loader = loader[: loader.index("})();")]
+    assert "addEventListener('openproj:review'" in loader

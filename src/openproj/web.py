@@ -94,6 +94,7 @@ from .comments import (
     delete_comment,
     edit_comment,
     edit_suggestion,
+    fits,
     locate,
     mint,
     open_count,
@@ -3871,7 +3872,13 @@ def create_app(
             return None
         if not isinstance(value, str) or (required and not value.strip()):
             raise HTTPException(422, f"{key} is text, and it cannot be empty")
-        if len(value.encode("utf-8")) > MAX_COMMENT_BYTES:
+        try:
+            size = len(value.encode("utf-8"))
+        except UnicodeEncodeError:
+            # Half an emoji: a page slicing UTF-16 can send one, and it is a 500
+            # on its way to the file otherwise.
+            raise HTTPException(422, f"that {key} holds half a character") from None
+        if size > MAX_COMMENT_BYTES:
             raise HTTPException(413, f"that {key} is too long to commit")
         return value
 
@@ -3902,6 +3909,18 @@ def create_app(
             broadcast({"t": "comments", "record": record_id, "commit": written.commit})
         return _result(written, base)
 
+    def _signed(message: str, logins: Iterable[str]) -> str:
+        # The trailer git itself reads. `store._commit` puts the author in the
+        # author field, so `git log --format='%an'` is unchanged and `git
+        # shortlog` sees both halves.
+        trailers = "\n".join(f"Co-authored-by: {one} <{store.address(one)}>" for one in logins)
+        return f"{message}\n\n{trailers}" if trailers else message
+
+    def _only_the_review(written, record_id: str, path: str) -> bool:
+        """Whether a write was refused for its comments file and not its record."""
+        conflict = (written.conflict or "") if written.outcome == "conflict" else ""
+        return comments_path(record_id) in conflict and path not in conflict
+
     def _now() -> datetime:
         # To the second: a comment file is read by people, and a stamp with
         # microseconds in it is noise in every diff of it.
@@ -3912,7 +3931,9 @@ def create_app(
         if not isinstance(thread_id, str) or not REVIEW_ID.match(thread_id):
             return "that is not a thread"
         held_path = comments_path(room.record_id)
-        text = store.read(room.base, held_path)
+        # At the tip and not at the room's base: a suggestion made while the room
+        # was open is on the panel, and refusing it would be untrue.
+        text = store.read(store.head(), held_path)
         held, broken = readable([held_path], lambda source: parse_comments(text or ""))
         if broken:
             return f"{held_path} does not read, so fix it first: {broken[0].why}"
@@ -3931,15 +3952,16 @@ def create_app(
 
         For a save from the editor, by a room or by PATCH: Accept there put the
         suggestion into the text, and the thread is resolved by the commit that
-        writes that text and by nothing earlier. Read at `base`, the commit the
-        text is a delta against; a reply that landed since is merged in by the
-        store like any other change to the file. An accept this text no longer
+        writes that text and by nothing earlier. Read at the tip and not at
+        `base`, because a suggestion made since the editor opened is one the
+        panel offered; `merge_comments` takes a thread both sides hold alike as
+        agreement, so the file still merges against `base`. An accept this text no longer
         carries, or one on a thread that is not an open suggestion any more, is
         dropped without a word: the save is what was asked for, and it lands.
         """
         wanted = [one for one in ids if isinstance(one, str) and REVIEW_ID.match(one)]
         held_path = comments_path(record_id)
-        text = store.read(base, held_path) if wanted else None
+        text = store.read(store.head(), held_path) if wanted else None
         if text is None:
             return None, []
         held, broken = readable([held_path], lambda source: parse_comments(text))
@@ -4084,7 +4106,7 @@ def create_app(
         if thread.resolved is not None or thread.anchor is None or thread.suggestion is None:
             raise HTTPException(409, "only an open suggestion can be accepted")
         span = locate(thread.anchor, record.body)
-        if span is None:
+        if span is None or not fits(thread.anchor, record.body, span):
             raise HTTPException(409, "the words this suggestion replaces have changed since")
         body = record.body[: span[0]] + thread.suggestion + record.body[span[1] :]
         content = _patched(original, {}, body, path)
@@ -4238,20 +4260,20 @@ def create_app(
         if isinstance(accepts, list) and body is not None:
             stored = parse_text(original, path).body
             resolved, credited = _accepting(record_id, base, accepts, stored, body, user.login)
-        files = {path: content}
+        written = None
         if resolved is not None:
-            files[comments_path(record_id)] = resolved
-            message += ", suggestion accepted"
-            if credited:
-                message += "\n\n" + "\n".join(
-                    f"Co-authored-by: {login} <{store.address(login)}>" for login in credited
-                )
-        written = await (
-            _write_or_refuse(
-                store.write_all, files, base_commit=base, author=user.login, message=message
+            written = await _write_or_refuse(
+                store.write_all,
+                {path: content, comments_path(record_id): resolved},
+                base_commit=base,
+                author=user.login,
+                message=_signed(f"{message}, suggestion accepted", credited),
             )
-            if resolved is not None
-            else _write_or_refuse(
+            if _only_the_review(written, record_id, path):
+                # Somebody resolved or deleted the thread first; the text lands.
+                resolved, written = None, None
+        if written is None:
+            written = await _write_or_refuse(
                 store.write,
                 path=path,
                 content=content,
@@ -4259,7 +4281,6 @@ def create_app(
                 author=user.login,
                 message=message,
             )
-        )
         if written.commit:
             if resolved is not None:
                 broadcast({"t": "comments", "record": record_id, "commit": written.commit})
@@ -5801,19 +5822,19 @@ def create_app(
             resolved, credited = _accepting(
                 room.record_id, room.base, room.accepts, room.committed, body, author
             )
-            files = {room.path: content}
+            # The record alone, and then — first, when an accept landed — with its
+            # comments file. Tried in that order: a refusal that is only about the
+            # comments file falls back to the text, which is what Save asked for.
+            attempts = [({room.path: content}, _signed(message, others))]
             if resolved is not None:
-                files[comments_path(room.record_id)] = resolved
-                message += ", suggestion accepted"
-                others = [*others, *(login for login in credited if login not in others)]
-            if others:
-                # The trailer git itself reads. `store._commit` puts the author
-                # in the author field, so `git log --format='%an'` is unchanged
-                # and `git shortlog` sees both halves.
-                trailers = "\n".join(
-                    f"Co-authored-by: {login} <{store.address(login)}>" for login in others
+                more = [*others, *(login for login in credited if login not in others)]
+                attempts.insert(
+                    0,
+                    (
+                        {room.path: content, comments_path(room.record_id): resolved},
+                        _signed(f"{message}, suggestion accepted", more),
+                    ),
                 )
-                message = f"{message}\n\n{trailers}"
             # Inside the try, which is the whole of this change: the write is
             # what actually fails, and it was the one step standing outside the
             # net. Everything after it only reports.
@@ -5833,9 +5854,12 @@ def create_app(
             # invariant rather than to where a call runs.
             # One call, for the record and — when an accept went with the text —
             # its comments file. `write` is this with one file.
-            written = store.write_all(
-                files, base_commit=room.base, author=author, message=message
-            )
+            for files, message in attempts:
+                written = store.write_all(
+                    files, base_commit=room.base, author=author, message=message
+                )
+                if not _only_the_review(written, room.record_id, room.path):
+                    break
             if written.outcome == "conflict":
                 # Into the room's own box, never into the editing surface: text
                 # pasted into a textarea is text somebody saves back. The room
@@ -5880,7 +5904,7 @@ def create_app(
                     "update": _b64(update) if update else None,
                 },
             )
-            if resolved is not None:
+            if len(files) > 1:
                 broadcast({"t": "comments", "record": room.record_id, "commit": written.commit})
             await announce(written.commit, [room.record_id])
         except WRITE_FAILURES as error:

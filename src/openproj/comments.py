@@ -364,6 +364,10 @@ def merge_comments(base: str, mine: str, theirs: str) -> tuple[str | None, str |
     for thread_id, thread in now.items():
         if thread_id not in was:
             if thread_id in stored:
+                # The same thread on both sides is one side having read the
+                # other: a save reads the file at the tip, not at its base.
+                if stored[thread_id] == thread:
+                    continue
                 return clash(thread_id)
             data["threads"].append(_thread_map(thread))
             continue
@@ -371,6 +375,10 @@ def merge_comments(base: str, mine: str, theirs: str) -> tuple[str | None, str |
         if thread == before:
             continue
         if thread_id not in stored:
+            # Deleted there and only resolved here: the resolution is moot, and
+            # refusing it would refuse the record text it was committed with.
+            if thread.model_copy(update={"resolved": before.resolved}) == before:
+                continue
             return clash(thread_id)
         held = _thread_in(data, thread_id)
         there = stored[thread_id]
@@ -379,9 +387,11 @@ def merge_comments(base: str, mine: str, theirs: str) -> tuple[str | None, str |
                 return clash(thread_id)
             held["suggestion"] = _text_value(thread.suggestion or "")
         if thread.resolved != before.resolved:
-            if there.resolved not in (before.resolved, thread.resolved):
+            if before.resolved is None and None not in (thread.resolved, there.resolved):
+                pass  # resolved on both sides: they agree, and theirs was first
+            elif there.resolved not in (before.resolved, thread.resolved):
                 return clash(thread_id)
-            if thread.resolved is None:
+            elif thread.resolved is None:
                 held.pop("resolved", None)
             elif "resolved" in held:
                 held["resolved"] = _resolution_map(thread.resolved)
@@ -413,6 +423,8 @@ def _merge_replies(held: CommentedMap, before: Thread, mine: Thread, there: Thre
     for comment_id, comment in now.items():
         if comment_id not in was:
             if comment_id in stored:
+                if stored[comment_id] == comment:
+                    continue
                 return False
             seq.append(_comment_map(comment))
         elif comment != was[comment_id]:
@@ -474,6 +486,27 @@ def locate(anchor: Anchor, body: str) -> tuple[int, int] | None:
     return best, best + width
 
 
+# How much of the stored context has to be where it was for an accept: enough
+# to tell two copies of one word apart, little enough that an edit a sentence
+# away does not refuse it.
+NEAR = 12
+
+
+def fits(anchor: Anchor, body: str, span: tuple[int, int]) -> bool:
+    """Whether the words beside `span` are the ones the anchor was written beside.
+
+    `locate` finds a quote wherever it is, which is right for drawing a thread
+    and wrong for changing the text: with one of two `TBD`s filled in by hand,
+    the one left is found, and accepting would rewrite the wrong one. Either
+    side fitting is enough, so an edit on one side does not refuse it.
+    """
+    at, end = span
+    left, right = anchor.before[-NEAR:], anchor.after[:NEAR]
+    return (body[:at].endswith(left) if left else at == 0) or (
+        body[end:].startswith(right) if right else end == len(body)
+    )
+
+
 def unique_span(body: str, quote: str) -> tuple[int, int] | str:
     """The one place this text is in the body, or the sentence saying why not."""
     found = _occurrences(body, quote)
@@ -510,19 +543,22 @@ def located(comments: Comments, body: str) -> list[Located]:
 
 
 def accepted_in(thread: Thread, committed: str, body: str) -> bool:
-    """Whether `body` still carries the suggestion that was accepted into it.
+    """Whether `body` carries the suggestion where the quote was in `committed`.
 
     Asked when the text is committed, not when Accept was pressed: an accept
     undone before the save is a thread that stays open, and nothing has to
-    watch the undo to know it. Counted, because the words may be in the body
-    elsewhere already; a suggestion of nothing is a deletion, so for that one
-    the quote has to be there fewer times instead.
+    watch the undo to know it. Judged by position, with the words either side
+    of the quote: counting the suggestion missed every one that is part of its
+    own quote, `two ranks` cut to `ranks` among them.
     """
     if thread.suggestion is None or thread.anchor is None:
         return False
-    if thread.suggestion:
-        return body.count(thread.suggestion) > committed.count(thread.suggestion)
-    return body.count(thread.anchor.quote) < committed.count(thread.anchor.quote)
+    span = locate(thread.anchor, committed)
+    if span is None:
+        return False
+    at, end = span
+    placed = committed[max(0, at - NEAR) : at] + thread.suggestion + committed[end : end + NEAR]
+    return body.count(placed) > committed.count(placed)
 
 
 def open_count(comments: Comments | None) -> int:

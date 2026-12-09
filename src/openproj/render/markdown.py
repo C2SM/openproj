@@ -917,7 +917,12 @@ def _line_starts(src: str) -> list[int]:
     return [0, *(match.end() for match in re.finditer("\n", src)), len(src)]
 
 
-def _pieces(tokens: Sequence[Token], src: str, lines: tuple[int, int] | None = None) -> list[Piece]:
+def _pieces(
+    tokens: Sequence[Token],
+    src: str,
+    lines: tuple[int, int] | None = None,
+    broke: list[int] | None = None,
+) -> list[Piece]:
     """Every rendered text run in these tokens, located in the source.
 
     Each text and code child of an inline token is found by a forward search
@@ -926,7 +931,8 @@ def _pieces(tokens: Sequence[Token], src: str, lines: tuple[int, int] | None = N
     actually draws. A child that cannot be found ends that run — its words get
     no highlight and cannot be selected, which is the honest failure. Breaks
     count as one space; images and maths draw no text a selection can hold.
-    `lines` is 1-based and inclusive, as the page's `data-startline` is.
+    `lines` is 1-based and inclusive, as the page's `data-startline` is, and
+    each inline token whose run ended early is added to `broke`.
     """
     starts = _line_starts(src)
 
@@ -957,6 +963,8 @@ def _pieces(tokens: Sequence[Token], src: str, lines: tuple[int, int] | None = N
             if child.type in ("text", "code_inline") and child.content:
                 where, upto = _found_in(src, child.content, cursor, end)
                 if where == -1:
+                    if broke is not None:
+                        broke.append(at)
                     break
                 found.append(Piece(child.content, where, upto, at))
                 cursor = upto
@@ -1028,7 +1036,8 @@ def span_for(
     """
     src, to_body = without_comments_mapped(body)
     tokens = _MD.parse(src, {"links": STATIC, "assets": {}})
-    pieces = _pieces(tokens, src, (first_line, last_line))
+    broke: list[int] = []
+    pieces = _pieces(tokens, src, (first_line, last_line), broke)
     # The rendered text, whitespace collapsed, and for each character the piece
     # and the source offset it came from.
     text: list[str] = []
@@ -1058,8 +1067,11 @@ def span_for(
     if not wanted:
         return UNMATCHED
     hits = [m.start() for m in re.finditer(re.escape(context + wanted), joined)]
-    if len(hits) != 1 and context:
-        hits = [m.start() for m in re.finditer(re.escape(wanted), joined)] if not hits else hits
+    # Without the context only when every word of the block was found: with a
+    # run cut short, the one copy left of a repeated word may not be the one
+    # selected, and the anchor would be on different words.
+    if not hits and context and not broke:
+        hits = [m.start() for m in re.finditer(re.escape(wanted), joined)]
     if len(hits) != 1:
         return UNMATCHED
     head = hits[0] + (len(context) if joined.startswith(context + wanted, hits[0]) else 0)
