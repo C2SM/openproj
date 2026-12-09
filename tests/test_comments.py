@@ -1383,10 +1383,12 @@ const wholeRight = right('#cm-whole'), goRight = right('.cm-whole-go');
 const cardRight = right('.cm-thread');
 // Every menu, opened in turn: none may be cut off by a box that scrolls it.
 const cut = [];
+// The resolved threads' fold opened too, so their menus are asked about: shut,
+// Chrome still lays them out and they only measure as somewhere nobody can see.
+panel.querySelectorAll('.cm-resolved-fold').forEach(fold => { fold.open = true; });
+await new Promise(done => setTimeout(done, 20));
 for (const menu of panel.querySelectorAll('.cm-menu')) {
-  // One in the shut fold of resolved threads is not drawn, so there is nothing
-  // to cut off. Into sight first, as a reader's pointer would have to be.
-  if (!menu.getClientRects().length) continue;
+  // Into sight first, as a reader's pointer would have to be.
   menu.querySelector('summary').scrollIntoView({block: 'nearest'});
   menu.open = true;
   await new Promise(done => setTimeout(done, 20));
