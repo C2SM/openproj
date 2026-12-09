@@ -102,11 +102,13 @@ _CARD = """
        data-raw="{{ with_suggestion(thread.suggestion, one.body)
                     if loop.first and thread.anchor and thread.suggestion is not none
                     else one.body }}">
+    <div class="cm-body doc">{{ rendered(one.body) }}</div>
     <div class="cm-head">
       <p class="cm-by"><strong>{{ one.by }}</strong>
         <time datetime="{{ one.at.isoformat() }}">{{ day(one.at) }}</time>
         {%- if one.edited %} · edited{% endif %}</p>
-      {#- Every action in one `⋯` at the comment's corner, jcanton, 2026-12-09:
+      {#- Under the words, so a suggestion's diff and its reason read as one
+          thing (jcanton, 2026-12-09). Every action in one `⋯` beside it:
           a row of buttons under every comment was most of the panel. The first
           comment's carries the thread's actions too. A `<details>` and buttons,
           not a `role="menu"`, which would promise arrow keys this does not
@@ -130,7 +132,6 @@ _CARD = """
       </details>
       {% endif %}
     </div>
-    <div class="cm-body doc">{{ rendered(one.body) }}</div>
   </div>
   {% endfor %}
   {% if thread.resolved %}
@@ -215,18 +216,31 @@ const REVIEW_KEY = 'openproj.comments.shown';
 let reviewHead = (ARTICLE.querySelector('[name=base_commit]') || {}).value || '';
 const reading = () => ARTICLE.querySelector('.doc.read');
 
-function showReview(open) {
+// Whether the reader has the panel open, and whether it is drawn: not in Write
+// alone, where the box is the whole of the page (jcanton, 2026-12-09), and back
+// as they left it in Write and preview or the reading view.
+let reviewWanted = false;
+function drawReview() {
+  const open = reviewWanted && !ARTICLE.classList.contains('view-edit');
+  if (REVIEW.hidden === !open && ARTICLE.classList.contains('with-comments') === open) return;
   REVIEW.hidden = !open;
   TOGGLE.setAttribute('aria-expanded', String(open));
   ARTICLE.classList.toggle('with-comments', open);
-  remembered.set(REVIEW_KEY, open ? 'yes' : 'no');
   // `.panes` is a column wider or narrower now, and the width handle is parked
   // on its edge: left where it was, it sat between the panel and the facts. The
   // editor's line numbers and seat bands are measured against the box as well.
+  // Heard by the listener below too, which finds nothing changed and stops.
   if (typeof place === 'function') place();
   dispatchEvent(new Event('openproj:editing'));
 }
-TOGGLE.onclick = () => showReview(REVIEW.hidden);
+function showReview(open) {
+  reviewWanted = open;
+  remembered.set(REVIEW_KEY, open ? 'yes' : 'no');
+  drawReview();
+}
+// A view change is announced as `openproj:editing` (`reshaped` in the editor).
+addEventListener('openproj:editing', drawReview);
+TOGGLE.onclick = () => showReview(!reviewWanted);
 {
   const said = remembered.get(REVIEW_KEY, '');
   // Shut until somebody opens it, and then as they left it, on every record:
@@ -471,7 +485,7 @@ document.addEventListener('keydown', event => {
     if (picked) { event.preventDefault(); begin('comment', picked); }
   } else if (event.key === 'C') {
     event.preventDefault();
-    showReview(REVIEW.hidden);
+    showReview(!reviewWanted);
   }
 });
 
@@ -561,6 +575,28 @@ ARTICLE.addEventListener('keydown', event => {
   }
 });
 
+// A menu opens upward when the box that scrolls it would cut it off below,
+// which is where the last comment's is. `toggle` does not bubble, so it is
+// heard on the way down.
+REVIEW.addEventListener('toggle', event => {
+  const menu = event.target;
+  if (!menu.classList || !menu.classList.contains('cm-menu') || !menu.open) return;
+  shutMenus(menu);
+  menu.classList.remove('cm-up');
+  const items = menu.querySelector('.cm-menu-items').getBoundingClientRect();
+  let floor = innerHeight, ceiling = 0;
+  for (let box = menu.parentElement; box; box = box.parentElement) {
+    if (getComputedStyle(box).overflowY === 'visible') continue;
+    const edge = box.getBoundingClientRect();
+    floor = Math.min(floor, edge.bottom);
+    ceiling = Math.max(ceiling, edge.top);
+  }
+  const head = menu.getBoundingClientRect();
+  if (items.bottom > floor && head.top - ceiling > floor - head.bottom) {
+    menu.classList.add('cm-up');
+  }
+}, true);
+
 // One menu open at a time, and Escape or a press anywhere else shuts it.
 function shutMenus(except) {
   REVIEW.querySelectorAll('.cm-menu[open]').forEach(menu => {
@@ -599,6 +635,8 @@ __all__ = [
 # theme's own ground is right in every theme by construction).
 COMMENTS_STYLE = """
 .cm-togglerow { margin: 0 0 .4rem; }
+/* No panel in Write alone (`drawReview`), so no switch for one. (0,3,0). */
+article.record.view-edit .cm-togglerow { display: none; }
 .cm-toggle .cm-n { font-variant-numeric: tabular-nums; }
 mark.cm { background: var(--comment-mark); color: inherit; padding: 0;
           border-bottom: 2px solid var(--accent); cursor: pointer; }
@@ -620,7 +658,9 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
    start one from, so it does not say how. (0,3,0) over the rule above. */
 article.record.editing .cm-how { display: none; }
 .cm-form { display: grid; gap: .3rem; margin: 0 0 .9rem; }
-.cm-form textarea { width: 100%; font: inherit; resize: vertical; }
+/* `border-box`, or the border and padding go on top of the 100% and the box
+   stands out past the cards and its own button. */
+.cm-form textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
 .cm-form .cm-row { display: flex; gap: .4rem; }
 .cm-thread { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .7rem;
              margin: 0 0 .7rem; background: var(--bg); }
@@ -646,8 +686,8 @@ article.record.editing .cm-how { display: none; }
 .cm-body.doc { border-top: 0; padding-top: 0; }
 .cm-body > :first-child { margin-top: .2rem; }
 .cm-body > :last-child { margin-bottom: .2rem; }
-/* The byline with the `⋯` at its right end, and the menu hung from it. */
-.cm-head { display: flex; align-items: flex-start; gap: .4rem; }
+/* The byline under the words, with the `⋯` at its right end. */
+.cm-head { display: flex; align-items: center; gap: .4rem; margin-top: .25rem; }
 .cm-head .cm-by { flex: 1; }
 .cm-menu { position: relative; }
 .cm-menu > summary { list-style: none; cursor: pointer; color: var(--muted);
@@ -661,6 +701,7 @@ article.record.editing .cm-how { display: none; }
                  display: grid; min-width: 11rem; padding: .25rem;
                  background: var(--surface); border: 1px solid var(--line);
                  border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / .15); }
+.cm-menu.cm-up > .cm-menu-items { top: auto; bottom: calc(100% + 2px); }
 .cm-menu-items button { all: unset; box-sizing: border-box; cursor: pointer;
                         padding: .3rem .55rem; border-radius: 4px; white-space: nowrap; }
 .cm-menu-items button:hover { background: var(--surface-2); }

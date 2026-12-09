@@ -1096,6 +1096,50 @@ def test_every_action_is_in_the_menu_at_the_comments_corner(as_production):
     assert [one.words() for one in resolved.all("button")] == ["Edit", "Delete thread"]
 
 
+def test_the_byline_and_its_menu_come_after_the_words(reviewed):
+    _, client = reviewed
+    page = page_of(signed_in(client))
+    for comment_id in ("c0000002", "c0000003"):
+        comment = panel_of(page).first(cls="cm-comment", data_comment=comment_id)
+        order = [one.attrs.get("class", "").split()[0] for one in comment.children
+                 if not isinstance(one, str)]
+        assert order == ["cm-body", "cm-head"], (comment_id, order)
+
+
+SHOWN_IN_EACH_VIEW = """
+(async () => {
+  const tick = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+  const panel = document.getElementById('comments');
+  const article = panel.closest('article.record');
+  const toggle = document.getElementById('comments-toggle');
+  const press = new Event('click');
+  press.target = toggle;
+  toggle.onclick(press);
+  await tick();
+  const opened = !panel.hidden;
+  article.classList.add('view-edit');
+  dispatchEvent(new Event('openproj:editing'));
+  await tick();
+  const writing = !panel.hidden;
+  article.classList.remove('view-edit');
+  article.classList.add('view-both');
+  dispatchEvent(new Event('openproj:editing'));
+  await tick();
+  return {opened, writing, both: !panel.hidden};
+})()
+"""
+
+
+def test_the_panel_is_not_drawn_in_write_alone_and_comes_back_after(reviewed):
+    from test_injection import run_js
+
+    _, client = reviewed
+    page = signed_in(client).get(f"/detail/{TASK}").text
+    answer = run_js(page, SHOWN_IN_EACH_VIEW, page=True)
+    assert answer["settled"], answer["errors"]
+    assert answer["value"] == {"opened": True, "writing": False, "both": True}, answer["value"]
+
+
 def test_edit_opens_a_suggestion_as_its_block_and_the_words_under_it(reviewed):
     _, client = reviewed
     page = page_of(signed_in(client))
@@ -1334,11 +1378,32 @@ const inner = el => {
 };
 const panelInner = inner(panel), factsInner = inner(document.querySelector('.panes > .facts'));
 const gripOpen = grip.hidden ? null : parseFloat(grip.style.left), panesOpen = panes();
+const right = selector => document.querySelector(selector).getBoundingClientRect().right;
+const wholeRight = right('#cm-whole'), goRight = right('.cm-whole-go');
+const cardRight = right('.cm-thread');
+// Every menu, opened in turn: none may be cut off by a box that scrolls it.
+const cut = [];
+for (const menu of panel.querySelectorAll('.cm-menu')) {
+  menu.open = true;
+  await new Promise(done => setTimeout(done, 20));
+  const items = menu.querySelector('.cm-menu-items').getBoundingClientRect();
+  let floor = innerHeight, ceiling = 0;
+  for (let box = menu.parentElement; box; box = box.parentElement) {
+    if (getComputedStyle(box).overflowY === 'visible') continue;
+    floor = Math.min(floor, box.getBoundingClientRect().bottom);
+    ceiling = Math.max(ceiling, box.getBoundingClientRect().top);
+  }
+  if (items.bottom > floor + 1 || items.top < ceiling - 1) {
+    cut.push(menu.closest('[data-comment]').dataset.comment);
+  }
+  menu.open = false;
+}
 document.getElementById('comments-toggle').click();
 await new Promise(done => setTimeout(done, 50));
 const gripShut = grip.hidden ? null : parseFloat(grip.style.left), panesShut = panes();
 return {
   gripOpen, panesOpen, gripShut, panesShut, panelInner, factsInner,
+  wholeRight, goRight, cardRight, cut,
   shut,
   background: getComputedStyle(mark).backgroundColor,
   panelGround: getComputedStyle(panel).backgroundColor,
@@ -1387,6 +1452,19 @@ def test_the_panel_is_a_column_between_the_document_and_the_facts(reviewed, tmp_
     # the column instead of jumping to the window's width.
     assert abs(got["panelInner"] - got["factsInner"]) <= 2, got
     assert abs(got["bodyWidth"] - got["closedWidth"]) <= 2, got
+    # The whole-record box is as wide as its button and the cards under it.
+    assert abs(got["wholeRight"] - got["cardRight"]) <= 1, got
+    assert abs(got["goRight"] - got["cardRight"]) <= 1, got
+
+
+def test_no_comment_menu_is_cut_off_by_the_panel(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    for width, height in ((1600, 700), (1100, 700)):
+        got = measured_in(chrome(), demo_page(client), tmp_path / f"menus-{width}.html",
+                          width, _PAINTED, height=height)
+        assert got["cut"] == [], (width, got["cut"])
 
 
 def test_the_width_handle_follows_the_panel_open_and_shut(reviewed, tmp_path):
