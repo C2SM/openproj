@@ -30,6 +30,7 @@ a file this tool writes is in ruamel's own style anyway.
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -48,6 +49,24 @@ COMMENTS_DIR = "comments"
 # How much text either side of a quote is kept to tell repeats apart. Enough
 # for a few words, short enough that an edit nearby rarely touches all of it.
 CONTEXT = 32
+
+# Thread `t…` and comment `c…` ids, as `mint` makes them. The routes take no
+# other shape in a path, so a file holding another, written by hand, would draw
+# threads nobody could reply to or resolve from the page.
+REVIEW_ID = re.compile(r"\A[tc][0-9a-f]{7}\Z")
+
+
+def _minted(kind: Literal["t", "c"]):
+    def check(value: str) -> str:
+        if not REVIEW_ID.match(value) or value[0] != kind:
+            what = "thread" if kind == "t" else "comment"
+            raise ValueError(
+                f"{value!r} is not a {what} id, which is {kind} and seven hex digits; "
+                "write comments with `openproj comment`"
+            )
+        return value
+
+    return check
 
 
 def comments_path(record_id: str) -> str:
@@ -78,6 +97,7 @@ class Comment(BaseModel):
     edited: datetime | None = None
 
     _utc = field_validator("at", "edited")(_aware)
+    _id = field_validator("id")(_minted("c"))
 
 
 class Resolution(BaseModel):
@@ -95,6 +115,8 @@ class Thread(BaseModel):
     suggestion: str | None = None
     resolved: Resolution | None = None
     comments: list[Comment] = Field(min_length=1)
+
+    _id = field_validator("id")(_minted("t"))
 
 
 class Comments(BaseModel):
@@ -352,10 +374,11 @@ def merge_comments(base: str, mine: str, theirs: str) -> tuple[str | None, str |
     changing the same field differently, or one deleting what the other
     changed, is the only refusal, and it names the thread.
     """
-    try:
-        was, now, stored = _models(base), _models(mine), _models(theirs)
-    except Exception as error:  # noqa: BLE001 — any unreadable side is a refusal, not a merge
-        return None, f"a comments file did not read ({error}); nothing was merged"
+    sides = {"base": base, "mine": mine, "theirs": theirs}
+    read, refused = readable(sides, lambda side: _models(sides[side]))
+    if refused:
+        return None, f"a comments file did not read ({refused[0].why}); nothing was merged"
+    was, now, stored = read
     data = _load(theirs)
 
     def clash(thread_id: str) -> tuple[None, str]:

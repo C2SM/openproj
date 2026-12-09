@@ -1542,6 +1542,20 @@ def test_comment_on_an_ambiguous_quote_says_how_to_fix_it(plan: Path, monkeypatc
     assert not (plan / "comments").exists()
 
 
+def test_comment_on_a_broken_comments_file_says_which_and_writes_nothing(
+    plan: Path, capsys
+):
+    record_id = commented(plan)
+    broken = plan / "comments" / f"{record_id}.yaml"
+    broken.parent.mkdir()
+    broken.write_text("threads: [\n", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["comment", record_id, str(plan), "--as", "ann", "Hello"]) == 1
+    said = capsys.readouterr().out
+    assert said.startswith(f"blocker: comments/{record_id}.yaml: "), said
+    assert broken.read_text(encoding="utf-8") == "threads: [\n"
+
+
 def test_comment_without_an_identity_refuses(plan: Path, monkeypatch, capsys):
     record_id = commented(plan)
     capsys.readouterr()

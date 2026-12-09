@@ -80,6 +80,7 @@ from .auth import (
     signed_at,
 )
 from .comments import (
+    REVIEW_ID,
     Anchor,
     Comment,
     Comments,
@@ -962,9 +963,6 @@ def _records_at(store: Store, commit: str) -> tuple[list[Record], list[Unreadabl
     return _read_records(store, commit, DIRECTORY.values(), parse_text)
 
 
-# Thread `t…` and comment `c…` ids, minted by the server. Checked on every route
-# that names one, so a path segment is never a free string reaching the file.
-REVIEW_ID = re.compile(r"\A[tc][0-9a-f]{7}\Z")
 # A comment's ceiling, derived from the body's: a reply is not a document.
 MAX_COMMENT_BYTES = MAX_BODY_BYTES // 8
 
@@ -4109,6 +4107,8 @@ def create_app(
         if span is None or not fits(thread.anchor, record.body, span):
             raise HTTPException(409, "the words this suggestion replaces have changed since")
         body = record.body[: span[0]] + thread.suggestion + record.body[span[1] :]
+        # The ceiling a save is held to: a suggestion is a body somebody else wrote.
+        _body_in({"body": body})
         content = _patched(original, {}, body, path)
         try:
             parse_text(content, path)

@@ -154,6 +154,19 @@ def test_parse_refuses_a_list_and_a_thread_without_comments():
         parse_comments("threads:\n  - id: t1234567\n")
 
 
+def test_parse_refuses_an_id_the_routes_would_not_take():
+    for thread_id, comment_id in (("t1", "c1234567"), ("t1234567", "c1"), ("c1234567", "c7654321")):
+        text = HAND_WRITTEN.replace("t0000001", thread_id).replace("c0000001", comment_id)
+        with pytest.raises(ValidationError, match="seven hex digits"):
+            parse_comments(text)
+
+
+def test_a_merge_with_a_side_that_does_not_read_names_why():
+    merged, problem = merge_comments(HAND_WRITTEN, "threads: [\n", HAND_WRITTEN)
+    assert merged is None
+    assert problem.startswith("a comments file did not read (") and "line" in problem, problem
+
+
 # Anchoring. Offsets are Python string indices and never leave Python.
 
 BODY = "The appetite is two weeks of build, then cool-down.\nTwo weeks is tight.\n"
@@ -375,7 +388,8 @@ def test_check_names_a_broken_comments_file_as_a_blocker(tmp_path, capsys):
     code = main(["check", str(tmp_path)])
     out = capsys.readouterr().out
     assert code == 1
-    assert f"comments/{TASK}.yaml" in out
+    assert f"blocker: comments/{TASK}.yaml: this comments file does not read" in out
+    assert "not a record" not in out
 
 
 def test_check_warns_about_comments_on_a_missing_record(tmp_path, capsys):
@@ -1535,6 +1549,23 @@ def test_accepting_from_the_read_view_refuses_when_only_another_copy_is_left(rev
     answer = post(client, f"/api/comments/{TASK}/{newest_thread(path).id}/accept")
     assert answer.status_code == 409, answer.text
     assert "changed since" in answer.json()["detail"]
+
+
+def test_accepting_from_the_read_view_is_held_to_the_body_ceiling(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    head = "Item: TBD here.\n"
+    full = head + "x" * (MAX_BODY_BYTES - len(head) - 1) + "\n"
+    put = client.patch(f"/api/record/{TASK}",
+                       json={"base_commit": base_of(client), "fields": {}, "body": full})
+    assert put.status_code == 200, put.text
+    anchor = post(client, f"/api/comments/{TASK}/anchor", selected="TBD",
+                  before="Item: ", startline=1, endline=1).json()
+    made = post(client, f"/api/comments/{TASK}", body="Longer.", anchor=anchor,
+                suggestion="a great deal more than three letters")
+    assert made.status_code == 200, made.text
+    answer = post(client, f"/api/comments/{TASK}/{newest_thread(path).id}/accept")
+    assert answer.status_code == 413, answer.text
 
 
 def test_fits_wants_the_words_beside_the_quote():

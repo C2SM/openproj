@@ -43,6 +43,7 @@ from urllib.parse import urlsplit
 from ruamel.yaml import YAML
 
 from .comments import (
+    COMMENTS_DIR,
     Anchor,
     Comment,
     Resolution,
@@ -57,6 +58,7 @@ from .comments import (
     load_comments,
     located,
     mint,
+    parse_comments,
     resolve,
     unique_span,
 )
@@ -81,6 +83,7 @@ from .model import (
     parent_refusal,
     parse_text,
     patch_text,
+    readable,
     rekind_plan,
     rekind_references,
     repository_origin,
@@ -848,6 +851,13 @@ def _comment(args) -> int:
     relative = comments_path(args.id)
     target = args.repo / relative
     text = target.read_text(encoding="utf-8") if target.is_file() else None
+    # Every operation below parses the file first, and a file somebody broke by
+    # hand was a traceback here where `comments` and `check` say one line.
+    if text is not None:
+        _, refused = readable([relative], lambda _: parse_comments(text))
+        if refused:
+            print(f"blocker: {relative}: {refused[0].why}")
+            return 1
     now = datetime.fromtimestamp(int(time.time()), UTC)
     message = args.message
     needs_message = not (args.delete or args.resolve or (args.on and args.suggest is not None))
@@ -1162,10 +1172,12 @@ def _check(repo: Path, today: date | None) -> int:
     comments, unreadable_comments = load_comments(repo)
     unreadable = sorted([*unreadable, *unreadable_comments], key=lambda one: one.path)
     for one in unreadable:
-        print(
-            f"blocker: {one.path}: this file is not a record, so nothing in it is in the plan: "
-            f"{one.why}"
+        what = (
+            "this comments file does not read, so its review is not shown"
+            if one.path.startswith(f"{COMMENTS_DIR}/")
+            else "this file is not a record, so nothing in it is in the plan"
         )
+        print(f"blocker: {one.path}: {what}: {one.why}")
     index = build_index(records, config, today or date.today(), unreadable, comments)
     # The files that read and hold a number nothing can compute with, between the
     # files that did not read and the problems on records. Counted as blockers
