@@ -377,9 +377,9 @@ could be one. Inline comments and resolved threads were on this list as the firs
 state that would not be a file — a second store, a second permission model and a second
 notification path. They were built on 2026-12-08 by refusing all three: a thread is a file,
 `comments/<id>.yaml`, committed like a record; whoever may edit the record may comment on it; and
-there are no notifications, because Slack still exists. Real-time co-editing was on this list until `coedit.py`, excluded on the grounds that
-compare-and-swap *is* the design, and that argument still holds for everything except the body of
-one document two people are writing at once.
+there are no notifications, because Slack still exists. Real-time co-editing was on this list until
+`coedit.py`, excluded on the grounds that compare-and-swap *is* the design, and that argument still
+holds for everything except the body of one document two people are writing at once.
 
 **The six status marks stay characters and are not small hills.** The reason used to be that the
 same marks go inside `<option>` elements and an option is a string; that stopped being true when
@@ -534,7 +534,8 @@ An agent reviewing a pitch writes what a person would, through the same file:
 
 ```bash
 openproj comment pitch-0a0001 . "Is six person-weeks the appetite or the estimate?" --as LOGIN
-openproj comment pitch-0a0001 . --on "hand-fitted" --suggest "hand-tuned" "Nothing was fitted." --as LOGIN
+openproj comment pitch-0a0001 . --on "hand-fitted" --suggest "hand-tuned" \
+    "Nothing was fitted." --as LOGIN
 openproj comments pitch-0a0001 . --json
 ```
 
