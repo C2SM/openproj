@@ -635,8 +635,10 @@ __all__ = [
 # theme's own ground is right in every theme by construction).
 COMMENTS_STYLE = """
 .cm-togglerow { margin: 0 0 .4rem; }
-/* No panel in Write alone (`drawReview`), so no switch for one. (0,3,0). */
-article.record.view-edit .cm-togglerow { display: none; }
+/* No panel in Write alone (`drawReview`), so no switch for one. `visibility`
+   and not `display`, so the header keeps its height and nothing under it moves
+   when a session opens. (0,3,0). */
+article.record.view-edit .cm-togglerow { visibility: hidden; }
 .cm-toggle .cm-n { font-variant-numeric: tabular-nums; }
 mark.cm { background: var(--comment-mark); color: inherit; padding: 0;
           border-bottom: 2px solid var(--accent); cursor: pointer; }
