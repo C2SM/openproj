@@ -543,7 +543,7 @@ function flash(element) {
 
 ARTICLE.addEventListener('click', async event => {
   const mark = event.target.closest('mark.cm');
-  if (mark && reading() && reading().contains(mark)) {
+  if (mark && shownDocument() && shownDocument().contains(mark)) {
     showReview(true);
     const card = document.getElementById('thread-' + mark.dataset.thread);
     if (card) { card.scrollIntoView({block: 'nearest'}); card.focus(); flash(card); }
@@ -561,8 +561,18 @@ ARTICLE.addEventListener('click', async event => {
   const thread = card && card.dataset.thread;
   const comment = button.closest('.cm-comment');
   if (button.classList.contains('cm-goto')) {
-    const first = reading().querySelector(`mark.cm[data-thread="${thread}"]`);
-    if (first) { first.scrollIntoView({block: 'center'}); flash(first); }
+    // In Write and preview the words are in the preview pane and in the editor,
+    // and the reading view holding the other copy is hidden.
+    const doc = shownDocument();
+    const first = doc.querySelector(`mark.cm[data-thread="${thread}"]`);
+    const block = first && first.closest('[data-startline]');
+    if (first && doc !== reading() && block && window.showDraftLine) {
+      window.showDraftLine(Number(block.dataset.startline), card.dataset.quote);
+      flash(first);
+    } else if (first) {
+      first.scrollIntoView({block: 'center'});
+      flash(first);
+    }
   } else if (button.classList.contains('cm-reply')) {
     card.querySelectorAll('.cm-draft').forEach(old => old.remove());
     const {form, box} = draftForm('Reply', '', 'Reply',

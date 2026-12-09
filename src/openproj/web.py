@@ -98,6 +98,7 @@ from .comments import (
     edit_suggestion,
     fits,
     locate,
+    located,
     mint,
     open_count,
     parse_comments,
@@ -3226,16 +3227,18 @@ def create_app(
         """
         payload = await _sent(request)
         # The plan's links, for where its pull requests go
-        _, _, links = await asyncio.to_thread(plan_now)
+        _, index, links = await asyncio.to_thread(plan_now)
         # `str()` rather than a refusal: this route renders, it does not write, and
         # a preview is worth showing for whatever was typed. But the markdown
         # parser takes text and a number reached it as a TypeError — a 500 on the
         # only write-adjacent route that answers an anonymous visitor.
-        return JSONResponse(
-            {
-                "html": render.preview_html(str(payload.get("body") or ""), links)
-            }
-        )
+        body = str(payload.get("body") or "")
+        # The record's threads, highlighted in the pane as the reading view
+        # highlights them: in Write and preview the pane is the document being
+        # read, and the reading view beside it is hidden.
+        held = index.comments.get(str(payload.get("record") or ""))
+        marks = render.marks_of(located(held, body)) if held else []
+        return JSONResponse({"html": render.preview_html(body, links, marks)})
 
     @app.post("/api/slide/preview")
     async def slide_preview(request: Request) -> JSONResponse:
