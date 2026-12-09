@@ -1007,6 +1007,14 @@ h1 { font-size: 1.35rem; margin: .2rem 0 .6rem; }
 .schemepick .rungpick:hover { border-color: var(--accent); color: var(--accent);
                               background: var(--surface); }
 .rungpop[data-vocab="scheme"] { font-size: 12px; }
+/* Every label stacked unseen in one cell under the chosen one, so the face is
+   the longest label's width whichever is chosen, and so is the list
+   (`rungPlace` sizes it from the button). jcanton, 2026-12-09: "the width of
+   the menu changes depending on the selected scheme, let's fix it to the
+   widest". */
+.schemeface { display: inline-grid; }
+.schemeface > * { grid-area: 1 / 1; }
+.schemeface > [aria-hidden] { visibility: hidden; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
            overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 /* The right end of the nav, as one group rather than two things each pushing
@@ -1992,16 +2000,17 @@ span.bar > span { display: block; height: 100%; background: var(--accent); }
   display: inline-block; width: .3em; height: .3em; margin: 0 .1em .2em .5em;
   border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
 }
-/* Where the chevron is. Seen in a picker. Reserved and unseen in a chip that can
-   become one: an editable table cell's and the edit card's, so that chip is
-   already the picker's width and entering edit moves nothing. Absent from every
-   other chip (a read-only cell, the hover card), which has no picker to make
-   room for. Direct children throughout, so a picker inside an editable cell is
-   still a picker: the cell's own chip is `td.edit > .chip`, the picker's is
+/* Where the chevron is. Seen in a picker, and on the edit card's chip, which
+   opens one on a single press and says so before it is pressed. Reserved and
+   unseen in an editable table cell's chip, so that chip is already the picker's
+   width and entering edit moves nothing. Absent from every other chip (a
+   read-only cell, the hover card), which has no picker to make room for. Direct
+   children throughout, so a picker inside an editable cell is still a picker:
+   the cell's own chip is `td.edit > .chip`, the picker's is
    `td.edit > .rungpick > .chip`. */
 .chip > .rungpick-chev { display: none; }
-.rungpick > .chip > .rungpick-chev { display: inline-block; }
-td.edit > .chip > .rungpick-chev, .chip.popopens > .rungpick-chev,
+.rungpick > .chip > .rungpick-chev, .chip.popopens > .rungpick-chev { display: inline-block; }
+td.edit > .chip > .rungpick-chev,
 .rungpop .chip > .rungpick-chev, .popchip > .chip > .rungpick-chev {
   display: inline-block; visibility: hidden;
 }
@@ -2721,8 +2730,10 @@ tr.nothing .hint { margin: 0 0 .75rem; }
 <span class="schemepick">
   <button type="button" id="scheme" class="rungpick" value="" title="Colour scheme"
           aria-label="Colour scheme" aria-haspopup="listbox" aria-expanded="false"
-          aria-controls="schemes"><span class="chipword">openproj</span><span
-          class="rungpick-chev" aria-hidden="true"></span></button></span>
+          aria-controls="schemes"><span class="schemeface"><span
+          class="chipword">openproj</span><span aria-hidden="true">openproj</span>
+          {%- for family in families %}<span aria-hidden="true">{{ family.label }}</span>
+          {%- endfor %}</span><span class="rungpick-chev" aria-hidden="true"></span></button></span>
 <button type="button" id="theme"></button></span></nav>
 {#- The home for a message on the pages that have nowhere to put one. Every page
     that announces anything had a `#state` of its own and every one of those was
