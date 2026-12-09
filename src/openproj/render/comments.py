@@ -50,11 +50,14 @@ _PANEL_INSIDE = """
   {% if may_write %}
   <p class="hint cm-how" data-keys="comment">Select words in the document to comment on them
     or suggest a change.</p>
-  <form class="cm-form cm-new-whole">
-    <label for="cm-whole">Comment on the whole record</label>
-    <textarea id="cm-whole" name="body" rows="2"></textarea>
-    <button type="submit">Comment</button>
-  </form>
+  {#- A group and not a form: the record page is one <form>, and a parser drops a
+      <form> start tag met inside another, so this one never existed in a browser
+      and with it went every way to start a thread. -#}
+  <div class="cm-form cm-new-whole" role="group" aria-labelledby="cm-whole-label">
+    <label id="cm-whole-label" for="cm-whole">Comment on the whole record</label>
+    <textarea id="cm-whole" name="body" rows="2" autocomplete="off"></textarea>
+    <button type="button" class="cm-whole-go">Comment</button>
+  </div>
   {% endif %}
   {% if not threads %}<p class="cm-empty">No comments yet.</p>{% endif %}
   {% for item in threads if item.state != "resolved" %}{{ card(item) }}{% endfor %}
@@ -271,6 +274,7 @@ function draftForm(label, value, submitWords, onSubmit, extra) {
   const box = document.createElement('textarea');
   box.id = id;
   box.rows = 3;
+  box.autocomplete = 'off';
   box.value = value;
   const row = document.createElement('p');
   row.className = 'cm-row';
@@ -365,6 +369,7 @@ async function begin(kind, picked) {
     suggestion = document.createElement('textarea');
     suggestion.id = id;
     suggestion.rows = 3;
+    suggestion.autocomplete = 'off';
     suggestion.value = anchor.quote;
     extra.append(name, suggestion);
   }
@@ -478,13 +483,21 @@ ARTICLE.addEventListener('click', async event => {
   }
 });
 
-ARTICLE.addEventListener('submit', async event => {
-  const form = event.target.closest('.cm-new-whole');
-  if (!form) return;
-  event.preventDefault();
-  const box = form.querySelector('textarea');
+async function commentOnTheWhole(group) {
+  const box = group.querySelector('textarea');
   if (!box.value.trim()) { announce('Write the comment first.'); return; }
   if (await wrote('', {body: box.value}, 'Comment added')) box.value = '';
+}
+ARTICLE.addEventListener('click', event => {
+  const go = event.target.closest('.cm-whole-go');
+  if (go) commentOnTheWhole(go.closest('.cm-new-whole'));
+});
+ARTICLE.addEventListener('keydown', event => {
+  const group = event.target.closest && event.target.closest('.cm-new-whole');
+  if (group && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    commentOnTheWhole(group);
+  }
 });
 
 addEventListener('openproj:comments', event => {
