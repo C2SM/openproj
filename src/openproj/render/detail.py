@@ -1484,8 +1484,13 @@ _DETAIL = """
   {#- The form opens ABOVE the heading so the title box can live inside it and
       still be one of `FORM`'s own controls — `CONTROLS` is a `querySelectorAll`
       over the form's subtree, and a title outside it is a title no save sends. -#}
+  {#- `autocomplete="off"`, because Firefox restores every control in a form on
+      reload, hidden ones included and before this page's script runs, and the
+      page's own draft is its only record of unsaved work. A
+      restored base is how icon4py-plan's `2f6b2ff` reverted a push, see
+      `BASELINE`. `data-base` is the commit as rendered, which nothing restores. -#}
   <form id="edit" data-id="{{ e.id }}" data-waived="{{ e.waived|join(' ') }}"
-        onsubmit="return false">
+        data-base="{{ base_commit }}" autocomplete="off" onsubmit="return false">
     <input type="hidden" name="base_commit" value="{{ base_commit }}">
   {% endif %}
   {#- The header, BELOW the two bars of controls — jcanton, 2026-08-24: the
@@ -2247,7 +2252,16 @@ let ORIGINAL_BODY = SURFACE.text();
 // HEAD. Restoring to it would move that member's base BACKWARDS and turn their
 // next save into a conflict. This pairs with `ORIGINAL_BODY` and is written
 // wherever that is.
-let BASELINE = BASE.value;
+//
+// **Read off `data-base`, not off the box.** Firefox restores a script-set
+// hidden input on reload, attribute and all, before this line runs, so a tab the
+// room had moved came back holding the old commit in both. `draftedElsewhere`
+// then compared that old commit with itself, the tab's old draft joined the room
+// as fresh typing, and the room committed it over a push made in between
+// (icon4py-plan, `2f6b2ff`, 2026-12-08). The form's `autocomplete="off"` stops
+// the restore in Firefox; this holds whether or not a browser honours it.
+let BASELINE = FORM.dataset.base;
+BASE.value = BASELINE;
 
 function changed() {
   const fields = {};
@@ -5256,7 +5270,7 @@ _PROMOTE = """
 <div id="promote">
   {% if kinds|length > 1 %}
   <label for="into">Promote this into</label>
-  <select id="into">
+  <select id="into" autocomplete="off">
     {% for value, label in kinds %}<option value="{{ value }}">{{ label }}</option>
     {% endfor %}
   </select>

@@ -4218,6 +4218,68 @@ def test_a_draft_against_a_plan_that_moved_in_git_is_merged_and_not_written_over
     assert not [line for line in said if "Content Security Policy" in line], said
 
 
+@pytest.mark.parametrize("moved", [True, False], ids=["base-moved-by-the-room", "base-as-rendered"])
+def test_a_reload_in_firefox_does_not_bring_back_the_base_a_room_moved(
+    serving: int, plan: Path, monkeypatch: pytest.MonkeyPatch, moved: bool
+):
+    """The test above again, in the browser that restores hidden inputs.
+
+    icon4py-plan, 2026-12-08: `2f6b2ff` reverted a 480-line section pushed from a
+    terminal two minutes earlier, and nobody pressed Save. The room's `saved`
+    handler had moved `BASE.value` forward by script, so the tab had left a draft
+    on that commit. Firefox restores a script-set form control on reload, hidden
+    inputs included, and rewrites the `value` attribute as well, all before the
+    page's script runs. `BASELINE` was read from the box, so it held the old
+    commit too, `draftedElsewhere` compared old against old and let the page into
+    the room, and the room committed the draft over the push in its quiet window.
+
+    Chrome restores none of this, which is why the test above passed throughout.
+    `moved=False` is the control: the same draft and the same push with the base
+    left as the server wrote it, which stayed out of the room before the fix too.
+    """
+    from marionette import Firefox, firefox
+
+    # The quiet window is not what is under test. At twenty seconds, a room joined
+    # by mistake would not have committed by the time this looks.
+    monkeypatch.setattr(coedit, "QUIET_SECONDS", 1.0)
+    edit = "A LINE THE ROOM COMMITTED FROM THIS TAB"
+    paragraph = "A SECTION PUSHED FROM A TERMINAL AFTERWARDS"
+    with Firefox(firefox()) as browser:
+        browser.go(f"http://127.0.0.1:{serving}/detail/{TASK}?editor=plain")
+        # The room's save, and what its `saved` handler does to this tab's page.
+        commit_directly(plan, {**SEED, PATH: SEED[PATH] + "\n" + edit + "\n"}, "the room")
+        saved = git_head(plan)
+        if moved:
+            browser.js(f"document.querySelector('[name=base_commit]').value = {saved!r}")
+        browser.js(
+            f"localStorage.setItem('openproj:draft:2:{TASK}', JSON.stringify("
+            f"{{base: {saved!r}, text: document.querySelector('[name=body]').value"
+            f" + {('\n' + edit + '\n')!r}}}))"
+        )
+        commit_directly(
+            plan, {**SEED, PATH: SEED[PATH] + "\n" + edit + "\n" + paragraph + "\n"}, "push"
+        )
+        pushed = git_head(plan)
+        browser.js("document.documentElement.dataset.before = 'reload'")
+        browser.js("setTimeout(() => location.reload(), 0)")
+        until(
+            lambda: browser.js(
+                "document.readyState === 'complete' && !document.documentElement.dataset.before"
+            ),
+            "the page never came back from the reload",
+        )
+        # Long enough to be welcomed, and for a room's quiet window and the
+        # one-second tick that reads it to have gone by.
+        time.sleep(4)
+        base = browser.js("document.querySelector('[name=base_commit]').value")
+
+    assert git_head(plan) == pushed, (
+        "the tab joined a room and the room committed the draft over the push"
+    )
+    assert paragraph in stored_body(plan)
+    assert base == saved, f"the draft lost the commit it was written on: {base}"
+
+
 def test_a_commit_the_room_made_is_not_somebody_else_changing_it(client):
     """The banner that says "this was just changed by somebody else", over a
     document that had just been synced letter by letter.
