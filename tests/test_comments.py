@@ -1231,7 +1231,8 @@ const shut = panel.hidden;
 const doc = () => document.querySelector('.doc.read').getBoundingClientRect();
 const closedWidth = doc().width;
 if (shut) document.getElementById('comments-toggle').click();
-await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+// A timeout and not a frame: a headless run dumping the DOM paints no frames.
+await new Promise(done => setTimeout(done, 50));
 const mark = document.querySelector('mark.cm');
 const box = mark.getBoundingClientRect();
 const open = panel.getBoundingClientRect();
