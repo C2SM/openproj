@@ -1546,15 +1546,17 @@ def test_selecting_text_offers_comment_and_suggest(reviewed, tmp_path):
 # route answered, put where the page would put it, since a file has no server.
 # The page's fetch is caught so the anchor it asks for can be read back.
 _IN_THE_PREVIEW = """
-const pane = document.getElementById('body-preview');
-pane.innerHTML = PREVIEW;
-pane.hidden = false;
-document.querySelector('.doc.read').hidden = true;
 const asked = [];
 window.fetch = (url, options) => {
-  asked.push({url: String(url), body: JSON.parse(options.body)});
+  asked.push({url: String(url), body: JSON.parse(options.body || 'null')});
   return new Promise(() => {});
 };
+// Into Write and preview the way a reader goes, since the pane is inside the
+// editing column and a selection in a box that is not drawn is empty.
+document.getElementById('view-both').click();
+await new Promise(done => setTimeout(done, 300));
+const pane = document.getElementById('body-preview');
+pane.innerHTML = PREVIEW;
 const words = [...pane.querySelectorAll('p')]
   .find(p => p.textContent.includes('tapdeck reference'));
 const node = [...words.childNodes].find(n => n.nodeType === 3 && n.data.includes('tapdeck'));
@@ -1592,7 +1594,8 @@ def test_words_selected_in_the_preview_are_offered_and_anchored(reviewed, tmp_pa
     assert got["chooser"], "selecting words in the preview drew no chooser"
     [anchor] = got["asked"]
     assert anchor["selected"] == "tapdeck reference", got
-    assert (anchor["startline"], anchor["endline"]) == (1, 1), got
+    # One paragraph over both lines of the body.
+    assert (anchor["startline"], anchor["endline"]) == (1, 2), got
 
 
 # The box for a new thread opens where the thread will be once it is saved, so

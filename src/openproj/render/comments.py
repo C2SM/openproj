@@ -385,7 +385,7 @@ function shownDocument() {
 // Whether a preview block is the saved one: the anchor is asked for by line in
 // the saved text, so a block typed above it moves it to lines that hold
 // something else there.
-function saved(block) {
+function unchanged(block) {
   const flat = element => element.textContent.replace(/\s+/g, ' ').trim();
   const there = [...reading().querySelectorAll('[data-startline]')].find(one =>
     one.dataset.startline === block.dataset.startline && one.tagName === block.tagName);
@@ -410,7 +410,7 @@ function selectionInDocument() {
     startline: Number(first.dataset.startline),
     endline: Number(last.dataset.endline || last.dataset.startline),
     rect: range.getBoundingClientRect(),
-    unsaved: doc !== reading() && !(saved(first) && saved(last)),
+    unsaved: doc !== reading() && !(unchanged(first) && unchanged(last)),
   };
 }
 
