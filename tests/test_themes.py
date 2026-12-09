@@ -329,7 +329,7 @@ button.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true}))
 button.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
 await new Promise(done => setTimeout(done, 50));
 return {opened, picked: document.documentElement.dataset.scheme ?? null,
-        face: button.textContent.trim(), shut: list.hidden};
+        face: button.querySelector('.chipword').textContent.trim(), shut: list.hidden};
 """
 
 
@@ -364,6 +364,47 @@ def test_the_picker_opens_under_itself_whichever_scheme_is_chosen(tmp_path: Path
     assert got["picked"] is None, "Home and Enter did not pick the app's own colours"
     assert got["face"] == "openproj", got
     assert got["shut"], "the list stayed open after a pick"
+
+
+_WIDTHS = """
+const button = document.getElementById('scheme');
+const list = document.getElementById('schemes');
+const widths = [];
+for (const row of list.querySelectorAll('[role=option]')) {
+  button.value = row.dataset.value;
+  button.dispatchEvent(new Event('change', {bubbles: true}));
+  await new Promise(done => setTimeout(done, 0));
+  button.focus();
+  button.click();
+  widths.push({scheme: row.dataset.value,
+               face: button.querySelector('.chipword').textContent.trim(),
+               button: button.getBoundingClientRect().width,
+               list: list.getBoundingClientRect().width});
+  button.click();
+}
+return widths;
+"""
+
+
+def test_the_picker_is_one_width_whichever_scheme_is_chosen(tmp_path: Path):
+    """jcanton, 2026-12-09: "the width of the menu changes depending on the
+    selected scheme, let's fix it to the widest."
+
+    The list is at least its button's width, and the button was its chosen
+    label's. So `openproj` chosen drew a narrower button and a narrower menu than
+    `Solarized` chosen. Every label now sits unseen under the chosen one.
+    """
+    page = render_table(
+        build_index(*_seed(), date(2026, 8, 17)), ROUTES, base_commit=HEAD, may_write=True
+    )
+    got = measured_in(
+        chrome(), page, tmp_path / "widths.html", 1200, _WIDTHS, height=900, patience=2000
+    )
+
+    assert len(got) == len(FAMILIES) + 1, got
+    assert [one["face"] for one in got[1:]] == [family.label for family in FAMILIES], got
+    assert len({round(one["button"], 1) for one in got}) == 1, got
+    assert len({round(one["list"], 1) for one in got}) == 1, got
 
 
 _GLYPH = """
