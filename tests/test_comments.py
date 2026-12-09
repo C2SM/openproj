@@ -1239,7 +1239,20 @@ const open = panel.getBoundingClientRect();
 const body = doc();
 const facts = document.querySelector('.panes > .facts').getBoundingClientRect();
 const main = document.querySelector('.panes > .main').getBoundingClientRect();
+const grip = document.getElementById('grip');
+const panes = () => document.querySelector('.panes').getBoundingClientRect().right;
+const inner = el => {
+  const style = getComputedStyle(el);
+  return el.offsetWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+};
+const panelInner = inner(panel), factsInner = inner(document.querySelector('.panes > .facts'));
+const gripOpen = grip.hidden ? null : parseFloat(grip.style.left), panesOpen = panes();
+document.getElementById('comments-toggle').click();
+await new Promise(done => setTimeout(done, 50));
+const gripShut = grip.hidden ? null : parseFloat(grip.style.left), panesShut = panes();
 return {
+  gripOpen, panesOpen, gripShut, panesShut, panelInner, factsInner,
   shut,
   background: getComputedStyle(mark).backgroundColor,
   panelGround: getComputedStyle(panel).backgroundColor,
@@ -1286,8 +1299,18 @@ def test_the_panel_is_a_column_between_the_document_and_the_facts(reviewed, tmp_
     assert got["bodyRight"] <= got["panelLeft"] < got["panelRight"] <= got["factsLeft"], got
     # As wide as the facts, and the document keeps its width: the page grows by
     # the column instead of jumping to the window's width.
-    assert abs(got["panelWidth"] - got["factsWidth"]) <= 2, got
+    assert abs(got["panelInner"] - got["factsInner"]) <= 2, got
     assert abs(got["bodyWidth"] - got["closedWidth"]) <= 2, got
+
+
+def test_the_width_handle_follows_the_panel_open_and_shut(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    got = measured_in(chrome(), demo_page(client), tmp_path / "grip.html", 1600, _PAINTED)
+    assert got["panesShut"] < got["panesOpen"] - 100, got
+    assert abs(got["gripOpen"] - got["panesOpen"]) <= 1, got
+    assert abs(got["gripShut"] - got["panesShut"]) <= 1, got
 
 
 def test_narrower_the_facts_go_on_top_and_the_panel_takes_the_whole_height(reviewed, tmp_path):

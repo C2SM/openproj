@@ -206,6 +206,11 @@ function showReview(open) {
   TOGGLE.setAttribute('aria-expanded', String(open));
   ARTICLE.classList.toggle('with-comments', open);
   remembered.set(REVIEW_KEY, open ? 'yes' : 'no');
+  // `.panes` is a column wider or narrower now, and the width handle is parked
+  // on its edge: left where it was, it sat between the panel and the facts. The
+  // editor's line numbers and seat bands are measured against the box as well.
+  if (typeof place === 'function') place();
+  dispatchEvent(new Event('openproj:editing'));
 }
 TOGGLE.onclick = () => showReview(REVIEW.hidden);
 {
@@ -620,16 +625,23 @@ article.record.editing .cm-how { display: none; }
    the whole page, whose (0,4,1) hides every pane but the document.
    (0,4,1) against the base `.panes` (0,1,0) and the split's (0,3,1). */
 article.record.with-comments:not(.view-both) .panes {
-  width: calc(var(--measure) + 22.5rem);
+  width: calc(var(--measure) + var(--side) + var(--seam));
 }
 /* Three columns when they fit: document, comments, facts. 76rem leaves the
    document 31rem, about what it has beside the facts alone at the measure. The
    `:has` selectors are (0,4,0) and more, over the facts' own (0,2,0) placement;
    the document and the facts span every row, so the row template below is inert
    here. */
+/* As a column the panel is the whole height and its edges are seams, the same
+   rule and room as every other join in `.panes`. Its ground runs from its own
+   rule to the facts' rule: the negative margin takes it over the gap, and the
+   padding gives the room back, so its text is as wide as the facts'. Both are
+   (0,3,0) over the box above at (0,2,0). */
 @container (min-width: 76rem) {
   .panes > .comments:not([hidden]) {
     grid-column: 2; grid-row: 1 / -1; overflow: auto; min-height: 0;
+    border-left: 1px solid var(--line); border-radius: 0;
+    padding: .9rem var(--seam); margin-right: calc(-1 * var(--seam));
   }
   .panes:has(> .comments:not([hidden])) > .facts { grid-column: 3; }
   .panes:has(> .comments:not([hidden])) > :is(.main, .facts) { grid-row: 1 / -1; }
@@ -648,6 +660,7 @@ article.record.with-comments:not(.view-both) .panes {
   }
   .panes > .comments:not([hidden]) {
     grid-column: 2; grid-row: 1 / -1; overflow: auto; min-height: 0;
+    border-left: 1px solid var(--line); border-radius: 0; padding: .9rem var(--seam);
   }
 }
 /* The rows that layout needs, for the reading view: the editor has had them

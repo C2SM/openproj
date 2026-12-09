@@ -493,11 +493,12 @@ textarea.dropping { outline: 2px dashed var(--accent); outline-offset: -2px; }
    wrapped them at every width from 1000 to 1920 with the break inside a group;
    `flex: none` stopped that by refusing to shrink at all, with a `max-width:
    40rem` query to give the shrink back on a phone. But the column the bar is
-   drawn in is not the window: beside the fields it is the measure less 22.5rem,
-   600px in a 1000px window, and the query never fired there. The marks ran off
-   the end of the column, which is a scrollport, so the full-page toggle — the
-   last thing on the row — sat 53px past its edge and could not be pressed. The
-   Template button, 2026-10-09, made that the case at the default measure too.
+   drawn in is not the window: beside the fields it is the measure less the
+   facts' track and a seam, about 600px in a 1000px window, and the query never
+   fired there. The marks ran off the end of the column, which is a scrollport,
+   so the full-page toggle — the last thing on the row — sat 53px past its edge
+   and could not be pressed. The Template button, 2026-10-09, made that the case
+   at the default measure too.
 
    The message no longer shares the row at all — see `.markbar > .hint` — so
    nothing but the toggle competes with the marks for it, and the toggle is a
@@ -833,13 +834,13 @@ article.record.view-both #body-preview { height: 100%; overflow-y: auto;
    content, and one unbroken line of prose is wider than half a window — which
    pushed the other pane off the side instead of wrapping.
 
-   The middle track is the 1.5rem a plain grid would spend on `column-gap`, so
-   the handle lands exactly in the space between the panes. `display: grid` is
+   The middle track is two seams, the room either side of every other join in
+   `.panes`, so the handle's line lands where the facts' and the comments' do. `display: grid` is
    declared here and not on a bare `.bodysplit`, because outside this view the
    split holds one visible pane and a block is the honest layout for it. */
 article.record.view-both .bodysplit {
   display: grid;
-  grid-template-columns: minmax(0, var(--split, 1fr)) 1.5rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, var(--split, 1fr)) calc(2 * var(--seam)) minmax(0, 1fr);
 }
 /* Not a control in either of the other two views, on the pages that inline this
    sheet with no document to split — the cycle page, the cycles index and the
@@ -870,11 +871,15 @@ article.record.view-both #splitter::before {
    page's margin with nothing else to say it is there, this one is an ink change
    on a rule the reader can already see, and a second animated rule in an app
    whose motion is one rule, one comment and one inventory test would cost all
-   three to buy nothing. */
+   three to buy nothing.
+
+   **Nothing at rest**, so that this join looks like every other one in `.panes`
+   until the pointer is on it: the cursor and the grip under it say it can be
+   dragged. 20px wide and centred, the width it had in the 1.5rem track. */
 article.record.view-both #splitter::after {
-  content: ""; position: absolute; left: 2px; right: 2px; top: 50%; height: 48px;
-  transform: translateY(-50%); border-radius: 2px; background: var(--line-strong);
-  opacity: .35;
+  content: ""; position: absolute; left: calc(50% - 10px); width: 20px; top: 50%;
+  height: 48px; transform: translateY(-50%); border-radius: 2px;
+  background: var(--line-strong); opacity: 0;
 }
 article.record.view-both #splitter:hover::after,
 article.record.view-both #splitter.dragging::after {
@@ -899,11 +904,12 @@ article.record.view-both #splitter.dragging::after {
    `cascade.py` skips at-rules by construction, so this half is asked of Chrome. */
 @container (width < 56rem) {
   article.record.view-both .bodysplit {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 1.5rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(2 * var(--seam));
   }
   article.record.view-both #splitter { display: none; }
   article.record.view-both #body-preview {
-    border-left: 1px solid var(--line); padding-left: .75rem; margin-left: -.75rem;
+    border-left: 1px solid var(--line); padding-left: var(--seam);
+    margin-left: calc(-1 * var(--seam));
   }
 }
 /* Preview only: the box goes, and the two bars of CONTROLS go with it. A toolbar
@@ -1360,7 +1366,16 @@ article.record > form { display: flex; flex-direction: column; flex: 1; min-heig
      in one of them. */
   overflow: auto;
   container-type: inline-size;
-  display: grid; gap: 0 2.5rem;
+  /* **Every join between two columns is one seam**: a 1px rule with this much
+     room on either side of it, whether it is the facts' edge, the comments
+     panel's or the splitter between the editor and the preview. jcanton,
+     2026-12-09: "the exact same style separator between the four columns". It
+     was 2.5rem then a rule then 1.5rem beside the facts, and .75rem a side at the
+     splitter. A token because the splitter's track, the preview's narrow-window
+     rule and the comments column all have to agree with the gap here.
+     `--side` is the facts' track, for the comments column to be as wide. */
+  --seam: 1.25rem; --side: 20rem;
+  display: grid; gap: 0 var(--seam);
   /* Both of these used to be inside the query below and neither may stay there,
      because a container cannot answer its own query: `container-type` makes
      this element the container, `@container` reaches its DESCENDANTS, and a
@@ -1377,7 +1392,7 @@ article.record > form { display: flex; flex-direction: column; flex: 1; min-heig
   /* 20rem and not less: these are the controls the record is edited through, and
      a reviewers box too narrow to show three logins is a sidebar that looks
      tidier than the page it replaced and is worse to use. */
-  grid-auto-columns: 20rem;
+  grid-auto-columns: var(--side);
   /* `stretch`, and it was `start` until 2026-09-16. Still inert while the panes
      are stacked, for the reason that line always gave — one item per row, so a
      row is its item's height and the two keywords draw the same box. Side by
@@ -1392,7 +1407,7 @@ article.record > form { display: flex; flex-direction: column; flex: 1; min-heig
 @container (min-width: 56rem) {
   .panes > .main { grid-column: 1; grid-row: 1; }
   .panes > .facts { grid-column: 2; grid-row: 1; border-left: 1px solid var(--line);
-                    padding-left: 1.5rem; }
+                    padding-left: var(--seam); }
   /* Half a sidebar is not two columns. Stacked, each fact is a caption over its
      value and reads down the edge of the page. */
   .panes > .facts dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
