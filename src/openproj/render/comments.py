@@ -518,6 +518,9 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
 .comments { font-size: .92rem; }
 .comments h2 { font-size: 1rem; margin: 0 0 .4rem; }
 .cm-how { margin: 0 0 .6rem; }
+/* New threads are started from the read view; the editor has no selection to
+   start one from, so it does not say how. (0,3,0) over the rule above. */
+article.record.editing .cm-how { display: none; }
 .cm-form { display: grid; gap: .3rem; margin: 0 0 .9rem; }
 .cm-form textarea { width: 100%; font: inherit; resize: vertical; }
 .cm-form .cm-row { display: flex; gap: .4rem; }
@@ -540,6 +543,9 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
                             padding-top: .4rem; }
 .cm-by { margin: 0; color: var(--muted); }
 .cm-by strong { color: var(--fg); }
+/* A comment is a `.doc` for its markdown and not for its frame: the document's
+   rule and gap above it are (0,1,0), and this (0,2,0) takes them off. */
+.cm-body.doc { border-top: 0; padding-top: 0; }
 .cm-body > :first-child { margin-top: .2rem; }
 .cm-body > :last-child { margin-bottom: .2rem; }
 .cm-own, .cm-actions { margin: .2rem 0 0; display: flex; gap: .4rem; flex-wrap: wrap; }
@@ -550,12 +556,22 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
               background: var(--surface); border: 1px solid var(--line);
               border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / .15); }
 /* Beside the document when there is room: a third column, its own scrollport, as
-   the facts are. Which way the cascade resolves: `.panes > .comments` inside the
-   query is (0,2,0), the same weight as the facts' placement, and nothing else
-   places it. */
-@container (min-width: 56rem) {
+   the facts are. 70rem and not the facts' own threshold: at 1100px three columns
+   left the document 360px wide, and below this the panel follows the body.
+   Which way the cascade resolves: `.panes > .comments` inside the query is
+   (0,2,0), the same weight as the facts' placement, and nothing else places it. */
+@container (min-width: 70rem) {
   .panes > .comments { grid-column: 3; grid-row: 1 / -1; border-left: 1px solid var(--line);
                        padding-left: 1.5rem; overflow: auto; min-height: 0; }
+}
+/* Between the facts' threshold and that one there are two columns and no room
+   for a third, and a panel left to auto-placement went into a second row and
+   squeezed both scrollports above it. So an open panel takes the facts' column,
+   and closing it gives the column back: the toggle is the person asking. */
+@container (56rem <= width < 70rem) {
+  .panes > .comments { grid-column: 2; grid-row: 1; border-left: 1px solid var(--line);
+                       padding-left: 1.5rem; overflow: auto; min-height: 0; }
+  .panes:has(> .comments:not([hidden])) > .facts { display: none; }
 }
 /* Room for that column: the measure is the document's width, and three columns
    do not fit in it. (0,3,0) against the base `.panes` (0,1,0). */

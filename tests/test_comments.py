@@ -1205,3 +1205,95 @@ def test_the_landing_list_shows_the_count_beside_the_title(reviewed):
     row = page.first("tr", data_id=TASK)
     badge = row.first("span", "cm-count")
     assert badge is not None and badge.text() == "4"
+
+
+
+def test_a_code_span_that_wraps_a_line_does_not_end_the_highlights_after_it():
+    # markdown-it hands over the span's content with the line break as a space,
+    # so it is not in the source as written; before `_found_in` every mark after
+    # it in the paragraph was dropped, and every selection there was refused.
+    body = "compare against `atol=1e-13,\nrtol=1e-14` derived from nothing.\n"
+    start = body.index("derived from nothing")
+    html = str(_markdown(body, STATIC, marks=[(start, start + 20, "t1234567")]))
+    assert '<mark class="cm" data-thread="t1234567">derived from nothing</mark>' in html
+    assert selected(body, "derived from nothing", "rtol=1e-14 ") == "derived from nothing"
+
+
+# In a real browser: the claims here are about what is painted and where.
+
+_PAINTED = """
+const mark = document.querySelector('mark.cm');
+const box = mark.getBoundingClientRect();
+const panel = document.getElementById('comments').getBoundingClientRect();
+const body = document.querySelector('.doc.read').getBoundingClientRect();
+return {
+  background: getComputedStyle(mark).backgroundColor,
+  width: box.width, height: box.height,
+  panelLeft: panel.left, panelTop: panel.top, panelWidth: panel.width,
+  bodyRight: body.right, bodyBottom: body.bottom,
+  hidden: document.getElementById('comments').hidden,
+};
+"""
+
+
+def demo_page(client: TestClient) -> str:
+    return signed_in(client).get(f"/detail/{TASK}").text
+
+
+def test_a_highlight_is_painted(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    got = measured_in(chrome(), demo_page(client), tmp_path / "mark.html", 1280, _PAINTED)
+    assert got["background"] not in ("rgba(0, 0, 0, 0)", "transparent"), got
+    assert got["width"] > 0 and got["height"] > 0, got
+
+
+def test_the_panel_opens_beside_the_body_at_1440_and_below_it_on_a_phone(reviewed, tmp_path):
+    from browser import chrome, measured_in, measured_on_a_phone
+
+    _, client = reviewed
+    page = demo_page(client)
+    wide = measured_in(chrome(), page, tmp_path / "wide.html", 1440, _PAINTED)
+    assert not wide["hidden"], "four open threads and the panel did not open"
+    assert wide["panelLeft"] >= wide["bodyRight"], wide
+    phone = measured_on_a_phone(chrome(), {"record": page}, tmp_path / "phone", _PAINTED)
+    narrow = phone["record"]
+    assert narrow["panelTop"] >= narrow["bodyBottom"], narrow
+    assert narrow["panelWidth"] <= 390, narrow
+
+
+_CHOOSER = """
+const words = [...document.querySelectorAll('.doc.read p')]
+  .find(p => p.textContent.includes('tapdeck reference'));
+const node = [...words.childNodes].find(n => n.nodeType === 3 && n.data.includes('tapdeck'));
+const range = document.createRange();
+const at = node.data.indexOf('tapdeck');
+range.setStart(node, at);
+range.setEnd(node, at + 'tapdeck reference'.length);
+getSelection().removeAllRanges();
+getSelection().addRange(range);
+document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+await new Promise(done => setTimeout(done, 50));
+const chooser = document.querySelector('.cm-chooser');
+if (!chooser) return {chooser: false};
+const buttons = [...chooser.querySelectorAll('button')];
+buttons[0].focus();
+const box = chooser.getBoundingClientRect();
+return {
+  chooser: true,
+  words: buttons.map(b => b.textContent),
+  focused: document.activeElement === buttons[0],
+  visible: box.width > 0 && box.height > 0,
+};
+"""
+
+
+def test_selecting_text_offers_comment_and_suggest(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    got = measured_in(chrome(), demo_page(client), tmp_path / "pick.html", 1280, _CHOOSER)
+    assert got["chooser"], "selecting words drew no chooser"
+    assert got["words"] == ["Comment", "Suggest a change"]
+    assert got["visible"] and got["focused"], got

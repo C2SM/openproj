@@ -955,14 +955,31 @@ def _pieces(tokens: Sequence[Token], src: str, lines: tuple[int, int] | None = N
         cursor, end = max(cursor, offset(span[0])), offset(span[1])
         for child in token.children or []:
             if child.type in ("text", "code_inline") and child.content:
-                where = src.find(child.content, cursor, end)
+                where, upto = _found_in(src, child.content, cursor, end)
                 if where == -1:
                     break
-                found.append(Piece(child.content, where, where + len(child.content), at))
-                cursor = where + len(child.content)
+                found.append(Piece(child.content, where, upto, at))
+                cursor = upto
             elif child.type in ("softbreak", "hardbreak"):
                 found.append(Piece(" ", cursor, cursor, at))
     return found
+
+
+def _found_in(src: str, content: str, start: int, end: int) -> tuple[int, int]:
+    """Where a child's text is in the source, as (start, end), or (-1, -1).
+
+    Exactly, nearly always. A code span that wraps a line is the exception:
+    markdown-it hands over its content with the line break turned into a space,
+    so `atol=1e-13,` / `rtol=1e-14` is not in the source as written, and before
+    this nothing after it in the paragraph could be highlighted or selected.
+    The fallback lets any run of spaces stand for any run of whitespace.
+    """
+    where = src.find(content, start, end)
+    if where != -1:
+        return where, where + len(content)
+    pattern = r"\s+".join(re.escape(word) for word in content.split(" ") if word)
+    match = re.compile(pattern).search(src, start, end) if pattern else None
+    return (match.start(), match.end()) if match else (-1, -1)
 
 
 def _widened(src: str, pieces: list[Piece], first: int, last: int, start: int, end: int):
@@ -1024,7 +1041,9 @@ def span_for(
         last_inline = piece.inline
         for offset, char in enumerate(piece.text):
             text.append(char)
-            here = piece.start + offset if piece.end > piece.start else piece.start
+            # Clamped: a piece found by `_found_in`'s fallback can be shorter in
+            # the source than its text, and an offset past its end is nowhere.
+            here = min(piece.start + offset, max(piece.end - 1, piece.start))
             origin.append((number, here))
     joined, kept = "", []
     for char, came in zip(text, origin, strict=True):
