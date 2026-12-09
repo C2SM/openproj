@@ -1084,6 +1084,8 @@ def test_a_refused_press_says_why_and_leaves_the_panel(reviewed):
 
 def test_every_action_is_in_the_menu_at_the_comments_corner(as_production):
     _, client = as_production
+    # Asked first: `signed_in` leaves the client signed in.
+    assert panel_of(page_of(client)).all("details", "cm-menu") == []
     writer = page_of(signed_in(client))
     menus = card(writer, "t0000003").all("details", "cm-menu")
     assert [one.words() for one in menus[0].all("button")] == [
@@ -1092,7 +1094,6 @@ def test_every_action_is_in_the_menu_at_the_comments_corner(as_production):
     assert card(writer, "t0000003").all("p", "cm-actions") == []
     resolved = card(writer, "t0000005").first("details", "cm-menu")
     assert [one.words() for one in resolved.all("button")] == ["Edit", "Delete thread"]
-    assert panel_of(page_of(client)).all("details", "cm-menu") == []
 
 
 def test_edit_opens_a_suggestion_as_its_block_and_the_words_under_it(reviewed):
@@ -1137,7 +1138,7 @@ def test_a_block_starts_a_suggestion_and_is_refused_where_there_are_no_words(rev
     path, client = reviewed
     signed_in(client)
     anchor = post(client, f"/api/comments/{TASK}/anchor", selected="two ranks",
-                  before="and only with ", startline=0, endline=0).json()
+                  before="and only with ", startline=1, endline=2).json()
     made = post(client, f"/api/comments/{TASK}", anchor=anchor,
                 body="```suggestion\ntwo or more ranks\n```\n\nThree too.")
     assert made.status_code == 200, made.text
