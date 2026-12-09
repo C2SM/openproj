@@ -76,7 +76,8 @@ _CARD = """
          {%- if thread.suggestion is not none %}
          data-suggestion="{{ thread.suggestion }}"{% endif %}
          {%- if thread.anchor %} data-quote="{{ thread.anchor.quote }}"{% endif %}
-         {%- if item.lines %} data-lines="{{ item.lines[0] }} {{ item.lines[1] }}"{% endif %}>
+         {%- if item.lines %} data-lines="{{ item.lines[0] }} {{ item.lines[1] }}"{% endif %}
+         {%- if item.place %} data-place="{{ item.place|join(' ') }}"{% endif %}>
   {% if thread.anchor %}
   <blockquote class="cm-quote">
     {% if item.state == "open" -%}
@@ -271,7 +272,7 @@ async function refreshReview() {
       const home = (comment && REVIEW.querySelector(`[data-comment="${comment}"]`))
         || (thread && REVIEW.querySelector(`.cm-thread[data-thread="${thread}"]`));
       if (home) home.append(form);
-      else REVIEW.insertBefore(form, REVIEW.querySelector('h2').nextSibling);
+      else placeDraft(form);
     }
     const again = document.getElementById('cm-whole');
     if (again && kept) again.value = kept;
@@ -374,11 +375,28 @@ function blockOf(node) {
   return element ? element.closest('[data-startline]') : null;
 }
 
+// The words on the screen: the reading view, or in Write and preview the live
+// preview, which is drawn from the box and not from what is saved.
+function shownDocument() {
+  const pane = document.getElementById('body-preview');
+  return pane && !pane.hidden ? pane : reading();
+}
+
+// Whether a preview block is the saved one: the anchor is asked for by line in
+// the saved text, so a block typed above it moves it to lines that hold
+// something else there.
+function unchanged(block) {
+  const flat = element => element.textContent.replace(/\s+/g, ' ').trim();
+  const there = [...reading().querySelectorAll('[data-startline]')].find(one =>
+    one.dataset.startline === block.dataset.startline && one.tagName === block.tagName);
+  return !!there && flat(there) === flat(block);
+}
+
 function selectionInDocument() {
   const selection = getSelection();
   if (!selection.rangeCount || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
-  const doc = reading();
+  const doc = shownDocument();
   if (!doc || !doc.contains(range.commonAncestorContainer)) return null;
   const first = blockOf(range.startContainer), last = blockOf(range.endContainer);
   if (!first || !last) return null;
@@ -392,13 +410,39 @@ function selectionInDocument() {
     startline: Number(first.dataset.startline),
     endline: Number(last.dataset.endline || last.dataset.startline),
     rect: range.getBoundingClientRect(),
+    unsaved: doc !== reading() && !(unchanged(first) && unchanged(last)),
   };
+}
+
+// A new thread's box goes where the panel's order will put the thread (whole
+// record, open by place in the text, outdated, resolved), so the threads around
+// it are in sight and nothing jumps when it is saved. A box for the whole
+// record, or one with no place, goes under the heading.
+function placeDraft(form) {
+  const key = (form.dataset.place || '').split(' ').filter(Boolean).map(Number);
+  if (!key.length) {
+    REVIEW.insertBefore(form, REVIEW.querySelector('h2').nextSibling);
+    return;
+  }
+  const later = card => {
+    const at = card.dataset.place.split(' ').map(Number);
+    const differs = at.findIndex((value, index) => value !== key[index]);
+    return differs !== -1 && at[differs] > key[differs];
+  };
+  const next = [...REVIEW.children].find(child =>
+    child.matches('.cm-thread[data-state=outdated], .cm-resolved-fold')
+    || (child.matches('.cm-thread[data-place]') && later(child)));
+  REVIEW.insertBefore(form, next || null);
 }
 
 async function begin(kind, picked) {
   dropChooser();
   if (!picked || !picked.selected.trim()) {
     announce('Select some words in the document first.');
+    return;
+  }
+  if (picked.unsaved) {
+    announce('Those words are not saved yet. Save, then comment on them.');
     return;
   }
   let response;
@@ -440,8 +484,9 @@ async function begin(kind, picked) {
     quote,
   );
   form.classList.add('cm-opening');
-  const heading = REVIEW.querySelector('h2');
-  REVIEW.insertBefore(form, heading.nextSibling);
+  // By code points, as the server measures the threads' own.
+  form.dataset.place = `${anchor.line} ${anchor.column} ${Array.from(anchor.quote).length}`;
+  placeDraft(form);
   box.focus();
   if (kind === 'suggest') {
     const end = opening.length + anchor.quote.length;

@@ -1541,6 +1541,131 @@ def test_selecting_text_offers_comment_and_suggest(reviewed, tmp_path):
     assert got["visible"] and got["focused"], got
 
 
+# Write and preview: the words are in the live preview, drawn by `/api/preview`
+# from the box, and `.doc.read` is not on the screen. `PREVIEW` is what that
+# route answered, put where the page would put it, since a file has no server.
+# The page's fetch is caught so the anchor it asks for can be read back.
+_IN_THE_PREVIEW = """
+const asked = [];
+window.fetch = (url, options) => {
+  asked.push({url: String(url), body: JSON.parse(options.body || 'null')});
+  return new Promise(() => {});
+};
+// Into Write and preview the way a reader goes, since the pane is inside the
+// editing column and a selection in a box that is not drawn is empty.
+document.getElementById('view-both').click();
+await new Promise(done => setTimeout(done, 300));
+const pane = document.getElementById('body-preview');
+pane.innerHTML = PREVIEW;
+const words = [...pane.querySelectorAll('p')]
+  .find(p => p.textContent.includes('tapdeck reference'));
+const node = [...words.childNodes].find(n => n.nodeType === 3 && n.data.includes('tapdeck'));
+const range = document.createRange();
+const at = node.data.indexOf('tapdeck');
+range.setStart(node, at);
+range.setEnd(node, at + 'tapdeck reference'.length);
+getSelection().removeAllRanges();
+getSelection().addRange(range);
+document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+await new Promise(done => setTimeout(done, 50));
+const chooser = document.querySelector('.cm-chooser');
+if (!chooser) return {chooser: false};
+chooser.querySelector('button').click();
+await new Promise(done => setTimeout(done, 50));
+return {
+  chooser: true,
+  asked: asked.filter(one => one.url.endsWith('/anchor')).map(one => one.body),
+  // Where `announce` speaks: the record page's own status line before the
+  // shell's region.
+  said: (document.getElementById('state') || document.getElementById('announce')).textContent,
+};
+"""
+
+
+def in_the_preview(client: TestClient, body: str) -> str:
+    html = client.post("/api/preview", json={"body": body}).json()["html"]
+    return f"const PREVIEW = {json.dumps(html)};\n{_IN_THE_PREVIEW}"
+
+
+def test_words_selected_in_the_preview_are_offered_and_anchored(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    script = in_the_preview(client, TASK_BODY)
+    got = measured_in(chrome(), demo_page(client), tmp_path / "both.html", 1600, script)
+    assert got["chooser"], "selecting words in the preview drew no chooser"
+    [anchor] = got["asked"]
+    assert anchor["selected"] == "tapdeck reference", got
+    # One paragraph over both lines of the body.
+    assert (anchor["startline"], anchor["endline"]) == (1, 2), got
+
+
+# The box for a new thread opens where the thread will be once it is saved, so
+# nothing jumps and the threads around it stay in sight. `ANCHORS` is what the
+# server's `/anchor` answers for each selection, caught at the page's fetch.
+_OPENED_AT = """
+window.fetch = async (url, options) => {
+  const asked = JSON.parse(options.body);
+  return new Response(JSON.stringify(ANCHORS[asked.selected]), {status: 200});
+};
+const panel = document.getElementById('comments');
+const found = {};
+for (const words of Object.keys(ANCHORS)) {
+  const block = [...document.querySelectorAll('.doc.read p')]
+    .find(p => p.textContent.includes(words));
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode()) && !node.data.includes(words)) {}
+  const range = document.createRange();
+  const at = node.data.indexOf(words);
+  range.setStart(node, at);
+  range.setEnd(node, at + words.length);
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+  document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+  await new Promise(done => setTimeout(done, 50));
+  document.querySelector('.cm-chooser button').click();
+  await new Promise(done => setTimeout(done, 100));
+  const form = panel.querySelector('.cm-draft.cm-opening');
+  const name = element => element ? (element.id || element.className) : null;
+  found[words] = [name(form.previousElementSibling), name(form.nextElementSibling)];
+}
+return found;
+"""
+
+
+def test_a_new_thread_is_written_where_it_will_be(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+
+    def anchor(words: str) -> dict:
+        start = TASK_BODY.index(words)
+        return anchor_for(TASK_BODY, start, start + len(words), base_of(client)).model_dump()
+
+    # The open threads are on "drum seam" and then "two ranks", both on line 1.
+    words = ["artefact", "only, and only", "tapdeck reference"]
+    script = f"const ANCHORS = {json.dumps({one: anchor(one) for one in words})};\n{_OPENED_AT}"
+    got = measured_in(chrome(), demo_page(client), tmp_path / "at.html", 1600, script)
+    assert got["artefact"] == ["thread-t0000001", "thread-t0000002"], got
+    assert got["only, and only"] == ["thread-t0000002", "thread-t0000003"], got
+    # After the last open thread, before the outdated one.
+    assert got["tapdeck reference"] == ["thread-t0000003", "thread-t0000004"], got
+
+
+def test_words_not_saved_yet_are_refused_with_save_first(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    # A paragraph typed above moves every line under it, and the anchor is asked
+    # for by line in the SAVED text, which would find nothing there.
+    script = in_the_preview(client, "A paragraph not saved yet.\n\n" + TASK_BODY)
+    got = measured_in(chrome(), demo_page(client), tmp_path / "unsaved.html", 1600, script)
+    assert got["chooser"], "selecting words in the preview drew no chooser"
+    assert got["asked"] == [], got
+    assert "save" in got["said"].lower(), got
+
+
 
 # What the final review found, each one through the door it was found at.
 
