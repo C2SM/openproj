@@ -1541,6 +1541,73 @@ def test_selecting_text_offers_comment_and_suggest(reviewed, tmp_path):
     assert got["visible"] and got["focused"], got
 
 
+# Write and preview: the words are in the live preview, drawn by `/api/preview`
+# from the box, and `.doc.read` is not on the screen. `PREVIEW` is what that
+# route answered, put where the page would put it, since a file has no server.
+# The page's fetch is caught so the anchor it asks for can be read back.
+_IN_THE_PREVIEW = """
+const pane = document.getElementById('body-preview');
+pane.innerHTML = PREVIEW;
+pane.hidden = false;
+document.querySelector('.doc.read').hidden = true;
+const asked = [];
+window.fetch = (url, options) => {
+  asked.push({url: String(url), body: JSON.parse(options.body)});
+  return new Promise(() => {});
+};
+const words = [...pane.querySelectorAll('p')]
+  .find(p => p.textContent.includes('tapdeck reference'));
+const node = [...words.childNodes].find(n => n.nodeType === 3 && n.data.includes('tapdeck'));
+const range = document.createRange();
+const at = node.data.indexOf('tapdeck');
+range.setStart(node, at);
+range.setEnd(node, at + 'tapdeck reference'.length);
+getSelection().removeAllRanges();
+getSelection().addRange(range);
+document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+await new Promise(done => setTimeout(done, 50));
+const chooser = document.querySelector('.cm-chooser');
+if (!chooser) return {chooser: false};
+chooser.querySelector('button').click();
+await new Promise(done => setTimeout(done, 50));
+return {
+  chooser: true,
+  asked: asked.filter(one => one.url.endsWith('/anchor')).map(one => one.body),
+  said: document.getElementById('announce').textContent,
+};
+"""
+
+
+def in_the_preview(client: TestClient, body: str) -> str:
+    html = client.post("/api/preview", json={"body": body}).json()["html"]
+    return f"const PREVIEW = {json.dumps(html)};\n{_IN_THE_PREVIEW}"
+
+
+def test_words_selected_in_the_preview_are_offered_and_anchored(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    script = in_the_preview(client, TASK_BODY)
+    got = measured_in(chrome(), demo_page(client), tmp_path / "both.html", 1600, script)
+    assert got["chooser"], "selecting words in the preview drew no chooser"
+    [anchor] = got["asked"]
+    assert anchor["selected"] == "tapdeck reference", got
+    assert (anchor["startline"], anchor["endline"]) == (1, 1), got
+
+
+def test_words_not_saved_yet_are_refused_with_save_first(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    # A paragraph typed above moves every line under it, and the anchor is asked
+    # for by line in the SAVED text, which would find nothing there.
+    script = in_the_preview(client, "A paragraph not saved yet.\n\n" + TASK_BODY)
+    got = measured_in(chrome(), demo_page(client), tmp_path / "unsaved.html", 1600, script)
+    assert got["chooser"], "selecting words in the preview drew no chooser"
+    assert got["asked"] == [], got
+    assert "save" in got["said"].lower(), got
+
+
 
 # What the final review found, each one through the door it was found at.
 

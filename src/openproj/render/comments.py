@@ -374,11 +374,28 @@ function blockOf(node) {
   return element ? element.closest('[data-startline]') : null;
 }
 
+// The words on the screen: the reading view, or in Write and preview the live
+// preview, which is drawn from the box and not from what is saved.
+function shownDocument() {
+  const pane = document.getElementById('body-preview');
+  return pane && !pane.hidden ? pane : reading();
+}
+
+// Whether a preview block is the saved one: the anchor is asked for by line in
+// the saved text, so a block typed above it moves it to lines that hold
+// something else there.
+function saved(block) {
+  const flat = element => element.textContent.replace(/\s+/g, ' ').trim();
+  const there = [...reading().querySelectorAll('[data-startline]')].find(one =>
+    one.dataset.startline === block.dataset.startline && one.tagName === block.tagName);
+  return !!there && flat(there) === flat(block);
+}
+
 function selectionInDocument() {
   const selection = getSelection();
   if (!selection.rangeCount || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
-  const doc = reading();
+  const doc = shownDocument();
   if (!doc || !doc.contains(range.commonAncestorContainer)) return null;
   const first = blockOf(range.startContainer), last = blockOf(range.endContainer);
   if (!first || !last) return null;
@@ -392,6 +409,7 @@ function selectionInDocument() {
     startline: Number(first.dataset.startline),
     endline: Number(last.dataset.endline || last.dataset.startline),
     rect: range.getBoundingClientRect(),
+    unsaved: doc !== reading() && !(saved(first) && saved(last)),
   };
 }
 
@@ -399,6 +417,10 @@ async function begin(kind, picked) {
   dropChooser();
   if (!picked || !picked.selected.trim()) {
     announce('Select some words in the document first.');
+    return;
+  }
+  if (picked.unsaved) {
+    announce('Those words are not saved yet. Save, then comment on them.');
     return;
   }
   let response;
