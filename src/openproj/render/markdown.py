@@ -1311,7 +1311,9 @@ def _inlined_assets(bodies: Iterable[str], read: Callable[[str], bytes | None]) 
     return found
 
 
-def preview_html(body: str, links: Links = ROUTES) -> str:
+def preview_html(
+    body: str, links: Links = ROUTES, marks: Sequence[tuple[int, int, str]] = ()
+) -> str:
     """Markdown rendered for the preview pane, exactly as the page will render it.
 
     `_MD` and not a second MarkdownIt: the one built here had tables switched off,
@@ -1322,5 +1324,10 @@ def preview_html(body: str, links: Links = ROUTES) -> str:
     markdown-it-py leaves raw HTML alone by default.
 
     Routes by default: the only thing that asks for a preview is the server.
+    `marks` are the record's threads found in this text, not in the saved one,
+    so a quote the draft has moved is drawn where it now is.
     """
-    return _markdown(without_comments(body), links)
+    if not marks:
+        return _markdown(without_comments(body), links)
+    src, to_body = without_comments_mapped(body)
+    return _markdown(src, links, marks=marks, to_body=to_body)

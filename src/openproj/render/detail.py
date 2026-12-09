@@ -585,6 +585,10 @@ let previewFlight = null;
 // and then rebuilt into the same JSON anyway.
 let previewShown = null;
 
+// A thread added, answered or resolved changes the highlights and not the text,
+// so the skip in `askPreview` would keep the old ones.
+addEventListener('openproj:review', () => { previewShown = null; refreshPreview(true); });
+
 function refreshPreview(now) {
   // The timer is cleared before the guard and not after it. A debounce armed
   // while the pane was on the page outlived the pane being taken off it: type in
@@ -597,7 +601,11 @@ function refreshPreview(now) {
 
 async function askPreview() {
   if (VIEW_PANE.hidden) return;
-  const want = JSON.stringify({body: SURFACE.text()});
+  // The record, so the pane carries its threads' highlights; the create form
+  // has no panel and so none.
+  const reviewed = document.getElementById('comments');
+  const record = reviewed ? reviewed.dataset.record : '';
+  const want = JSON.stringify({body: SURFACE.text(), record});
   if (want === previewShown) return;
   if (previewFlight) previewFlight.abort();
   previewFlight = new AbortController();
@@ -881,6 +889,28 @@ function syncFromPreview() {
   SURFACE.scrollTo(want);
   sourceSetTo = SURFACE.scrolled();
 }
+
+// A card's quote pressed in Write and preview: the caret put on the quote in
+// the draft and its line centred in the box, and the preview levelled with it.
+// The caret because it is what `follow` holds the two panes level by; a pane
+// scrolled on its own would be answered level with a caret somewhere else.
+// Looked for from the line the preview found it on, so an earlier copy of the
+// same words is not the one shown.
+window.showDraftLine = (line, quote) => {
+  const text = SURFACE.text();
+  let from = 0;
+  for (let n = 1; n < line; n++) {
+    const next = text.indexOf('\n', from);
+    if (next === -1) break;
+    from = next + 1;
+  }
+  const at = quote ? text.indexOf(quote, from) : -1;
+  if (at !== -1) from = at;
+  SURFACE.setCaret(from);
+  const point = sourceMap()[text.slice(0, from).split('\n').length - 1];
+  if (point) SURFACE.scrollTo(Math.max(0, point.top - SURFACE.el.clientHeight / 2));
+  follow();
+};
 
 // Through the surface and not through the box: a `<textarea>` scrolls itself and
 // fires `scroll`, Ace scrolls an inner element and reports `changeScrollTop` on

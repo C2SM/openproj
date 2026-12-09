@@ -1666,6 +1666,66 @@ def test_words_not_saved_yet_are_refused_with_save_first(reviewed, tmp_path):
     assert "save" in got["said"].lower(), got
 
 
+def test_the_preview_highlights_the_threads_where_the_draft_has_them(reviewed):
+    _, client = reviewed
+    # Moved down a paragraph, so a mark placed by the saved text's offsets
+    # would land on the wrong words.
+    draft = "A paragraph not saved yet.\n\n" + TASK_BODY
+    html = client.post("/api/preview", json={"body": draft, "record": TASK}).json()["html"]
+    marks = {mark.attrs["data-thread"]: mark.text() for mark in tree(html).all("mark", "cm")}
+    assert marks == {"t0000002": "drum seam", "t0000003": "two ranks"}
+    # The create form names no record and has nothing to highlight.
+    bare = client.post("/api/preview", json={"body": draft}).json()["html"]
+    assert tree(bare).all("mark", "cm") == []
+
+
+# A card's quote pressed in Write and preview, with the words far enough down
+# that both panes have to move to show them. `PREVIEW` is what the server's
+# `/api/preview` answers for the draft, caught at the page's fetch.
+_TO_THE_WORDS = """
+window.fetch = async () => new Response(JSON.stringify({html: PREVIEW}), {status: 200});
+const panel = document.getElementById('comments');
+if (panel.hidden) document.getElementById('comments-toggle').click();
+document.getElementById('view-both').click();
+await new Promise(done => setTimeout(done, 300));
+SURFACE.splice(0, 0, FILLER);
+await new Promise(done => setTimeout(done, 600));
+const pane = document.getElementById('body-preview');
+const mark = pane.querySelector('mark.cm[data-thread="t0000003"]');
+if (!mark) return {mark: false};
+const before = {editor: SURFACE.scrolled(), pane: pane.scrollTop};
+document.querySelector('#thread-t0000003 .cm-goto').click();
+await new Promise(done => setTimeout(done, 100));
+const caret = SURFACE.caret().from;
+const line = SURFACE.text().slice(0, caret).split('\\n').length - 1;
+const caretTop = SURFACE.lineCoords()[line] - SURFACE.scrolled();
+const inPane = mark.getBoundingClientRect(), box = pane.getBoundingClientRect();
+return {
+  mark: true, before, caret, caretTop, editorHeight: SURFACE.el.clientHeight,
+  markSeen: inPane.top >= box.top && inPane.bottom <= box.bottom,
+  lit: mark.classList.contains('cm-lit'),
+};
+"""
+
+
+def test_a_quote_pressed_in_write_and_preview_shows_the_words_on_both_sides(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    filler = "".join(f"Line {n} of words typed above the comments.\n\n" for n in range(80))
+    draft = filler + TASK_BODY
+    preview = client.post("/api/preview", json={"body": draft, "record": TASK}).json()["html"]
+    script = (
+        f"const PREVIEW = {json.dumps(preview)};\nconst FILLER = {json.dumps(filler)};\n"
+        + _TO_THE_WORDS
+    )
+    got = measured_in(chrome(), demo_page(client), tmp_path / "goto.html", 1600, script)
+    assert got["mark"], "the preview drew no highlight for the thread"
+    assert got["caret"] == draft.index("two ranks"), got
+    assert 0 <= got["caretTop"] < got["editorHeight"], got
+    assert got["markSeen"] and got["lit"], got
+
+
 
 # What the final review found, each one through the door it was found at.
 
