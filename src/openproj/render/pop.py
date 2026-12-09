@@ -59,6 +59,7 @@ from .controls import _suggestions
 from .env import _fragment
 from .shell import Links
 from .tokens import (
+    _KIND_MODELS,
     EDITABLE,
     HUMAN,
     LABELS,
@@ -289,8 +290,10 @@ _POP_CORE_STYLE = """
 #pop .popopens:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* A chip being edited holds the picker, whose face is the same chip: the outer one
    gives up its box while it does, or the card draws a chip inside a chip. (1,2,0)
-   over the rung's own `.chip.pri-*` and `.chip.st-*` (0,2,0). */
-#pop .chip.popediting { border-color: transparent; background: none; padding: 0; }
+   over the rung's own `.chip.pri-*` and `.chip.st-*` (0,2,0). The border goes
+   and is not only made transparent: the picker's chip has its own, and two of
+   them made the chip 2px wider on the first press, and the next one moved. */
+#pop .chip.popediting { border: 0; background: none; padding: 0; }
 /* A field this box will not open: the parent of a new child, a value this view
    does not carry. Dimmed rather than removed, for the reason a refused item is
    drawn rather than left out — a row that disappears teaches nothing about why —
@@ -341,6 +344,7 @@ _POP_CORE_STYLE = """
    grumbled at. It is `aria-hidden` and the control carries `aria-required`, so
    this is the sighted half of one fact and never the only half. */
 #pop .popreq { color: var(--sev-blocker); }
+#pop .popreq[data-off] { visibility: hidden; }
 /* The three rules that dressed a form full of boxes were here, and they are
    gone with it: there is no form full of boxes any more. `#pop .popbox` above is
    the one control this box ever draws, and it is (1,1,0) — an id beats the
@@ -1845,7 +1849,7 @@ function popForm(spec) {
       // showing the same value. Staged here rather than read off a control at
       // save time, because on this card there is no control until somebody
       // presses the chip.
-      spec.mode === 'new' ? {status: (POP_SCHEMA.opens || {})[kind] || null} : {},
+      spec.mode === 'new' ? popOpening(kind) : {},
       spec.values || {}),
     names: only || every,
     // Opened the moment the box is drawn, rather than waiting to be clicked.
@@ -1863,6 +1867,14 @@ function popForm(spec) {
     hill: null,
   };
   popDrawForm();
+}
+
+// What a new record of this kind is created with, staged so the chips say it.
+function popOpening(kind) {
+  const opening = {status: (POP_SCHEMA.opens || {})[kind] || null};
+  const priority = (POP_SCHEMA.priority_opens || {})[kind];
+  if (priority) opening.priority = priority;
+  return opening;
 }
 
 // The record the card is drawn from.
@@ -2007,7 +2019,7 @@ function popWireFields(box) {
     // The title line and the two chips have no `<dt>` beside them at all.
     part.setAttribute('role', 'button');
     part.setAttribute('aria-label', popLabel(name) + ': ' + popSaidOf(name));
-    part.onclick = () => popOpenField(name);
+    part.onclick = () => popPressField(name);
     part.onkeydown = event => {
       // **Only this element's own keys, and that is the whole of this line.**
       // The control this opens is a CHILD of the element the listener is on, so
@@ -2026,9 +2038,20 @@ function popWireFields(box) {
       // two are this element's, and a space that scrolls the page under an open
       // card is the page ignoring you.
       event.preventDefault();
-      popOpenField(name);
+      popPressField(name);
     };
   }
+}
+
+// A field pressed open. A ladder chip opens its list on that same press, as the
+// picker it turns into would: it was two presses, the first of which only drew
+// the arrow. Only when this press made the control, because a press on an open
+// picker reaches the shell's own toggle as well.
+function popPressField(name) {
+  const fresh = !POP_FORM.controls.has(name);
+  popOpenField(name);
+  const control = POP_FORM.controls.get(name);
+  if (fresh && control && control.matches('.rungpick')) rungOpen(control);
 }
 
 // What this field says right now, as one line of text — the accessible name of
@@ -2472,16 +2495,6 @@ function popSelectOf(name, value) {
   // parent that is not locked, and a ladder the record is somehow on neither
   // rung of. Offering "— nothing —" for a status would be offering a write the
   // gate refuses on every rung that has one.
-  //
-  // **`priority` on a create is the one box here that does not say what it is
-  // going to write**, and it is a gap in the schema rather than a choice.
-  // `opens` carries the status a new record of each kind opens at — `opens_at`,
-  // the model's own — and there is no such key for the priority, so this form
-  // draws "— nothing —" over a field the create route will fill in as `medium`
-  // from the model's default. The draft row does not have this problem because
-  // the server hands it `DATA.defaults`. Guessing the middle rung of
-  // `priorities` here would be a second copy of a default that lives in the
-  // model; a `defaults` key beside `opens` is where the answer belongs.
   const locked = POP_FORM.mode === 'new' && name === 'parent' && POP_FORM.parent;
   if ((name === 'parent' && !locked) || !raw) options.unshift({value: '', text: POP_NOTHING});
   for (const one of options) {
@@ -2625,17 +2638,22 @@ function popMarkRequired() {
     // record needs a title.
     const part = POP.querySelector(`.card-fact[data-field="${name}"] dt`);
     if (!part) continue;
+    // On every field some status of this kind demands, and unseen where this
+    // one does not. Added and taken away, it widened the label column, and the
+    // whole card moved under the pointer that had just changed the status.
     let star = part.querySelector('.popreq');
-    if (!wanted) { if (star) star.remove(); continue; }
-    if (star) continue;
-    // `aria-hidden` and paired with `aria-required` on the control: a star a
-    // screen reader reads as part of the name is a field called "Owner star",
-    // and a star nobody but a sighted reader gets is half a fact.
-    star = document.createElement('span');
-    star.className = 'popreq';
-    star.setAttribute('aria-hidden', 'true');
-    star.textContent = ' *';
-    part.append(star);
+    if (!(gates[name] || []).length) { if (star) star.remove(); continue; }
+    if (!star) {
+      // `aria-hidden` and paired with `aria-required` on the control: a star a
+      // screen reader reads as part of the name is a field called "Owner star",
+      // and a star nobody but a sighted reader gets is half a fact.
+      star = document.createElement('span');
+      star.className = 'popreq';
+      star.setAttribute('aria-hidden', 'true');
+      star.textContent = ' *';
+      part.append(star);
+    }
+    star.toggleAttribute('data-off', !wanted);
   }
 }
 
@@ -4171,6 +4189,14 @@ def _pop_schema(index: Index | None, rows: bool = True) -> dict | None:
         # status at all: a product opens at nothing, and a map claiming otherwise
         # would put a word in a box that is not drawn.
         "opens": {kind: opens_at(kind) for kind, rung in RUNG.items() if rung.statuses},
+        # And the priority, off the model's default, for the kinds that read one.
+        # Without it the form drew no priority over a create the server would
+        # fill in as `medium`.
+        "priority_opens": {
+            kind: model.model_fields["priority"].default
+            for kind, model in _KIND_MODELS.items()
+            if "priority" not in unread_fields(kind)
+        },
         # The people the page already knows, from the same function the table's
         # suggestion list is filled by. A second reading of "who is on this plan"
         # would disagree with the box beside it the first time somebody joined.

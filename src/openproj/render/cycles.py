@@ -97,7 +97,7 @@ _CYCLE = """
   <span id="unsaved">Nothing to save</span>
   <button type="button" id="save" data-keys="save" disabled>Save</button>
   <span id="state" role="status"></span>
-  <input type="hidden" id="base" value="{{ base_commit }}">
+  <input type="hidden" id="base" value="{{ base_commit }}" autocomplete="off">
 </div>
 {% endif %}
 
@@ -111,7 +111,7 @@ _CYCLE = """
     One fact, twice, differently formatted, is exactly what jcanton asked to have
     removed; the span stays in the markup for a reader the server would refuse a
     write from, where there is no box and it is the only value on the row. -#}
-<form id="setup" onsubmit="return false">
+<form id="setup" autocomplete="off" onsubmit="return false">
   <dl id="facts">
     <dt><label for="starts_on">Starts on</label></dt>
     <dd><span class="read">{{ on(c.starts_on) }}</span>
@@ -277,7 +277,7 @@ _CYCLE = """
 <h2>Goal</h2>
 {% if editable %}
 <p class="editbar goalbar">
-  <textarea id="goal" class="goal" rows="2"
+  <textarea id="goal" class="goal" rows="2" autocomplete="off"
     aria-label="What this cycle is for"
     placeholder="What this cycle is for. Settled at the betting table.">{{ c.goal }}</textarea>
 </p>
@@ -442,7 +442,7 @@ _CYCLE = """
     by every reader on every visit; a placeholder is paid for only by the person
     looking at an empty box. -#}
 {% if editable %}
-<textarea id="notes" class="notes" rows="8" aria-label="Cycle notes"
+<textarea id="notes" class="notes" rows="8" aria-label="Cycle notes" autocomplete="off"
   placeholder="What came up at the betting table — why a pitch was left out,
 what would make it a bet next time. Markdown.">{{ c.raw_body }}</textarea>
 {% else %}
@@ -1881,22 +1881,24 @@ _CYCLES = """
   <h2>Start a cycle</h2>
   <p class="editbar">
     <label class="facet">number
-      <input id="number" class="field" type="number" value="{{ next.number }}"
+      <input id="number" class="field" type="number" value="{{ next.number }}" autocomplete="off"
         min="0" max="9999"></label>
     {#- Ticking it swaps the number for the next cool one, and typing a number
         from {{ next.cool_from }} up ticks it: the number is the only marker. -#}
-    <label class="facet"><input id="cool" type="checkbox"> cool cycle</label>
+    <label class="facet"><input id="cool" type="checkbox" autocomplete="off"> cool cycle</label>
     <label class="facet">betting table
-      <input id="starts" class="field" type="date" value="{{ next.starts_on }}"></label>
+      <input id="starts" class="field" type="date" value="{{ next.starts_on }}"
+        autocomplete="off"></label>
     <label class="facet" id="reviews-label">review meeting
-      <input id="reviews" class="field" type="date" value="{{ next.reviews_on }}"></label>
+      <input id="reviews" class="field" type="date" value="{{ next.reviews_on }}"
+        autocomplete="off"></label>
     {#- On the same line as the three boxes it acts on. It had a row to itself,
         which reads as a second step and is not one: with the goal box gone this
         form is three fields and the button that commits them, and `.editbar`
         already wraps when the window is too narrow to hold them. -#}
     <button type="button" id="start">Start it</button>
     <span id="state" role="status"></span>
-    <input type="hidden" id="base" value="{{ base_commit }}">
+    <input type="hidden" id="base" value="{{ base_commit }}" autocomplete="off">
   </p>
   {#- No goal box here. It was asked on this form for one round and belongs on
       the cycle's own page instead: this form's whole job is to bring a record

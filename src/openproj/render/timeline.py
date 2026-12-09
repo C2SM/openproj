@@ -428,7 +428,7 @@ _TIMELINE = """
     the search box already uses. -#}
 <details class="windowfold" open>
 <summary>Window</summary>
-<form class="tl-controls" method="get" action="{{ links.timeline }}">
+<form class="tl-controls" method="get" action="{{ links.timeline }}" autocomplete="off">
   {#- Prefilled with the window on screen, not the one that was asked for. Two
       empty boxes under a sentence reading "Showing 2026-02-02 to 2026-11-27" ask
       the reader to believe the page over the controls; Reset is what says the

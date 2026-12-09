@@ -363,7 +363,7 @@ _TABLE = """
   {%- endfor %}
 </tr></thead><tbody></tbody></table></div>
 {% if editable %}
-<input type="hidden" name="base_commit" id="base" value="{{ base_commit }}">
+<input type="hidden" name="base_commit" id="base" value="{{ base_commit }}" autocomplete="off">
 {#- A conflict is the one answer that means the save did not land. It was a
     box that appeared, and nothing more. -#}
 <div id="row-conflict" role="status" aria-live="polite" hidden></div>

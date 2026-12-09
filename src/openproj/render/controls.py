@@ -36,7 +36,7 @@ _FACETS = """
       box is wrapped in its `<label>`; the search box was the one control in the
       bar that had nothing to say what it searches. -#}
   <input id="q" type="search" aria-label="{{ search }}" placeholder="{{ search }}"
-    data-keys="search">
+    data-keys="search" autocomplete="off">
   {#- What is wrong with what is in the box. Here rather than in each view,
       because the box is in the bar and the bar is shared: the table can say it
       again over its own empty rows, and does, but the graph and the timeline
@@ -121,7 +121,7 @@ _FACETS = """
       {#- A priority wears its meter here too, so a filter reads as the column it
           narrows: jcanton, 2026-11-24, "same meter everywhere". `pri` draws
           nothing for a word that is not a rung. -#}
-      <label><input type="checkbox" value="{{ value }}">{{
+      <label><input type="checkbox" value="{{ value }}" autocomplete="off">{{
         pri(value) if field == "priority" else "" }}{{
         titles.get(value) or value|human }}</label>{% endfor %}
     </div>

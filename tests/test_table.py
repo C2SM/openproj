@@ -2616,8 +2616,9 @@ def test_every_identifier_a_filter_offers_is_shown_as_a_word(page: str):
     # The facet's values are checkboxes now, each labelled with the word rather
     # than the identifier — the claim is about `in_progress` never reaching a
     # reader, not about the tag it is drawn in.
-    assert '<input type="checkbox" value="in_progress">In progress</label>' in page
-    assert '<input type="checkbox" value="missing_required_fields">Has a problem</label>' in page
+    box = '<input type="checkbox" value="{}" autocomplete="off">{}</label>'
+    assert box.format("in_progress", "In progress") in page
+    assert box.format("missing_required_fields", "Has a problem") in page
     assert '<span class="facetname">Flags' in page
     assert '<span class="facetname">state' not in page
 

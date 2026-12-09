@@ -3068,7 +3068,8 @@ const nameIn = name => {
 const markIn = name => {
   const part = fieldIn(name);
   const star = part ? part.querySelector('.popreq') : null;
-  return star ? star.textContent : '';
+  // Seen or not, since every field some status demands carries one.
+  return star && getComputedStyle(star).visibility === 'visible' ? star.textContent : '';
 };
 // Why a field will not open. On the element rather than under it: a card has no
 // room for a paragraph per row.
@@ -3120,8 +3121,15 @@ const answer = (name, value) => { typeInto(name, value); boxIn(name).blur(); };
 // And typed, then given up on. Escape must not bubble: `popClose` is listening
 // for it on the way up, and a test that dispatched a bubbling one would be
 // asking about the box closing rather than about the field reverting.
-const giveUp = name => boxIn(name).dispatchEvent(
-  new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+// Twice on a ladder picker whose list is open, which one press on its chip does:
+// the first Escape is the list's, as on a select, and the second the field's.
+const giveUp = name => {
+  const box = boxIn(name);
+  const escape = () => box.dispatchEvent(
+    new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+  if (box.getAttribute('aria-expanded') === 'true') escape();
+  escape();
+};
 // The press, and not a call to `popSave()`. The button is `type="submit"` inside
 // a real `<form>`, so what is being asked is that the browser's own submit
 // reaches the handler — which is also the whole of the keyboard's path through
@@ -3392,6 +3400,118 @@ def test_new_child_opens_the_form_with_the_parent_filled_and_locked(index: Index
     assert got["sent"] == 0, "opening a form wrote to the plan"
 
 
+_NEW_CHILD_CHIPS = """
+const parent = rowWhere(one => (POP_SCHEMA.child_kinds[one.kind] || [])
+  .some(kind => POP_SCHEMA.priority_opens[kind]));
+if (!parent) return {error: 'no row on this table may hold a kind that reads a priority'};
+const kind = POP_SCHEMA.child_kinds[parent.kind].find(kind => POP_SCHEMA.priority_opens[kind]);
+openOn(parent.id);
+itemIn('new-child').click();
+itemIn('new-child-' + kind).click();
+const arrow = name => {
+  const one = fieldIn(name) && fieldIn(name).querySelector('.rungpick-chev');
+  return !!one && getComputedStyle(one).visibility === 'visible'
+    && one.getBoundingClientRect().width > 0;
+};
+const chip = fieldIn('priority');
+const before = {says: valueIn('priority'), width: chip.getBoundingClientRect().width,
+                next: fieldIn('status').getBoundingClientRect().left,
+                arrows: {status: arrow('status'), priority: arrow('priority')}};
+chip.click();
+const picker = boxIn('priority');
+const list = picker && document.getElementById(picker.getAttribute('aria-controls'));
+return {kind, at: POP_SCHEMA.priority_opens[kind], before,
+        picker: !!picker, open: !!list && !list.hidden,
+        expanded: picker && picker.getAttribute('aria-expanded'),
+        width: fieldIn('priority').getBoundingClientRect().width,
+        next: fieldIn('status').getBoundingClientRect().left,
+        arrow: arrow('priority')};
+"""
+
+
+def test_a_new_records_ladder_chips_say_what_create_writes_and_open_on_one_press(
+    index: Index, tmp_path: Path
+):
+    """jcanton, 2026-12-09, on the create card: "the default priority should be
+    medium, not none", and "the pickers for priority and status are not the
+    correct width and need do be clicked before the down-arrow appears".
+
+    The chip said nothing while the server would fill in `medium`, so the face
+    was the `— nothing —` word and wider than the chip it replaced. The arrow was
+    reserved unseen, and the first press only drew the picker, closed. And the
+    picker's chip kept the card chip's border around its own, so each chip grew
+    2px on its first press and the one beside it moved.
+    """
+    got = _at_a_form(index, tmp_path / "chips.html", _NEW_CHILD_CHIPS)
+
+    assert not got.get("error"), got
+    assert got["at"] == "medium", got
+    assert got["before"]["says"] == HUMAN["medium"], got["before"]
+    assert got["before"]["arrows"] == {"status": True, "priority": True}, (
+        f"a ladder chip on the create card hides its arrow until pressed: {got['before']}"
+    )
+    assert got["picker"] and got["open"] and got["expanded"] == "true", (
+        f"one press on the priority chip did not open its list: {got}"
+    )
+    assert got["arrow"], "the picker's own arrow is not drawn"
+    assert abs(got["width"] - got["before"]["width"]) < 0.5, (
+        f"the chip is {got['before']['width']}px and its picker {got['width']}px"
+    )
+    assert abs(got["next"] - got["before"]["next"]) < 0.5, (
+        f"opening priority moved the status chip from {got['before']['next']} to {got['next']}"
+    )
+
+
+_STARS_DO_NOT_MOVE = """
+// The new child and the status that star the most fields, so the case is the
+// one where the stars reach both label columns.
+let best = null;
+for (const row of Object.values(DATA.rows))
+  for (const kind of POP_SCHEMA.child_kinds[row.kind] || [])
+    for (const status of POP_SCHEMA.statuses[kind] || []) {
+      const count = Object.values(POP_SCHEMA.required[kind] || {})
+        .filter(at => at.includes(status)).length;
+      if (status !== POP_SCHEMA.opens[kind] && (!best || count > best.count))
+        best = {parent: row, kind, gate: status, count};
+    }
+if (!best || !best.count) return {error: 'no status of a new child demands a field'};
+const {parent, kind, gate} = best;
+openOn(parent.id);
+itemIn('new-child').click();
+itemIn('new-child-' + kind).click();
+const where = () => Object.fromEntries([...POP.querySelectorAll('.card-fact')].map(one =>
+  [one.dataset.field, Math.round(one.querySelector('dd').getBoundingClientRect().left * 10) / 10]));
+const starred = () => [...POP.querySelectorAll('.card-fact')]
+  .filter(one => markIn(one.dataset.field)).map(one => one.dataset.field);
+const before = {at: where(), starred: starred()};
+const box = openField('status');
+box.value = gate;
+box.dispatchEvent(new Event('change', {bubbles: true}));
+return {kind, gate, before, after: {at: where(), starred: starred()}};
+"""
+
+
+def test_a_status_that_demands_fields_does_not_move_the_card(index: Index, tmp_path: Path):
+    """jcanton, 2026-12-09: "when required fields appear due to different status
+    the card jumps".
+
+    The star was added to the `<dt>` when a status demanded the field and taken
+    away when it stopped, and the label column is `auto`, so every value on the
+    card moved sideways as the status changed. It is there on every field some
+    status demands, unseen until one does.
+    """
+    got = _at_a_form(index, tmp_path / "stars.html", _STARS_DO_NOT_MOVE)
+
+    assert not got.get("error"), got
+    assert got["after"]["starred"] and got["after"]["starred"] != got["before"]["starred"], (
+        f"moving a new {got['kind']} to {got['gate']} starred nothing new: {got}"
+    )
+    assert got["after"]["at"] == got["before"]["at"], (
+        f"the values moved when {got['gate']} starred {got['after']['starred']}: "
+        f"{got['before']['at']} then {got['after']['at']}"
+    )
+
+
 _CREATING = """
 const parent = rowWhere(one => (POP_SCHEMA.child_kinds[one.kind] || []).length);
 if (!parent) return {error: 'no row on this table may hold anything'};
@@ -3416,8 +3536,8 @@ const during = {disabled: saveIn().disabled, said: said(), posts: posts().length
 await rest(1000);
 const id = Object.keys(MADE)[0] || null;
 return {parent: {id: parent.id, title: parent.title}, kind, title, stray: stray.id, id,
-        opens: POP_SCHEMA.opens[kind], during,
-        sent: posts(), patched: patches().length,
+        opens: POP_SCHEMA.opens[kind], priority: POP_SCHEMA.priority_opens[kind] || null,
+        during, sent: posts(), patched: patches().length,
         said: said(), closed: !popIsOpen(), form: formUp(),
         row: id ? DATA.rows[id] : null,
         drawn: id ? menuRows().some(tr => tr.dataset.id === id) : false,
@@ -3435,8 +3555,9 @@ def test_saving_the_form_creates_the_record_under_the_record_it_was_opened_on(
     a new record starts life with, and a form that sent `owner: null` for every
     box nobody filled would write an empty key into the file for each of them, in
     a corpus whose whole premise is that the file is the document. So the payload
-    is the kind, the title somebody typed, the status the box was opened holding,
-    and the parent — and nothing else, out of fifteen controls.
+    is the kind, the title somebody typed, the status and the priority the box
+    was opened holding, and the parent — and nothing else, out of fifteen
+    controls.
 
     **The parent is the row the menu was opened on**, and this test forces the
     box to say otherwise before pressing Save: a different record's id is staged
@@ -3463,6 +3584,7 @@ def test_saving_the_form_creates_the_record_under_the_record_it_was_opened_on(
             "kind": got["kind"],
             "title": got["title"],
             "status": got["opens"],
+            **({"priority": got["priority"]} if got["priority"] else {}),
             "parent": got["parent"]["id"],
         },
         "body": None,
@@ -4014,6 +4136,7 @@ const before = patches().length + posts().length;
 pressSave();
 await rest(1000);
 return {parent: parent.id, somebody, title, opens: POP_SCHEMA.opens.task,
+        priority: POP_SCHEMA.priority_opens.task,
         stops, start, walk, round, back, half, finished, before,
         sent: posts(), patched: patches().length, open: popIsOpen()};
 """
@@ -4100,6 +4223,7 @@ def test_tab_walks_the_card_field_by_field_and_wraps_inside_the_box(
         "kind": "task",
         "title": got["title"],
         "status": got["opens"],
+        "priority": got["priority"],
         "owner": got["somebody"],
         "start_date": "2026-03-02",
         "parent": got["parent"],

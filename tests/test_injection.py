@@ -417,6 +417,79 @@ def test_no_served_page_lets_a_field_become_markup(hostile_served, benign_served
         assert_same_shape(html, benign_served[route], f"served {route}")
 
 
+class _Restorable(HTMLParser):
+    """Each form control whose value a browser may put back on reload."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.forms: list[bool] = []
+        self.found: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        said = {key: value or "" for key, value in attrs}
+        off = said.get("autocomplete") == "off"
+        if tag == "form":
+            self.forms.append(off)
+        elif tag in ("input", "textarea", "select") and said.get("type") not in (
+            "button",
+            "submit",
+            "reset",
+            "file",
+        ):
+            if not (off or (self.forms and self.forms[-1])):
+                self.found.append(
+                    f"<{tag} {' '.join(f'{k}={v!r}' for k, v in attrs if k != 'value')}>"
+                )
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form" and self.forms:
+            self.forms.pop()
+
+
+BASE_INPUT = r'<input type="hidden"[^>]*(?:id="base"|name="base_commit")'
+
+
+def test_no_served_page_lets_the_browser_put_a_control_back(tmp_path: Path):
+    """Firefox restores form controls on reload, hidden inputs included.
+
+    It writes them before the page's own script runs, and for a hidden input it
+    rewrites the `value` attribute as well. Every page here keeps its own unsaved
+    work in `localStorage` and moves its hidden `base` by script after each save,
+    so a restored control is either a commit the page has moved past or a value
+    the page reads as already saved. icon4py-plan's `2f6b2ff` was the first:
+    a restored base let an old draft into a room, which committed it over a push.
+    `autocomplete="off"`, on the control or its form, is what stops the restore.
+
+    Every page the injection census opens, plus the slide editor, which it does
+    not, signed in so that the editors are drawn.
+    """
+    from openproj.auth import User, sign_session
+    from openproj.web import SESSION_COOKIE
+
+    path = tmp_path / "restore.git"
+    pygit2.init_repository(str(path), bare=True, initial_head="main")
+    commit_directly(path, corpus(BENIGN), "seed a plan for the restore census")
+    record_ids = (*ids(BENIGN), *inbox_ids(BENIGN))
+    routes = census_routes(record_ids)
+    routes["slide"] = f"/detail/{quote(ids(BENIGN)[0], safe='')}?view=slide"
+    secret = "a-signing-secret-for-tests"
+    restorable = {}
+    bases = 0
+    with TestClient(create_app(path, auth="dev", secret=secret)) as client:
+        client.cookies.set(SESSION_COOKIE, sign_session(User(login="ann", member=True), secret))
+        for name, route in routes.items():
+            response = client.get(route)
+            assert response.status_code == 200, f"{route}: {response.status_code}"
+            parser = _Restorable()
+            parser.feed(response.text)
+            if parser.found:
+                restorable[name] = parser.found
+            bases += bool(re.search(BASE_INPUT, response.text))
+    # The census is only worth anything if the editors were drawn.
+    assert bases >= 5, f"only {bases} pages drew a base to restore, so this checked readers"
+    assert not restorable, restorable
+
+
 def _is_page(route) -> bool:
     """Whether a route draws a page: HTML, as against JSON, a redirect or a file."""
     from fastapi.responses import HTMLResponse
