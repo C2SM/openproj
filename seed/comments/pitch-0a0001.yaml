@@ -1,0 +1,65 @@
+threads:
+  - id: t0a00001
+    comments:
+      - id: c0a00001
+        by: nightjarelli
+        at: '2026-11-24T09:00:00Z'
+        body: Is six person-weeks the appetite, or the estimate? The betting table will read it as the appetite.
+      - id: c0a00002
+        by: jackdawrie
+        at: '2026-11-24T11:00:00Z'
+        body: The appetite. The estimate was eight, and the GPU half is what gets cut.
+  - id: t0a00002
+    anchor:
+      commit: '0000000000000000000000000000000000000000'
+      quote: derived from nothing
+      before: |-
+        fitted `atol=1e-13,
+        rtol=1e-14` 
+      after: . On GPU, `--fmad=false` still l
+      line: 7
+      column: 13
+    comments:
+      - id: c0a00003
+        by: ibisbillie
+        at: '2026-11-25T10:00:00Z'
+        body: 'Worth saying where the tolerance *should* come from: the 1e-15 we see with `-ffp-contract=off` on `hearth_cpu`?'
+  - id: t0a00003
+    anchor:
+      commit: '0000000000000000000000000000000000000000'
+      quote: hand-fitted
+      before: 'ntraction and compare against a '
+      after: |2-
+         `atol=1e-13,
+        rtol=1e-14` derive
+      line: 6
+      column: 69
+    suggestion: hand-tuned
+    comments:
+      - id: c0a00004
+        by: merganserly
+        at: '2026-11-25T14:00:00Z'
+        body: '"Fitted" sounds like there was a fit.'
+  - id: t0a00004
+    anchor:
+      commit: 5e1f0c2a9d
+      quote: the tapdeck reference run
+      before: 'against '
+      after: ' on both'
+      line: 9
+      column: 12
+    comments:
+      - id: c0a00005
+        by: nightjarelli
+        at: '2026-11-20T16:00:00Z'
+        body: Which reference run — the one from August or the rerun?
+  - id: t0a00005
+    resolved:
+      by: jackdawrie
+      at: '2026-11-22T09:00:00Z'
+      how: resolved
+    comments:
+      - id: c0a00006
+        by: ibisbillie
+        at: '2026-11-21T15:00:00Z'
+        body: Link the CI job this is about.

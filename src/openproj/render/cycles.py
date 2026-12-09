@@ -6,7 +6,7 @@ from datetime import date
 
 from markupsafe import Markup
 
-from ..index import Index, query_fields
+from ..index import Index, query_fields, review_fields
 from ..model import (
     COOL_CYCLES_FROM,
     Config,
@@ -377,7 +377,10 @@ _CYCLE = """
         matched nothing rather than failing. -#}
     <td class="betname">{% if row.rung -%}
       <span class="tree" aria-hidden="true"><span class="rung {{ row.rung }}"></span></span>
-      {%- endif %}<a href="{{ links.record }}{{ row.id }}">{{ row.title }}</a></td>
+      {%- endif %}<a href="{{ links.record }}{{ row.id }}">{{ row.title }}</a>
+      {%- if row.comments %}<span class="cm-count"
+        aria-label="{{ row.comments }} open comment{{ '' if row.comments == 1 else 's' }}">
+        {{- row.comments }}</span>{% endif %}</td>
     <td><span class="chip kind-{{ row.kind }}">{{ row.kind|human }}</span></td>
     {#- Status and priority are CHOSEN, never typed: three words over six rungs is
         a way to write `in progres` into the corpus, and the record page and the
@@ -2808,7 +2811,8 @@ def _bet_query(index: Index, record_id: str, bet: str = "") -> dict:
             "search": index.search_blob[record_id],
             "name": index.name_blob[record_id],
             "cycle_from": bet if borrowed else "",
-        }
+        },
+        "comments": review_fields(index, record_id)["comments"],
     }
 
 

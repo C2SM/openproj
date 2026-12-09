@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from markupsafe import Markup
 
-from ..index import Index, holder_fields, predicates_of
+from ..index import Index, holder_fields, predicates_of, review_fields
 from ..model import OPTIONAL_KINDS, RUNG, unread_fields
 from .controls import _FILTER_JS, _PLAN_FACETS, _facets_html
 from .env import PHONE, _compiled
@@ -43,7 +43,10 @@ _RECORDS = """
 {%- for r in rows %}
   <tr data-id="{{ r.id }}">
     <td data-col="kind"><span class="chip kind-{{ r.kind }}">{{ r.kind }}</span></td>
-    <td data-col="title"><a href="{{ links.record }}{{ r.id }}">{{ r.title or r.id }}</a></td>
+    <td data-col="title"><a href="{{ links.record }}{{ r.id }}">{{ r.title or r.id }}</a>
+      {%- if r.comments %}<span class="cm-count"
+        aria-label="{{ r.comments }} open comment{{ '' if r.comments == 1 else 's' }}">
+        {{- r.comments }}</span>{% endif %}</td>
     <td data-col="who">{{ r.who or '—' }}</td>
     <td data-col="tags">{{ r.tags|join(', ') or '—' }}</td>
     {%- if timed %}<td data-col="edited">{{ r.ago }}</td>{% endif %}
@@ -305,6 +308,9 @@ def _record_row(index: Index, record_id: str) -> dict:
         # thing here as it does there.
         **holder_fields(record, index.records),
         "predicates": predicates_of(index, record_id),
+        # The open review threads, as a count for the badge and as `has` for
+        # the box, which reads it the way `query_fields` does.
+        **review_fields(index, record_id),
         "search": index.search_blob[record_id],
         # See `_row` in `rows.py`: the narrow haystack `bare` reads for a
         # subsequence, which is the id and the title and nothing else.

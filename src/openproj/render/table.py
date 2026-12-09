@@ -682,7 +682,9 @@ function shown(row, key) {
   // A cell can be a link and still be editable. Making everything editable first
   // is what silently turned the PR column into plain text.
   if (key === 'title')
-    return prMarkOf(row.id) + `<a href="{{ links.record }}${esc(row.id)}">${esc(row.title)}</a>`;
+    return prMarkOf(row.id) + `<a href="{{ links.record }}${esc(row.id)}">${esc(row.title)}</a>`
+      + (row.comments ? `<span class="cm-count" aria-label="${esc(row.comments)} open `
+        + `comment${row.comments === 1 ? '' : 's'}">${esc(row.comments)}</span>` : '');
   // A record closed without a PR says so, where a dash would say one is missing.
   if (key === NO_PR_FIELD && closedWithoutPr(row)) return esc(NO_PR.said);
   if (key === 'prs') return clamped((value || []).map(prLink), 'pull request', 'pull requests');

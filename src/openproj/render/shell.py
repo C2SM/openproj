@@ -607,6 +607,9 @@ if (storedScheme) document.documentElement.dataset.scheme = storedScheme;
      9%: enough to follow at a glance across fourteen columns, light enough that
      the chips and the severity grounds under it read unchanged. */
   --row-hover: color-mix(in srgb, var(--accent) 9%, transparent);
+  /* The words a review comment is on: the same kind of wash, a little stronger,
+     so a highlight reads over a hovered row and in every theme. */
+  --comment-mark: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -1852,6 +1855,13 @@ span.bar > span { display: block; height: 100%; background: var(--accent); }
 .chip { display: inline-block; font-family: var(--font-mono); font-size: 11px;
         line-height: 1.45; text-transform: uppercase; letter-spacing: .04em;
         padding: .1rem .4rem; border-radius: 2px; white-space: nowrap; }
+/* How many review threads are open on a record, beside its title wherever a list
+   draws one. Outside the title's link, so it is not part of the link's name, and
+   named for a screen reader by its own `aria-label`. */
+.cm-count { display: inline-block; margin-left: .35rem; padding: 0 .35rem;
+            border-radius: 8px; font-size: 11px; line-height: 1.5;
+            font-variant-numeric: tabular-nums; color: var(--fg);
+            background: var(--comment-mark); vertical-align: 1px; }
 /* The record references a box holds, by title, above the box that adds one
    (`refChips`). Not `.chip`, which is the uppercase mono label a kind or a status
    wears: these are titles somebody reads, at the page's own size. One line each,
@@ -5987,6 +5997,12 @@ function onPlanNews(event) {
   if (message.t === 'landed') {
     dispatchEvent(new CustomEvent('openproj:landed', {detail: message}));
   }
+  // A review comment landed — {t: 'comments', record, commit}. The record page's
+  // panel refreshes itself; nothing about the record changed, so it is not a
+  // "changed by somebody else" banner.
+  if (message.t === 'comments') {
+    dispatchEvent(new CustomEvent('openproj:comments', {detail: message}));
+  }
   if (movedWriting) movedHeld.push(message); else showMoved(message);
 }
 listen();
@@ -6787,6 +6803,12 @@ addEventListener('openproj:me', event => {
   // A palette or a polarity change is a re-render, because every colour above was
   // read off the root element when the drawing was built.
   addEventListener('themechange', draw);
+  // The comments panel swaps the reading view for one with new highlights in
+  // it, and what it swaps in is diagram source again.
+  addEventListener('openproj:review', () => {
+    for (const block of BLOCKS()) if (!block.dataset.src) block.dataset.src = block.textContent;
+    draw();
+  });
 })();
 </script>
 {% endif %}

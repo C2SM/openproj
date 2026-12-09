@@ -718,6 +718,9 @@ def test_every_write_a_page_makes_is_announced_before_and_after_it(client: TestC
         # POST only because a kept body can be a whole document. It commits
         # nothing, so there is no news of it on the stream to tell apart.
         and "/api/clashes/" not in url
+        # Turns a selection into an anchor for a review comment: a POST because
+        # it carries the selected text, and it commits nothing.
+        and not url.endswith("/anchor`")
     ]
     # The one path here where "how many fetch call sites does the source hold"
     # and "how many writes can happen per press" genuinely differ: `openDrawing`
@@ -5876,6 +5879,8 @@ class Forked(NamedTuple):
     #: An inbox record made before the fork, so `POST /api/promote` — one of the
     #: seven — is driven with a real source.
     note: str
+    #: A thread and its comment on `note`, for the comment routes.
+    review: tuple[str, str]
 
 
 @pytest.fixture
@@ -5906,13 +5911,38 @@ def forked(tmp_path: Path) -> Forked:
             },
         )
         assert note.status_code == 201, note.text
+        review = review_on(client, note.json()["id"])
 
         confirmed, rewritten = force_fork(client, origin, plan)
 
-        yield Forked(client, plan, origin, confirmed, rewritten, note.json()["id"])
+        yield Forked(client, plan, origin, confirmed, rewritten, note.json()["id"], review)
 
 
-def wedged_writes(client: TestClient, note: str) -> dict[str, object]:
+def review_on(client: TestClient, note: str) -> tuple[str, str]:
+    """A suggestion thread on `note`, and the ids of the thread and its comment.
+
+    Planted while the store is still open, so the routes that act on a thread
+    are refused by the gate rather than by not finding one: a 404 there would
+    be this census watching the wrong refusal."""
+    anchor = client.post(
+        f"/api/comments/{note}/anchor",
+        json={"base_commit": head(client), "selected": "halo exchange", "startline": 1,
+              "endline": 1},
+    )
+    assert anchor.status_code == 200, anchor.text
+    made = client.post(
+        f"/api/comments/{note}",
+        json={"base_commit": head(client), "body": "Which one?", "anchor": anchor.json(),
+              "suggestion": "halo swap"},
+    )
+    assert made.status_code == 200, made.text
+    thread = index_of(client)["comments"][note]["threads"][0]
+    return thread["id"], thread["comments"][0]["id"]
+
+
+def wedged_writes(
+    client: TestClient, note: str, review: tuple[str, str]
+) -> dict[str, object]:
     """Every HTTP write route, driven once, against a store that refuses writes.
 
     A dict and not a list because the failures are read by name: "the asset
@@ -5921,10 +5951,19 @@ def wedged_writes(client: TestClient, note: str) -> dict[str, object]:
     because they are the two conditions the store's gate refuses whole — and a
     route the fork drives that the pile does not is a route that can drift.
     `note` is an inbox record made before the store closed, so `POST
-    /api/promote` is driven with a real source.
+    /api/promote` is driven with a real source, and `review` the thread and
+    comment `review_on` planted on it.
     """
     base = head(client)
+    thread, comment = review
+    said = {"base_commit": base, "body": "x"}
     return {
+        "POST /api/comments/{id}": client.post(f"/api/comments/{note}", json=said),
+        "POST …/reply": client.post(f"/api/comments/{note}/{thread}/reply", json=said),
+        "POST …/edit": client.post(f"/api/comments/{note}/{comment}/edit", json=said),
+        "POST …/resolve": client.post(f"/api/comments/{note}/{thread}/resolve", json=said),
+        "POST …/delete": client.post(f"/api/comments/{note}/{comment}/delete", json=said),
+        "POST …/accept": client.post(f"/api/comments/{note}/{thread}/accept", json=said),
         "PATCH /api/record/{id}": save(client, OTHER, {"priority": "high"}, base=base),
         # The bulk door. Driven with two ids, because one id through this route
         # is the singular route's shape and would not exercise what is different
@@ -6010,8 +6049,11 @@ def test_every_write_route_refuses_in_words_while_the_plan_is_forked(forked: For
         # Marks a parked commit settled, which the pusher answers by deleting a
         # branch on the remote; no commit is made and no store write is opened.
         ("POST", "/api/parked/{sha}/settled"),
+        # Turns a selection into an anchor: reads the record at a commit and
+        # answers where the words are. A POST because a selection is text.
+        ("POST", "/api/comments/{record_id}/anchor"),
     }
-    answers = wedged_writes(forked.client, forked.note)
+    answers = wedged_writes(forked.client, forked.note, forked.review)
     driven = {
         ("PATCH", "/api/record/{record_id}"),
         ("PATCH", "/api/records"),
@@ -6024,6 +6066,12 @@ def test_every_write_route_refuses_in_words_while_the_plan_is_forked(forked: For
         ("POST", "/api/asset"),
         ("POST", "/api/drawing"),
         ("PUT", "/api/drawing/{drawing_id}"),
+        ("POST", "/api/comments/{record_id}"),
+        ("POST", "/api/comments/{record_id}/{thread_id}/reply"),
+        ("POST", "/api/comments/{record_id}/{item_id}/edit"),
+        ("POST", "/api/comments/{record_id}/{thread_id}/resolve"),
+        ("POST", "/api/comments/{record_id}/{comment_id}/delete"),
+        ("POST", "/api/comments/{record_id}/{thread_id}/accept"),
     }
     routed = {
         (method, route.path)
@@ -6272,18 +6320,23 @@ def test_the_fiftieth_stranded_commit_closes_every_write_route(tmp_path: Path):
     deep is a pusher that is not landing, and every commit accepted onto it is
     one more thing the first idle recycle discards.
     """
-    with draining_nowhere(tmp_path, [(None, f"stranded save {n}") for n in range(1, 50)]) as (
+    with draining_nowhere(tmp_path, [(None, f"stranded save {n}") for n in range(1, 49)]) as (
         client,
         plan,
     ):
-        # One short of the ceiling, so the gate must still be open: this note
-        # is both that proof and the fiftieth commit.
-        note = create(client, {"kind": "note", "title": "the fiftieth commit"})
+        # Two short of the ceiling, so the gate must still be open: this note
+        # and the comment thread on it are that proof and the last two commits.
+        note = create(
+            client,
+            {"kind": "note", "title": "the forty-ninth commit"},
+            body="Somebody said the halo exchange feels slow.\n",
+        )
         assert note.status_code == 201, note.text
+        review = review_on(client, note.json()["id"])
         assert client.get("/api/health").json()["unpushed"] == 50
 
         before = git_head(plan)
-        answers = wedged_writes(client, note.json()["id"])
+        answers = wedged_writes(client, note.json()["id"], review)
 
         for name, response in answers.items():
             assert response.status_code == 503, f"{name}: {response.status_code} {response.text}"

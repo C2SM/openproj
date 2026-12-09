@@ -467,15 +467,17 @@ def test_the_timer_survives_a_failure_the_tuple_does_not_name(
     """
     monkeypatch.setattr(coedit, "QUIET_SECONDS", 0.0)
     failed = []
-    real = Store.write
+    # `write_all`, which the room calls and `write` calls through, so the
+    # failure is met whichever of the two a commit takes.
+    real = Store.write_all
 
-    def write(self, **asked):
+    def write(self, *args, **asked):
         if not failed:
             failed.append(asked)
             raise RuntimeError("something nobody has seen before")
-        return real(self, **asked)
+        return real(self, *args, **asked)
 
-    monkeypatch.setattr(Store, "write", write)
+    monkeypatch.setattr(Store, "write_all", write)
 
     before = len(log_of(plan))
     with open_room(client, "ann") as one:
@@ -517,15 +519,17 @@ def test_a_refused_room_tries_again_on_the_next_window(
     """
     monkeypatch.setattr(coedit, "QUIET_SECONDS", 0.5)
     failed = []
-    real = Store.write
+    # `write_all`, which the room calls and `write` calls through, so the
+    # failure is met whichever of the two a commit takes.
+    real = Store.write_all
 
-    def write(self, **asked):
+    def write(self, *args, **asked):
         if not failed:
             failed.append(asked)
             raise StoreLocked("another writer has the lock")
-        return real(self, **asked)
+        return real(self, *args, **asked)
 
-    monkeypatch.setattr(Store, "write", write)
+    monkeypatch.setattr(Store, "write_all", write)
 
     before = len(log_of(plan))
     with open_room(client, "ann") as one:
@@ -1000,15 +1004,17 @@ def test_a_write_that_fails_is_a_refusal_and_not_an_escape(
     """
     monkeypatch.setattr(coedit, "QUIET_SECONDS", 0.0)
     failed = []
-    real = Store.write
+    # `write_all`, which the room calls and `write` calls through, so the
+    # failure is met whichever of the two a commit takes.
+    real = Store.write_all
 
-    def write(self, **asked):
+    def write(self, *args, **asked):
         if not failed:
             failed.append(asked)
             raise StoreDiverged("local 1234567 and remote 89abcde have both moved")
-        return real(self, **asked)
+        return real(self, *args, **asked)
 
-    monkeypatch.setattr(Store, "write", write)
+    monkeypatch.setattr(Store, "write_all", write)
 
     before = len(log_of(plan))
     with open_room(client, "ann") as one:

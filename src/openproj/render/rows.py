@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..index import Index, holder_fields, predicates_of
+from ..index import Index, holder_fields, predicates_of, review_fields
 from ..model import RUNG, out_to, size_weeks, staffing_of, unread_fields
 
 # The record page's own reading of what a pitch's tasks come to, imported rather
@@ -376,6 +376,9 @@ def _row(index: Index, record_id: str) -> dict:
         # things depending on which page a link opens in.
         **holder_fields(record, index.plan),
         "predicates": predicates_of(index, record_id),
+        # The open review threads, as a count for the badge and as `has` for
+        # the box, which reads it the way `query_fields` does.
+        **review_fields(index, record_id),
         # What the box searches, built once by `searchable` (`index.py`) and
         # carried rather than rebuilt: the browser used to search
         # `row.title + ' ' + row.tags` while the server searched four fields and

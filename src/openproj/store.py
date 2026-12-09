@@ -37,6 +37,8 @@ from pydantic import BaseModel
 from pygit2.enums import DeltaStatus, RepositoryOpenFlag, SortMode
 from ruamel.yaml import YAML
 
+from openproj.comments import COMMENTS_DIR, merge_comments
+
 _LOG = logging.getLogger(__name__)
 
 _BRANCH = "refs/heads/main"
@@ -709,7 +711,15 @@ def _already_gone(path: str) -> str:
 
 
 def _merge(path: str, base: str, mine: str, theirs: str) -> tuple[str | None, str | None]:
-    """Structured merge of one record file. Returns (merged_text, conflict_report)."""
+    """Structured merge of one record file. Returns (merged_text, conflict_report).
+
+    A comments file is not a record and goes to its own merge, by path, here
+    rather than in `_verdict`: one commit can hold a record and its comments,
+    and the replay must reach the same answer a write does.
+    """
+    if path.startswith(f"{COMMENTS_DIR}/"):
+        merged, problem = merge_comments(base, mine, theirs)
+        return merged, (f"{path} — {problem}" if problem else None)
     base_front, base_body = _split(base)
     mine_front, mine_body = _split(mine)
     theirs_front, theirs_body = _split(theirs)

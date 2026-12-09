@@ -24,6 +24,7 @@ nobody has sized is drawn as one rather than as a small one.
 # `__all__` names all of them so ruff's F401 needs no blanket noqa.
 
 from ..vendor import _static_dir, _yjs
+from .comments import comments_panel, marks_of, threads_of
 from .controls import (
     _COMBOBOX,
     _FILTER_JS,
@@ -81,6 +82,7 @@ from .markdown import (
     _body_html,
     _drop_repeated_title,
     preview_html,
+    span_for,
 )
 from .markdown import (
     _inlined_assets as inlined_assets,
@@ -145,6 +147,10 @@ from .tokens import (
 )
 
 __all__ = [
+    "comments_panel",
+    "marks_of",
+    "span_for",
+    "threads_of",
     "ACE",
     "CSP",
     "EDITABLE",

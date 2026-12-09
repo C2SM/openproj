@@ -50,8 +50,8 @@ import socket
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
-from datetime import date
+from collections.abc import Callable, Iterable, Sequence
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlencode, urlsplit
@@ -62,7 +62,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.websockets import WebSocketDisconnect
 
@@ -79,6 +79,32 @@ from .auth import (
     sign_session,
     signed_at,
 )
+from .comments import (
+    NOWHERE_TO_SUGGEST,
+    REVIEW_ID,
+    Anchor,
+    Comment,
+    Comments,
+    Resolution,
+    Thread,
+    accepted_in,
+    add_reply,
+    add_thread,
+    anchor_for,
+    comment_paths_in,
+    comments_path,
+    delete_comment,
+    edit_markdown,
+    edit_suggestion,
+    fits,
+    locate,
+    mint,
+    open_count,
+    parse_comments,
+    record_of,
+    resolve,
+    split_suggestion,
+)
 from .index import Index, build_index, cascade_of
 from .model import (
     CONFIG_FILES,
@@ -90,6 +116,7 @@ from .model import (
     KIND_OF_PREFIX,
     KINDS,
     LATEST_SCHEMA_VERSION,
+    LOGIN_PATTERN,
     MAX_BODY_BYTES,
     MAX_SLIDE_BYTES,
     PEOPLE_DIR,
@@ -936,6 +963,31 @@ def _read_records(store: Store, commit: str, where, parse):
 
 def _records_at(store: Store, commit: str) -> tuple[list[Record], list[Unreadable]]:
     return _read_records(store, commit, DIRECTORY.values(), parse_text)
+
+
+# A comment's ceiling, derived from the body's: a reply is not a document.
+MAX_COMMENT_BYTES = MAX_BODY_BYTES // 8
+
+
+def _comments_at(store: Store, commit: str) -> tuple[dict[str, Comments], list[Unreadable]]:
+    """Every record's comments at this commit, parsed once per (blob, path).
+
+    Through `comment_paths_in`, the filter `openproj check` uses too, and the
+    same `_PARSED` cache the record walk prunes against the whole tree.
+    """
+    blobs = store.blobs(commit)
+    paths, misplaced = comment_paths_in(sorted(blobs))
+
+    def parsed(path: str) -> tuple[str, Comments]:
+        key = (blobs[path], path)
+        held = _PARSED.get(key)
+        if held is None:
+            held = parse_comments(store.read(commit, path) or "")
+            _PARSED[key] = held
+        return record_of(path), held
+
+    found, refused = readable(paths, parsed)
+    return dict(found), [*refused, *misplaced]
 
 
 # A form returns strings, and `priority: soon` is valid YAML that parses fine and
@@ -2404,6 +2456,7 @@ def create_app(
     def _build_index_at(commit: str, drawn: date) -> tuple[str, Index, render.Links]:
         config, unreadable_config = _config_at(store, commit)
         records, unreadable_records = _records_at(store, commit)
+        comments, unreadable_comments = _comments_at(store, commit)
         index = build_index(
             records,
             config,
@@ -2416,7 +2469,11 @@ def create_app(
             drawn,
             # Sorted by path, because a reader works through the list by opening
             # files and two walks finishing in whatever order is not that order.
-            unreadable=sorted([*unreadable_config, *unreadable_records], key=lambda one: one.path),
+            unreadable=sorted(
+                [*unreadable_config, *unreadable_records, *unreadable_comments],
+                key=lambda one: one.path,
+            ),
+            comments=comments,
         )
         if tailscale is not None:
             index = index.model_copy(update={"writers": sorted(tailscale.users.values())})
@@ -3693,6 +3750,9 @@ def create_app(
                     # holds sixteen tasks" from "the plan holds sixteen tasks
                     # that parsed", and nothing else in this payload says so.
                     "unreadable": [u.model_dump(mode="json") for u in index.unreadable],
+                    "comments": {
+                        i: c.model_dump(mode="json") for i, c in index.comments.items()
+                    },
                 }
             )
         )
@@ -3768,6 +3828,350 @@ def create_app(
             "pushed": written.pushed,
         }
         return JSONResponse(payload, status_code=409 if written.outcome == "conflict" else 200)
+
+    # -- review comments ------------------------------------------------------
+    #
+    # `comments/<record id>.yaml`, one commit per action, written through the same
+    # store and refusal as every record, and every write is a POST — the record
+    # page's census pairs each POST with the news of it on the event stream. The
+    # page never builds a card: after a
+    # write it asks `GET /api/comments/{id}` for the server's markup. See
+    # `design/review-comments.md`.
+
+    def _reviewed(record_id: str, payload: dict) -> tuple[str, str, str, Record, str | None]:
+        """(base, record path, record text, record, comments text) at the base."""
+        base = _base_in(store, payload)
+        path = _path_for(store, base, record_id)
+        if path is None:
+            raise HTTPException(404, f"no record {record_id!r}")
+        original = store.read(base, path) or ""
+        # Through `readable`, the one place that catches whatever a hand-written
+        # file fails with: the record, and then its comments file, each refused
+        # with the line the banner already shows for it.
+        records, refused = readable([path], lambda source: parse_text(original, source))
+        if refused:
+            raise HTTPException(422, f"{path} does not read as a record: {refused[0].why}")
+        held = comments_path(record_id)
+        text = store.read(base, held)
+        if text is not None:
+            _, broken = readable([held], lambda source: parse_comments(text))
+            if broken:
+                raise HTTPException(
+                    422, f"{held} does not read, so fix it first: {broken[0].why}"
+                )
+        return base, path, original, records[0], text
+
+    def _review_id(value: str, kind: str) -> str:
+        if not REVIEW_ID.match(value) or value[0] != kind:
+            raise HTTPException(404, f"no {'thread' if kind == 't' else 'comment'} {value!r}")
+        return value
+
+    def _said(payload: dict, key: str, required: bool = True) -> str | None:
+        value = payload.get(key)
+        if value is None and not required:
+            return None
+        if not isinstance(value, str) or (required and not value.strip()):
+            raise HTTPException(422, f"{key} is text, and it cannot be empty")
+        try:
+            size = len(value.encode("utf-8"))
+        except UnicodeEncodeError:
+            # Half an emoji: a page slicing UTF-16 can send one, and it is a 500
+            # on its way to the file otherwise.
+            raise HTTPException(422, f"that {key} holds half a character") from None
+        if size > MAX_COMMENT_BYTES:
+            raise HTTPException(413, f"that {key} is too long to commit")
+        return value
+
+    def _reworked(change, *args) -> str:
+        """A comments-file operation, with its failures as answers a page can read.
+
+        The file itself is known to read by now: `_reviewed` asked `readable`."""
+        try:
+            return change(*args)
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from None
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+
+    def _block_of(body: str) -> tuple[str | None, str]:
+        """The ```suggestion block in what was sent, with a malformed one a 422."""
+        try:
+            return split_suggestion(body)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    async def _committed_review(
+        record_id: str, base: str, text: str, author: str, said: str, also: dict | None = None
+    ) -> JSONResponse:
+        written = await _write_or_refuse(
+            store.write_all,
+            {comments_path(record_id): text, **(also or {})},
+            base_commit=base,
+            author=author,
+            message=said,
+        )
+        if written.commit:
+            # Typed, so another tab refreshes its panel instead of telling its
+            # reader the record changed under them — unless it did (accept).
+            broadcast({"t": "comments", "record": record_id, "commit": written.commit})
+        return _result(written, base)
+
+    def _signed(message: str, logins: Iterable[str]) -> str:
+        # The trailer git itself reads. `store._commit` puts the author in the
+        # author field, so `git log --format='%an'` is unchanged and `git
+        # shortlog` sees both halves.
+        trailers = "\n".join(f"Co-authored-by: {one} <{store.address(one)}>" for one in logins)
+        return f"{message}\n\n{trailers}" if trailers else message
+
+    def _only_the_review(written, record_id: str, path: str) -> bool:
+        """Whether a write was refused for its comments file and not its record."""
+        conflict = (written.conflict or "") if written.outcome == "conflict" else ""
+        return comments_path(record_id) in conflict and path not in conflict
+
+    def _now() -> datetime:
+        # To the second: a comment file is read by people, and a stamp with
+        # microseconds in it is noise in every diff of it.
+        return datetime.fromtimestamp(int(time.time()), UTC)
+
+    def _not_acceptable(room: coedit.Room, thread_id: object) -> str | None:
+        """Why this thread cannot be accepted into the room's text, or None."""
+        if not isinstance(thread_id, str) or not REVIEW_ID.match(thread_id):
+            return "that is not a thread"
+        held_path = comments_path(room.record_id)
+        # At the tip and not at the room's base: a suggestion made while the room
+        # was open is on the panel, and refusing it would be untrue.
+        text = store.read(store.head(), held_path)
+        held, broken = readable([held_path], lambda source: parse_comments(text or ""))
+        if broken:
+            return f"{held_path} does not read, so fix it first: {broken[0].why}"
+        thread = next((one for one in held[0].threads if one.id == thread_id), None)
+        if thread is None:
+            return "that thread is not on this record any more"
+        if thread.resolved is not None or thread.anchor is None or thread.suggestion is None:
+            return "only an open suggestion can be accepted"
+        return None
+
+    def _accepting(
+        record_id: str, base: str, ids: Iterable[str], committed: str, body: str, by: str
+    ) -> tuple[str | None, list[str]]:
+        """The comments file with each accept this text carries resolved, and
+        the suggesters to credit — or `(None, [])` when none lands.
+
+        For a save from the editor, by a room or by PATCH: Accept there put the
+        suggestion into the text, and the thread is resolved by the commit that
+        writes that text and by nothing earlier. Read at the tip and not at
+        `base`, because a suggestion made since the editor opened is one the
+        panel offered; `merge_comments` takes a thread both sides hold alike as
+        agreement, so the file still merges against `base`. An accept this text no longer
+        carries, or one on a thread that is not an open suggestion any more, is
+        dropped without a word: the save is what was asked for, and it lands.
+        """
+        wanted = [one for one in ids if isinstance(one, str) and REVIEW_ID.match(one)]
+        held_path = comments_path(record_id)
+        text = store.read(store.head(), held_path) if wanted else None
+        if text is None:
+            return None, []
+        held, broken = readable([held_path], lambda source: parse_comments(text))
+        if broken:
+            return None, []
+        threads = {one.id: one for one in held[0].threads}
+        credited: list[str] = []
+        landed = False
+        for thread_id in dict.fromkeys(wanted):
+            thread = threads.get(thread_id)
+            if thread is None or thread.resolved is not None:
+                continue
+            if not accepted_in(thread, committed, body):
+                continue
+            text = resolve(text, thread_id, Resolution(by=by, at=_now(), how="accepted"))
+            landed = True
+            suggester = thread.comments[0].by
+            # Only a login: the name comes out of a file anybody can edit, and a
+            # newline in it would be a trailer this server signs.
+            if suggester != by and LOGIN_PATTERN.match(suggester) and suggester not in credited:
+                credited.append(suggester)
+        return (text if landed else None), credited
+
+    @app.post("/api/comments/{record_id}/anchor")
+    async def comment_anchor(record_id: str, request: Request) -> JSONResponse:
+        writer(request)
+        payload = await _sent(request)
+        base, _, _, record, _ = _reviewed(record_id, payload)
+        selected = _said(payload, "selected")
+        before = _said(payload, "before", required=False) or ""
+        first, last = payload.get("startline"), payload.get("endline")
+        if not (isinstance(first, int) and isinstance(last, int) and 0 < first <= last):
+            raise HTTPException(422, "startline and endline are line numbers, first to last")
+        span = render.span_for(record.body, first, last, selected, before)
+        if isinstance(span, str):
+            raise HTTPException(422, span)
+        return JSONResponse(anchor_for(record.body, *span, base).model_dump())
+
+    @app.post("/api/comments/{record_id}")
+    async def comment_new(record_id: str, request: Request) -> JSONResponse:
+        user = writer(request)
+        payload = await _sent(request)
+        base, _, _, record, text = _reviewed(record_id, payload)
+        suggestion = _said(payload, "suggestion", required=False)
+        # A suggestion can speak for itself; a comment cannot be empty.
+        body = _said(payload, "body", required=suggestion is None) or ""
+        # The page writes a suggestion the way GitHub does, as a ```suggestion
+        # block in the comment; `suggestion` is the same thing for a program.
+        written, rest = _block_of(body)
+        if written is not None:
+            if suggestion is not None:
+                raise HTTPException(422, "send the suggestion once: as a block or as a field")
+            suggestion, body = written, rest
+        anchor = None
+        if payload.get("anchor") is not None:
+            try:
+                sent = Anchor.model_validate(payload["anchor"])
+            except ValidationError:
+                raise HTTPException(422, "that is not an anchor") from None
+            span = locate(sent, record.body)
+            anchor = anchor_for(record.body, *span, base) if span else None
+            if anchor is None or (anchor.line, anchor.column, anchor.quote) != (
+                sent.line,
+                sent.column,
+                sent.quote,
+            ):
+                moved = "those words have moved since you selected them; select them again"
+                raise HTTPException(422, moved)
+        if suggestion is not None and anchor is None:
+            raise HTTPException(422, "a suggestion replaces selected words, so select some first")
+        thread = Thread(
+            id=mint("t"),
+            anchor=anchor,
+            suggestion=suggestion,
+            comments=[Comment(id=mint("c"), by=user.login, at=_now(), body=body)],
+        )
+        new = _reworked(add_thread, text, thread)
+        return await _committed_review(record_id, base, new, user.login, f"{record_id}: comment")
+
+    @app.post("/api/comments/{record_id}/{thread_id}/reply")
+    async def comment_reply(record_id: str, thread_id: str, request: Request) -> JSONResponse:
+        user = writer(request)
+        _review_id(thread_id, "t")
+        payload = await _sent(request)
+        base, _, _, _, text = _reviewed(record_id, payload)
+        said = _said(payload, "body")
+        if _block_of(said)[0] is not None:
+            raise HTTPException(422, NOWHERE_TO_SUGGEST)
+        reply = Comment(id=mint("c"), by=user.login, at=_now(), body=said)
+        new = _reworked(add_reply, text, thread_id, reply)
+        return await _committed_review(record_id, base, new, user.login, f"{record_id}: reply")
+
+    @app.post("/api/comments/{record_id}/{item_id}/edit")
+    async def comment_edit(record_id: str, item_id: str, request: Request) -> JSONResponse:
+        user = writer(request)
+        payload = await _sent(request)
+        base, _, _, _, text = _reviewed(record_id, payload)
+        if item_id.startswith("t"):
+            _review_id(item_id, "t")
+            suggestion = _said(payload, "suggestion", required=False)
+            if suggestion is None:
+                raise HTTPException(422, "a thread's suggestion is what can be edited here")
+            new = _reworked(edit_suggestion, text, item_id, suggestion, _now())
+        else:
+            _review_id(item_id, "c")
+            body = _said(payload, "body")
+            _block_of(body)
+            new = _reworked(edit_markdown, text, item_id, body, _now())
+        said = f"{record_id}: comment edited"
+        return await _committed_review(record_id, base, new, user.login, said)
+
+    @app.post("/api/comments/{record_id}/{thread_id}/resolve")
+    async def comment_resolve(record_id: str, thread_id: str, request: Request) -> JSONResponse:
+        user = writer(request)
+        _review_id(thread_id, "t")
+        payload = await _sent(request)
+        base, _, _, _, text = _reviewed(record_id, payload)
+        done = Resolution(by=user.login, at=_now(), how="resolved")
+        new = _reworked(resolve, text, thread_id, done)
+        said = f"{record_id}: comment resolved"
+        return await _committed_review(record_id, base, new, user.login, said)
+
+    @app.post("/api/comments/{record_id}/{comment_id}/delete")
+    async def comment_delete(record_id: str, comment_id: str, request: Request) -> JSONResponse:
+        user = writer(request)
+        _review_id(comment_id, "c")
+        payload = await _sent(request)
+        base, _, _, _, text = _reviewed(record_id, payload)
+        new = _reworked(delete_comment, text, comment_id)
+        said = f"{record_id}: comment deleted"
+        return await _committed_review(record_id, base, new, user.login, said)
+
+    @app.post("/api/comments/{record_id}/{thread_id}/accept")
+    async def comment_accept(record_id: str, thread_id: str, request: Request) -> JSONResponse:
+        """A suggestion into the record, and its thread resolved, in one commit.
+
+        Refused while somebody is in the record's editing room: the room holds
+        text that is not committed yet, and nothing pushes a commit into a room
+        people are in. From the editor, an accept goes into the text instead and
+        lands with it (`Room.accepts`).
+        """
+        user = writer(request)
+        _review_id(thread_id, "t")
+        payload = await _sent(request)
+        base, path, original, record, text = _reviewed(record_id, payload)
+        room = rooms.get(record_id)
+        if room is not None and not room.empty():
+            who = ", ".join(room.people()) or "somebody"
+            raise HTTPException(409, f"{who} is editing this record; accept after they save.")
+        threads = {one.id: one for one in _reworked(parse_comments, text or "").threads}
+        thread = threads.get(thread_id)
+        if thread is None:
+            raise HTTPException(404, f"there is no thread {thread_id} on this record")
+        if thread.resolved is not None or thread.anchor is None or thread.suggestion is None:
+            raise HTTPException(409, "only an open suggestion can be accepted")
+        span = locate(thread.anchor, record.body)
+        if span is None or not fits(thread.anchor, record.body, span):
+            raise HTTPException(409, "the words this suggestion replaces have changed since")
+        body = record.body[: span[0]] + thread.suggestion + record.body[span[1] :]
+        # The ceiling a save is held to: a suggestion is a body somebody else wrote.
+        _body_in({"body": body})
+        content = _patched(original, {}, body, path)
+        try:
+            parse_text(content, path)
+        except ValueError as error:
+            raise HTTPException(
+                422, f"that would not read back as a record: {why_it_will_not_read(error)}"
+            ) from None
+        done = Resolution(by=user.login, at=_now(), how="accepted")
+        new = _reworked(resolve, text, thread_id, done)
+        said = f"{record_id}: suggestion accepted"
+        suggester = thread.comments[0].by
+        # Only a login, because the name comes out of a file anybody can edit,
+        # and a newline in it would be a trailer this server signs.
+        if suggester != user.login and LOGIN_PATTERN.match(suggester):
+            said += f"\n\nCo-authored-by: {suggester} <{store.address(suggester)}>"
+        answer = await _committed_review(
+            record_id, base, new, user.login, said, also={path: content}
+        )
+        if answer.status_code == 200:
+            await announce(json.loads(answer.body)["commit"], [record_id])
+        return answer
+
+    @app.get("/api/comments/{record_id}")
+    def comment_panel(record_id: str, request: Request) -> JSONResponse:
+        commit, index, links = plan_now()
+        record = index.records.get(record_id)
+        if record is None:
+            raise HTTPException(404, f"no record {record_id!r}")
+        held = index.comments.get(record_id)
+        threads = render.threads_of(record, held)
+        return JSONResponse(
+            {
+                "head": commit,
+                "open": open_count(held),
+                "panel": str(
+                    render.comments_panel(
+                        record_id, threads, links, may_write(request), inside_only=True
+                    )
+                ),
+                "body": str(render._body_html(record, links, marks=render.marks_of(threads))),
+            }
+        )
 
     @app.patch("/api/record/{record_id}")
     async def save(record_id: str, request: Request) -> JSONResponse:
@@ -3871,15 +4275,36 @@ def create_app(
         # — rather than at HEAD, so that the windows this date is judged by are
         # the ones the person typing it was looking at.
         _reject_dates_this_write_cannot_mean(fields, candidate, lambda: _config_at(store, base)[0])
-        written = await _write_or_refuse(
-            store.write,
-            path=path,
-            content=content,
-            base_commit=base,
-            author=user.login,
-            message=f"{record_id}: {_named(fields, RECORD_FIELDS) or 'body'}",
-        )
+        message = f"{record_id}: {_named(fields, RECORD_FIELDS) or 'body'}"
+        accepts = payload.get("accepts")
+        resolved, credited = (None, [])
+        if isinstance(accepts, list) and body is not None:
+            stored = parse_text(original, path).body
+            resolved, credited = _accepting(record_id, base, accepts, stored, body, user.login)
+        written = None
+        if resolved is not None:
+            written = await _write_or_refuse(
+                store.write_all,
+                {path: content, comments_path(record_id): resolved},
+                base_commit=base,
+                author=user.login,
+                message=_signed(f"{message}, suggestion accepted", credited),
+            )
+            if _only_the_review(written, record_id, path):
+                # Somebody resolved or deleted the thread first; the text lands.
+                resolved, written = None, None
+        if written is None:
+            written = await _write_or_refuse(
+                store.write,
+                path=path,
+                content=content,
+                base_commit=base,
+                author=user.login,
+                message=message,
+            )
         if written.commit:
+            if resolved is not None:
+                broadcast({"t": "comments", "record": record_id, "commit": written.commit})
             await announce(written.commit, [record_id])
         return _result(written, base)
 
@@ -4009,6 +4434,10 @@ def create_app(
             f"{DIRECTORY[kind]}/{new_id}.md": content,
             path: None,
         }
+        # The review moves with the record, since the id it is filed under is gone.
+        if (review := store.read(base, comments_path(record_id))) is not None:
+            files[comments_path(new_id)] = review
+            files[comments_path(record_id)] = None
 
         # Everything that named the old id. Which fields those are, and why
         # `blocks` is not one of them, is `rekind_references`.
@@ -4523,6 +4952,11 @@ def create_app(
                 if target != record_id and target not in doomed
             ]
             files[where] = _patched(store.read(base, where), {"depends_on": kept}, None, where)
+        # A deleted record's review goes with it: comments on a record that is
+        # not in the plan are a warning in `openproj check`, and nothing else.
+        for gone_id in (record_id, *doomed):
+            if store.read(base, comments_path(gone_id)) is not None:
+                files[comments_path(gone_id)] = None
 
         written = await _write_or_refuse(
             store.write_all,
@@ -5403,14 +5837,25 @@ def create_app(
             _reject_a_parent_this_write_cannot_mean(fields, candidate, index_now()[1].records)
 
             message = f"{room.record_id}: {_named(fields, RECORD_FIELDS) or 'body'}"
-            if others:
-                # The trailer git itself reads. `store._commit` puts the author
-                # in the author field, so `git log --format='%an'` is unchanged
-                # and `git shortlog` sees both halves.
-                trailers = "\n".join(
-                    f"Co-authored-by: {login} <{store.address(login)}>" for login in others
+            # Accepts made in the editor land with the text that carries them,
+            # in this commit; read synchronously, like everything else between
+            # the snapshot and `settled`.
+            resolved, credited = _accepting(
+                room.record_id, room.base, room.accepts, room.committed, body, author
+            )
+            # The record alone, and then — first, when an accept landed — with its
+            # comments file. Tried in that order: a refusal that is only about the
+            # comments file falls back to the text, which is what Save asked for.
+            attempts = [({room.path: content}, _signed(message, others))]
+            if resolved is not None:
+                more = [*others, *(login for login in credited if login not in others)]
+                attempts.insert(
+                    0,
+                    (
+                        {room.path: content, comments_path(room.record_id): resolved},
+                        _signed(f"{message}, suggestion accepted", more),
+                    ),
                 )
-                message = f"{message}\n\n{trailers}"
             # Inside the try, which is the whole of this change: the write is
             # what actually fails, and it was the one step standing outside the
             # net. Everything after it only reports.
@@ -5428,13 +5873,14 @@ def create_app(
             # and buying the thread would mean making the absorb tolerant of text
             # that arrived mid-commit, which is a change to the co-editing
             # invariant rather than to where a call runs.
-            written = store.write(
-                path=room.path,
-                content=content,
-                base_commit=room.base,
-                author=author,
-                message=message,
-            )
+            # One call, for the record and — when an accept went with the text —
+            # its comments file. `write` is this with one file.
+            for files, message in attempts:
+                written = store.write_all(
+                    files, base_commit=room.base, author=author, message=message
+                )
+                if not _only_the_review(written, room.record_id, room.path):
+                    break
             if written.outcome == "conflict":
                 # Into the room's own box, never into the editing surface: text
                 # pasted into a textarea is text somebody saves back. The room
@@ -5479,6 +5925,8 @@ def create_app(
                     "update": _b64(update) if update else None,
                 },
             )
+            if len(files) > 1:
+                broadcast({"t": "comments", "record": room.record_id, "commit": written.commit})
             await announce(written.commit, [room.record_id])
         except WRITE_FAILURES as error:
             # Everything a write is documented to fail with, said in its own
@@ -5790,6 +6238,16 @@ def create_app(
                         {"t": "who", "people": room.people(), "where": room.where()},
                         skip=connection,
                     )
+                elif kind == "accept":
+                    # A suggestion somebody accepted into the text. Remembered,
+                    # not written: the commit that writes the text resolves the
+                    # thread, if the text it writes still carries it.
+                    thread_id = message.get("thread")
+                    why = _not_acceptable(room, thread_id)
+                    if why:
+                        _to(connection, {"t": "accept-refused", "thread": thread_id, "why": why})
+                        continue
+                    room.accepts.add(thread_id)
                 elif kind == "save":
                     fields = message.get("fields")
                     fields = dict(fields) if isinstance(fields, dict) else {}

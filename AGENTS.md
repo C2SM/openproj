@@ -141,6 +141,20 @@ copy of Inter, the OFL notice ships inside the `@font-face` block rather than on
 repository. `test_no_page_reaches_the_network` and `test_no_page_asks_the_network_for_a_font` are
 the only things that would notice a regression.
 
+**Comments are a sidecar, and the quote is the anchor.** A record's threads live in
+`comments/<id>.yaml` and never in the record: a comment in the frontmatter would be a save that
+rewrites somebody's shaping document to say something about it, and a comment in the body would be
+read by every page that reads the body. `comments.py` is the whole model. A thread is anchored the
+way GitHub anchors a review comment — the commit it was written against, the words it quotes and a
+little context either side — and the line and column are the fallback, never the key, because line
+numbers are the first thing an edit moves. A thread whose quote can no longer be found is
+**outdated** and still drawn, with the commit it was written against: losing it would lose the
+argument the quote was the subject of. Two people answering the same record at once meet in
+`_merge` (`store.py`), which hands a `comments/` path to `merge_comments` rather than to the text
+merge, so two replies to one thread are two replies and not a conflict. Accepting a suggestion is
+judged at commit time by `accepted_in`, against the text that is actually committed, so an accept
+that was undone in the editor before Save resolves nothing.
+
 **The bot owns `derived/` and nothing else.** If CI starts patching frontmatter, bot and humans
 fight over the same files forever.
 
@@ -359,12 +373,13 @@ has to know about. A PR-based editing workflow is what git already is, and the p
 is that a pull request is the wrong default for a plan. Time tracking, burndown charts and
 per-project permissions were out of scope in the first requirements list and nobody has asked since;
 no argument was ever recorded for them, and each would need a second source of truth before there
-could be one. Inline comments and resolved threads on a record would be the first piece of plan
-state that is not a file — a second store, a second permission model and a second notification path
-— while the review channel this team already uses is the pull request, which every pitch names in
-`prs:`. Real-time co-editing was on this list until `coedit.py`, excluded on the grounds that
-compare-and-swap *is* the design, and that argument still holds for everything except the body of
-one document two people are writing at once.
+could be one. Inline comments and resolved threads were on this list as the first piece of plan
+state that would not be a file — a second store, a second permission model and a second
+notification path. They were built on 2026-12-08 by refusing all three: a thread is a file,
+`comments/<id>.yaml`, committed like a record; whoever may edit the record may comment on it; and
+there are no notifications, because Slack still exists. Real-time co-editing was on this list until
+`coedit.py`, excluded on the grounds that compare-and-swap *is* the design, and that argument still
+holds for everything except the body of one document two people are writing at once.
 
 **The six status marks stay characters and are not small hills.** The reason used to be that the
 same marks go inside `<option>` elements and an option is a string; that stopped being true when
@@ -512,6 +527,24 @@ its headless Chrome orphaned.
 **Screenshots and probes are not the suite.** Rendering a page and looking at it, or driving one in
 Chrome to answer a specific question, is how a visual change gets checked at all; that is a single
 short-lived browser, not a test run, and it stays welcome.
+
+## Reviewing a plan as an agent
+
+An agent reviewing a pitch writes what a person would, through the same file:
+
+```bash
+openproj comment pitch-0a0001 . "Is six person-weeks the appetite or the estimate?" --as LOGIN
+openproj comment pitch-0a0001 . --on "hand-fitted" --suggest "hand-tuned" \
+    "Nothing was fitted." --as LOGIN
+openproj comments pitch-0a0001 . --json
+```
+
+`--as` is a login in the plan, or `OPENPROJ_AS`, and the command refuses without one rather than
+inventing an author. `--on` takes the words exactly as the file has them, and enough of them to
+appear once; an ambiguous quote is refused with that sentence, not anchored to the first match.
+`--commit` commits; without it the file is written and the git commands printed, the same contract
+as `openproj new`. Never write `comments/*.yaml` by hand — the anchor is computed from the record
+at a commit, and a hand-written one is a thread that is outdated on arrival.
 
 ## Commits
 

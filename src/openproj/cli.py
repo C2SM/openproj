@@ -1,4 +1,4 @@
-"""`openproj` — init, check, new, rekind, render, serve, offline, schedule and demo, on a plan.
+"""`openproj` — init, check, new, rekind, comment, comments, render, serve, offline, schedule, demo.
 
 The CLI can do everything the web view can. That is deliberate: if the service is
 down, being upgraded, or never comes back, the plan is still readable, still
@@ -42,11 +42,32 @@ from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML
 
+from .comments import (
+    COMMENTS_DIR,
+    Anchor,
+    Comment,
+    Resolution,
+    Thread,
+    add_reply,
+    add_thread,
+    anchor_for,
+    comments_path,
+    delete_comment,
+    edit_comment,
+    edit_suggestion,
+    load_comments,
+    located,
+    mint,
+    parse_comments,
+    resolve,
+    unique_span,
+)
 from .index import build_index
 from .model import (
     DIRECTORY,
     ID_PATTERN,
     KIND_OF_PREFIX,
+    LOGIN_PATTERN,
     MODELS,
     Config,
     _an,
@@ -62,6 +83,7 @@ from .model import (
     parent_refusal,
     parse_text,
     patch_text,
+    readable,
     rekind_plan,
     rekind_references,
     repository_origin,
@@ -175,6 +197,48 @@ def _parser() -> argparse.ArgumentParser:
         "command is `git push` and nothing else.",
     )
     new.add_argument("--json", action="store_true", help="print the id and path as JSON")
+
+    comment = commands.add_parser(
+        "comment",
+        help="comment on a record, or reply, suggest, edit, resolve or delete",
+        description=(
+            "Write a review comment into the record's comments file, the way the "
+            "panel beside a record does. With --on, the comment is about the "
+            "words quoted, which must appear exactly once in the record's body "
+            "as the file has it; add --suggest to propose replacing them."
+        ),
+    )
+    comment.add_argument("id", help="the record")
+    comment.add_argument("repo", type=Path)
+    comment.add_argument("message", nargs="?", help="the comment, the reply or the new text")
+    comment.add_argument("--on", metavar="QUOTE", help="the words this comment is about")
+    comment.add_argument("--suggest", metavar="TEXT", help="with --on: what to replace them with")
+    acting = comment.add_mutually_exclusive_group()
+    acting.add_argument("--reply", metavar="THREAD", help="reply to this thread")
+    acting.add_argument(
+        "--edit", metavar="ID", help="replace a comment's text, or a thread's suggestion"
+    )
+    acting.add_argument("--delete", metavar="COMMENT", help="delete a comment; the first "
+                        "comment of a thread takes the thread with it")
+    acting.add_argument("--resolve", metavar="THREAD", help="mark a thread resolved")
+    comment.add_argument(
+        "--as",
+        dest="author",
+        metavar="LOGIN",
+        help="your login in the plan; OPENPROJ_AS when omitted. Never guessed "
+        "from git, for `new --as`'s reason.",
+    )
+    comment.add_argument(
+        "--commit", action="store_true", help="commit the comments file, as `new --commit` does"
+    )
+    comment.add_argument("--json", action="store_true", help="print what was written as JSON")
+
+    listing = commands.add_parser(
+        "comments", help="list a record's review threads", description="One block per thread."
+    )
+    listing.add_argument("id", help="the record")
+    listing.add_argument("repo", type=Path)
+    listing.add_argument("--json", action="store_true", help="print the threads as JSON")
 
     rekind = commands.add_parser(
         "rekind",
@@ -680,6 +744,11 @@ def _rekind(args) -> int:
         print("nothing written")
         return 1
 
+    # The review moves with the record, as `POST /api/rekind` moves it.
+    if (review := repo / comments_path(record_id)).is_file():
+        writes[repo / comments_path(new_id)] = review.read_text(encoding="utf-8")
+        writes[review] = None
+
     for where, text in writes.items():
         if text is None:
             where.unlink()
@@ -735,6 +804,155 @@ def _not_a_bare_clone(repo: Path) -> str | None:
         "as divergence to resolve by hand. A deployment should serve a bare clone: "
         f"`git clone --bare {repo} plan.git`, then `--repo plan.git`."
     )
+
+
+NOBODY_COMMENTING = (
+    "nothing says who is commenting. Pass --as with your login in the plan, or set OPENPROJ_AS."
+)
+
+
+def _head_of(repo: Path) -> str:
+    """The commit a working tree's body is anchored to, or "" outside git."""
+    import pygit2
+
+    try:
+        handle = pygit2.Repository(str(repo))
+        return "" if handle.head_is_unborn else str(handle.head.target)
+    except pygit2.GitError:
+        return ""
+
+
+def _comment(args) -> int:
+    """One change to a record's comments file, written through the same
+    functions the server writes it with, so the file reads back the same way.
+
+    For an agent as much as a person: a review comment is the one thing about a
+    record an agent may want to say without rewriting the record, and a file
+    hand-written into `comments/` is exactly how the fifteen unreadable files in
+    AGENTS.md came to be.
+    """
+    from datetime import UTC, datetime
+
+    who = args.author or os.environ.get("OPENPROJ_AS")
+    if not who:
+        print(NOBODY_COMMENTING)
+        return 2
+    if not LOGIN_PATTERN.match(who):
+        print(f"{who!r} is not a login; --as takes a GitHub login, as the plan writes them")
+        return 2
+    if args.commit and (refusal := _cannot_commit_in(args.repo)) is not None:
+        print(f"blocker: {refusal}")
+        return 1
+    records, _, _ = load_repo(args.repo)
+    record = next((one for one in records if one.id == args.id), None)
+    if record is None:
+        print(f"blocker: there is no record {args.id} in {args.repo}")
+        return 1
+    relative = comments_path(args.id)
+    target = args.repo / relative
+    text = target.read_text(encoding="utf-8") if target.is_file() else None
+    # Every operation below parses the file first, and a file somebody broke by
+    # hand was a traceback here where `comments` and `check` say one line.
+    if text is not None:
+        _, refused = readable([relative], lambda _: parse_comments(text))
+        if refused:
+            print(f"blocker: {relative}: {refused[0].why}")
+            return 1
+    now = datetime.fromtimestamp(int(time.time()), UTC)
+    message = args.message
+    needs_message = not (args.delete or args.resolve or (args.on and args.suggest is not None))
+    if needs_message and not (message and message.strip()):
+        print("say something: the comment's text is the argument after the repository")
+        return 2
+    try:
+        if args.reply:
+            new = add_reply(text, args.reply, Comment(id=mint("c"), by=who, at=now, body=message))
+            said, made = "reply", args.reply
+        elif args.edit:
+            change = edit_suggestion if args.edit.startswith("t") else edit_comment
+            new = change(text, args.edit, message, now)
+            said, made = "comment edited", args.edit
+        elif args.delete:
+            new = delete_comment(text, args.delete)
+            said, made = "comment deleted", args.delete
+        elif args.resolve:
+            new = resolve(text, args.resolve, Resolution(by=who, at=now, how="resolved"))
+            said, made = "comment resolved", args.resolve
+        else:
+            anchor: Anchor | None = None
+            if args.on:
+                span = unique_span(record.body, args.on)
+                if isinstance(span, str):
+                    print(span)
+                    return 2
+                anchor = anchor_for(record.body, *span, _head_of(args.repo))
+            elif args.suggest is not None:
+                print("--suggest needs --on: the words it would replace")
+                return 2
+            made = mint("t")
+            thread = Thread(
+                id=made,
+                anchor=anchor,
+                suggestion=args.suggest,
+                comments=[Comment(id=mint("c"), by=who, at=now, body=message or "")],
+            )
+            new = add_thread(text, thread)
+            said = "comment"
+    except LookupError as error:
+        print(f"blocker: {error}")
+        return 1
+    except ValueError as error:
+        print(f"blocker: {error}")
+        return 1
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(new, encoding="utf-8")
+    commit = _commit_one(args.repo, relative, f"{args.id}: {said}") if args.commit else None
+    if args.json:
+        print(json.dumps({"id": made, "path": relative, "commit": commit}))
+    else:
+        print(f"{said}: {made} in {relative}" + (f" ({commit[:7]})" if commit else ""))
+    return 0
+
+
+def _comments(args) -> int:
+    """Every thread on one record, in the panel's order."""
+    records, _, _ = load_repo(args.repo)
+    record = next((one for one in records if one.id == args.id), None)
+    if record is None:
+        print(f"blocker: there is no record {args.id} in {args.repo}")
+        return 1
+    held, unreadable = load_comments(args.repo)
+    for problem in unreadable:
+        if problem.path == comments_path(args.id):
+            print(f"blocker: {problem.path}: {problem.why}")
+            return 1
+    threads = located(held[args.id], record.body) if args.id in held else []
+    if args.json:
+        print(json.dumps([
+            {
+                "id": item.thread.id,
+                "state": item.state,
+                "quote": item.thread.anchor.quote if item.thread.anchor else None,
+                "suggestion": item.thread.suggestion,
+                "comments": [one.model_dump(mode="json") for one in item.thread.comments],
+            }
+            for item in threads
+        ]))
+        return 0
+    if not threads:
+        print(f"no comments on {args.id}")
+    for item in threads:
+        thread = item.thread
+        print(f"{thread.id}  {item.state}")
+        if thread.anchor:
+            where = f" (line {thread.anchor.line})" if item.state == "outdated" else ""
+            print(f"  on: {thread.anchor.quote!r}{where}")
+        if thread.suggestion is not None:
+            print(f"  suggests: {thread.suggestion!r}")
+        for one in thread.comments:
+            print(f"  {one.id} {one.by}, {one.at:%Y-%m-%d}: {one.body}")
+        print()
+    return 0
 
 
 def _cannot_commit_in(repo: Path) -> str | None:
@@ -951,12 +1169,16 @@ def _check(repo: Path, today: date | None) -> int:
     person names it.
     """
     records, config, unreadable = load_repo(repo)
+    comments, unreadable_comments = load_comments(repo)
+    unreadable = sorted([*unreadable, *unreadable_comments], key=lambda one: one.path)
     for one in unreadable:
-        print(
-            f"blocker: {one.path}: this file is not a record, so nothing in it is in the plan: "
-            f"{one.why}"
+        what = (
+            "this comments file does not read, so its review is not shown"
+            if one.path.startswith(f"{COMMENTS_DIR}/")
+            else "this file is not a record, so nothing in it is in the plan"
         )
-    index = build_index(records, config, today or date.today(), unreadable)
+        print(f"blocker: {one.path}: {what}: {one.why}")
+    index = build_index(records, config, today or date.today(), unreadable, comments)
     # The files that read and hold a number nothing can compute with, between the
     # files that did not read and the problems on records. Counted as blockers
     # for the same reason those are: the plan still draws, and every date or bar
@@ -979,9 +1201,18 @@ def _check(repo: Path, today: date | None) -> int:
     unread = looked.unread_repositories()
     for url, why in unread:
         print(f"warning: repositories: {url}: {why}")
+    # Comments outlive nothing: a record deleted through the app takes its file
+    # with it, so one left behind was renamed or deleted by hand.
+    stray = sorted(record_id for record_id in comments if record_id not in index.records)
+    for record_id in stray:
+        print(
+            f"warning: {comments_path(record_id)}: these comments are on a record that is "
+            "not in the plan"
+        )
     blockers = [p for p in problems if p.severity == "blocker"]
     stopped = len(blockers) + len(unreadable) + len(index.unusable)
-    print(f"{stopped} blockers, {len(problems) - len(blockers) + len(unread)} warnings")
+    warned = len(problems) - len(blockers) + len(unread) + len(stray)
+    print(f"{stopped} blockers, {warned} warnings")
     return 1 if blockers or unreadable or index.unusable else 0
 
 
@@ -1623,6 +1854,10 @@ def main(argv: list[str] | None = None) -> int:
         return _new(args)
     if args.command == "rekind":
         return _rekind(args)
+    if args.command == "comment":
+        return _comment(args)
+    if args.command == "comments":
+        return _comments(args)
     if args.command == "render":
         return _render(args.repo, args.out_dir, args.today)
     if args.command == "serve":

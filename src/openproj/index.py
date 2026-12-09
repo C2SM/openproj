@@ -20,6 +20,7 @@ from typing import Any, NamedTuple
 
 from pydantic import BaseModel, model_validator
 
+from .comments import Comments, open_count
 from .model import (
     _SWITCHES,
     KIND_NAMES,
@@ -302,6 +303,9 @@ class Index(BaseModel):
     # `Unusable` (`model.py`) has the whole argument, including why a record's
     # own bad size is a `Problem` up there instead of one of these.
     unusable: list[Unusable] = []
+    # Each record's review comments, by record id. Not records and not in the
+    # plan; carried here so every page reads them off the same index it draws.
+    comments: dict[str, Comments] = {}
     facets: dict[str, list[str]]
     search_blob: dict[str, str]
     # The second, narrow haystack: `nameable`'s id-and-title string, which is
@@ -1137,6 +1141,7 @@ def build_index(
     config: Config,
     today: date,
     unreadable: Iterable[Unreadable] = (),
+    comments: dict[str, Comments] | None = None,
 ) -> Index:
     records = {record.id: record for record in parsed}
     # THE INVERSION (spec §2). Filtered here, once, and nowhere else: every
@@ -1230,6 +1235,7 @@ def build_index(
         # start date as passed on a plan whose whole calendar says otherwise.
         problems=validate_all(parsed, config, spans, today),
         unreadable=list(unreadable),
+        comments=dict(comments or {}),
         # The numbers nothing can compute with, and the switches `read_config`
         # could not use as written, in one list and one order — by file and then
         # by setting, the order somebody would open them in. Stable, so a
@@ -1369,6 +1375,14 @@ def holder_fields(record: Record, by_id: dict[str, Record]) -> dict[str, str | N
     return fields
 
 
+def review_fields(index: Index, record_id: str) -> dict:
+    """How many review threads are open on a record, and `has` for the query
+    language — `has:comments` — spelled once for the table's rows, the landing's
+    and `query_fields`, which are handed the same data."""
+    count = open_count(index.comments.get(record_id))
+    return {"comments": count, "has": ["comments"] if count else []}
+
+
 def query_fields(index: Index, record_id: str) -> dict[str, list[str]]:
     """One record's values per field, lowered — what `query.evaluate` asks about.
 
@@ -1405,6 +1419,7 @@ def query_fields(index: Index, record_id: str) -> dict[str, list[str]]:
     named = (reference_of(pr, index.repositories) for pr in record.prs)
     fields["prs"] = [pr.lower() for pr in record.prs] + [ref.lower() for ref in named if ref]
     fields["predicate"] = predicates_of(index, record_id)
+    fields["has"] = review_fields(index, record_id)["has"]
     return fields
 
 

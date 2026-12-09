@@ -27,6 +27,15 @@ from ..model import (
 )
 from ..vendor import _ace, _yjs
 from .calendar import _CALENDAR_STYLE, _calendar_js
+from .comments import (
+    COMMENTS_JS,
+    COMMENTS_STYLE,
+    comments_panel,
+    comments_toggle,
+    marks_of,
+    open_count,
+    threads_of,
+)
 from .controls import _REQUIRED_JS, _combobox_html, _control_html, _offered_templates
 from .editor import (
     _ACE_SURFACE,
@@ -436,13 +445,21 @@ function applySplit() {
   // again rather than holding a ratio nobody on this screen can change.
   if (space < SPLIT_FLOOR * 2) {
     SPLIT_ROOT.style.removeProperty('--split');
+    SPLIT_ROOT.style.removeProperty('--split-rest');
     return;
   }
   const most = splitBound(space);
   const ratio = Math.min(most, Math.max(1 / most, EDITOR.split));
-  SPLIT_ROOT.style.setProperty('--split', ratio + 'fr');
+  // The ratio drawn as two whole-pixel `fr`s that add up to the room there is,
+  // rather than `ratio fr` against `1fr`. Chrome truncates each track to a 64th
+  // of a pixel, so `2.95fr` beside `1fr` drew the floor at 239.984px and an
+  // arrow key moved the join 31.98px: whether a float came out exact depended
+  // on the width of the window. Still a ratio, so a resize keeps it.
+  const box = Math.round(space * ratio / (1 + ratio));
+  SPLIT_ROOT.style.setProperty('--split', box + 'fr');
+  SPLIT_ROOT.style.setProperty('--split-rest', (space - box) + 'fr');
   // What the separator says it is at: the share of the two PANES, because the
-  // handle's own 1.5rem is not width either of them could have had. Both ends
+  // handle's own track is not width either of them could have had. Both ends
   // come off `most` rather than off the floor, so what is announced as reachable
   // is what a key or a drag can actually reach — where the floor is the tighter
   // of the two bounds this is the same arithmetic it was, `100 * FLOOR / space`.
@@ -1618,6 +1635,7 @@ _DETAIL = """
          title it follows. -#}
      {% if e.contains %}<span>· contains {{ e.contains }}</span>{% endif %}</p>
   {% endif %}
+  {% if e.comments %}<p class="cm-togglerow">{{ e.comments_toggle }}</p>{% endif %}
   <div class="panes">
     <aside class="facts">
       {#- The id only where there is one of these on the page. This template is
@@ -1818,6 +1836,10 @@ _DETAIL = """
       {% endif %}
       {% endif %}
     </div>
+    {#- The review, as a third column beside the document — or under it, stacked.
+        Only on one served record's own page: the static export presents the
+        plan, and review is a working state (design/review-comments.md). -#}
+    {{ e.comments }}
   </div>
   {% if editable %}
   </form>
@@ -2129,6 +2151,9 @@ grip.ondblclick = () => {
     the editor's selection — empty unless a writer is on one stored record's own
     page; the gate is at `selecting=` below. -#}
 {{ selecting }}
+{#- The comments panel's script — empty unless this is one served record's own
+    page, which is the only page that draws the panel; the gate is at `review=`. -#}
+{{ review }}
 {% if editable %}<script>
 // Only what changed travels. Serialising the whole form would send back every
 // field as this tab last saw it, overwriting whatever somebody else changed while
@@ -2155,6 +2180,61 @@ const TITLED = document.querySelector('.title-field');
 // shared block. Nothing below this line touches `.value` or a selection.
 const SURFACE = bodySurface(BODY);
 attachUploads(SURFACE, document.getElementById('upload'));
+// Review suggestions accepted into this draft and not saved yet. Sent with the
+// next PATCH; in a room the room holds them instead (`COEDIT.accept`). Either
+// way the server resolves a thread only if the text it commits still carries
+// the suggestion, so an accept undone before the save leaves it open.
+const ACCEPTED = new Set();
+window.acceptIntoDraft = card => {
+  const quote = card.dataset.quote, suggestion = card.dataset.suggestion;
+  const thread = card.dataset.thread;
+  const text = SURFACE.text();
+  const at = quote ? text.indexOf(quote) : -1;
+  const note = card.querySelector('.cm-pending') || document.createElement('p');
+  note.className = 'cm-pending';
+  if (at === -1 || text.indexOf(quote, at + 1) !== -1 || suggestion === undefined) {
+    note.textContent = 'The quoted text has changed in your draft, so this cannot go in by itself.';
+    card.append(note);
+    announce(note.textContent);
+    return;
+  }
+  // A person's edit, not the page's: one undo step, and in a room it goes up
+  // the socket like a keystroke, which `apply` would stop.
+  SURFACE.splice(at, at + quote.length, suggestion);
+  if (COEDIT.live()) COEDIT.accept(thread);
+  else ACCEPTED.add(thread);
+  note.textContent = 'Accepted — lands with your next save.';
+  card.append(note);
+  const accept = card.querySelector('.cm-accept');
+  if (accept) accept.disabled = true;
+  announce('Suggestion put into the draft; it lands with your next save');
+};
+addEventListener('openproj:accept-refused', event => {
+  const card = document.getElementById('thread-' + (event.detail || {}).thread);
+  ACCEPTED.delete((event.detail || {}).thread);
+  if (card) {
+    const note = card.querySelector('.cm-pending');
+    if (note) note.textContent = `Not accepted: ${event.detail.why}`;
+  }
+  announce(`Not accepted: ${(event.detail || {}).why}`);
+});
+// The lines each open thread is on, as of the last save, marked in Ace's gutter
+// band. Redrawn whenever the panel is drawn again, which is after every save.
+let reviewMarkers = [];
+function markReviewLines() {
+  const editor = SURFACE.editor;
+  if (!editor || typeof ace === 'undefined') return;
+  const session = editor.session;
+  const Range = ace.require('ace/range').Range;
+  for (const id of reviewMarkers) session.removeMarker(id);
+  reviewMarkers = [];
+  for (const card of document.querySelectorAll('#comments .cm-thread[data-lines]')) {
+    const [first, last] = card.dataset.lines.split(' ').map(Number);
+    reviewMarkers.push(session.addMarker(new Range(first, 0, last, 1), 'cm-line', 'fullLine'));
+  }
+}
+markReviewLines();
+addEventListener('openproj:review', markReviewLines);
 // The bodies the toolbar's Template button offers — `_offered_templates`, one
 // per kind this plan has switched on. Top level and not inside the create
 // form's block below, because the record page offers them too.
@@ -3418,7 +3498,10 @@ async function save() {
   try {
     const response = await fetch(`/api/record/${encodeURIComponent(FORM.dataset.id)}`, {
       method: 'PATCH', headers: {'content-type': 'application/json'},
-      body: JSON.stringify({base_commit: BASE.value, fields, body}),
+      body: JSON.stringify({
+        base_commit: BASE.value, fields, body,
+        ...(ACCEPTED.size && body !== null ? {accepts: [...ACCEPTED]} : {}),
+      }),
     });
     const answer = await answerOf(response);
     const box = document.getElementById('conflict');
@@ -3432,6 +3515,9 @@ async function save() {
     }
     if (!response.ok) { announce(refusal(answer, response.status)); return; }
     committed = answer.commit;
+    // The panel redraws itself on the comments news the save broadcasts when an
+    // accept went with it; nothing to ask for here.
+    ACCEPTED.clear();
     settle(answer, fields, body);
   } catch (error) {
     // The same missing `catch` as the uploader's, and worse, because this is the
@@ -5057,6 +5143,16 @@ def render_detail(
                 record.state(index.records), record.priority, record.owner, row["rows"]
             )
             row["raw_body"] = record.body
+            row["comments"] = row["comments_toggle"] = Markup("")
+            if base_commit is not None and only == row["id"] and creating is None:
+                threads = threads_of(record, index.comments.get(row["id"]))
+                marks = marks_of(threads)
+                if marks:
+                    row["body"] = _body_html(record, links, marks=marks)
+                row["comments"] = comments_panel(row["id"], threads, links, may_write)
+                row["comments_toggle"] = comments_toggle(
+                    open_count(index.comments.get(row["id"]))
+                )
             # Which gates the record has switched off, for `waivedOn` — read by
             # Save and by the marks on the labels. A switch with a box of its own
             # (`review_waived`) is read off the box instead; `prs_waived` has none,
@@ -5189,6 +5285,7 @@ def render_detail(
         # — less everything only a row's menu runs, and the block that hosts it.
         selecting=(_pop_js(links, index, rows=False) + _SELECTION_JS) if selecting else Markup(""),
         selection=_selection_about(index.records[only], kinds, index) if selecting else None,
+        review=COMMENTS_JS if any(row.get("comments") for row in rows) else Markup(""),
     )
     # Beside the widget and under the same gate, and LAST in the concatenation:
     # the calendar's own rules are written to win their ties on source order —
@@ -5197,6 +5294,8 @@ def render_detail(
     # `str + Markup` would take markupsafe's `__radd__` and escape every `>` in
     # the two sheets in front of it.
     style = _DETAIL_STYLE + _SUGGEST_STYLE
+    if any(row.get("comments") for row in rows):
+        style += COMMENTS_STYLE
     if selecting:
         style += _POP_CORE_STYLE
     if base_commit is not None:

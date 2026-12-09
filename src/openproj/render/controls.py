@@ -183,7 +183,7 @@ const NO_VALUE = '(none)';
 // the two together.
 const QUERY_FIELDS = ['kind','status','owner','priority','cycle','developers',
                       'reviewers','tags','product','project','pitch','id','title','prs',
-                      'predicate'];
+                      'predicate','has'];
 // The fields whose value is a record id rather than a word: an ancestor, found
 // by the walk `_holder_of` does in `index.py`. Each answers to that record's
 // title as well, which rides on the row in its own key. `_HOLDER_FACETS` is the
