@@ -376,6 +376,7 @@
     "tests/test_comments.py::test_a_mark_below_an_html_comment_lands_on_its_words": 0.05,
     "tests/test_comments.py::test_a_mark_that_cannot_be_placed_does_not_break_the_page": 0.05,
     "tests/test_comments.py::test_a_merge_drops_a_resolve_of_a_thread_deleted_there": 0.05,
+    "tests/test_comments.py::test_a_merge_takes_a_resolve_of_a_thread_new_on_both_sides": 0.05,
     "tests/test_comments.py::test_a_merge_takes_a_resolve_on_both_sides_as_agreement": 0.05,
     "tests/test_comments.py::test_a_merge_takes_the_same_thread_on_both_sides_as_agreement": 0.05,
     "tests/test_comments.py::test_a_multi_line_comment_survives_the_trip": 0.05,

@@ -362,16 +362,13 @@ def merge_comments(base: str, mine: str, theirs: str) -> tuple[str | None, str |
         return None, f"somebody changed thread {thread_id} before you, in the same place"
 
     for thread_id, thread in now.items():
-        if thread_id not in was:
-            if thread_id in stored:
-                # The same thread on both sides is one side having read the
-                # other: a save reads the file at the tip, not at its base.
-                if stored[thread_id] == thread:
-                    continue
-                return clash(thread_id)
+        if thread_id not in was and thread_id not in stored:
             data["threads"].append(_thread_map(thread))
             continue
-        before = was[thread_id]
+        # New since `base` on both sides is one side having read the other: a
+        # save reads the file at the tip, and resolves a thread it found there.
+        # What this side did is then measured from their copy.
+        before = was[thread_id] if thread_id in was else stored[thread_id]
         if thread == before:
             continue
         if thread_id not in stored:

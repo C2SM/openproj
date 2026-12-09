@@ -1322,6 +1322,15 @@ def test_a_merge_takes_the_same_thread_on_both_sides_as_agreement():
     assert [one.id for one in parse_comments(merged).threads] == ["t0000001", "t0000002"]
 
 
+def test_a_merge_takes_a_resolve_of_a_thread_new_on_both_sides():
+    base = two_sides(thread("t0000001"))
+    theirs = two_sides(thread("t0000001"), thread("t0000002"))
+    mine = resolve(theirs, "t0000002", Resolution(by="ann", at=WHEN, how="accepted"))
+    merged, problem = merge_comments(base, mine, theirs)
+    assert problem is None
+    assert parse_comments(merged).threads[1].resolved.how == "accepted"
+
+
 def test_a_merge_takes_a_resolve_on_both_sides_as_agreement():
     base = two_sides(thread("t0000001"))
     mine = resolve(base, "t0000001", Resolution(by="ann", at=WHEN, how="accepted"))
@@ -1480,9 +1489,13 @@ def test_a_selection_after_words_the_walk_cannot_place_is_refused_not_moved():
 
 def test_half_an_emoji_in_what_a_page_sends_is_a_422(reviewed):
     _, client = reviewed
-    answer = post(
-        signed_in(client), f"/api/comments/{TASK}/anchor", selected="tapdeck reference",
-        before="\udc4d It is not visible in the ", startline=1, endline=1,
+    # Sent as the page sends it, escaped: a client that encodes it itself
+    # refuses the lone half before the server ever sees it.
+    payload = {"base_commit": base_of(client), "selected": "tapdeck reference",
+               "before": "\udc4d It is not visible in the ", "startline": 1, "endline": 1}
+    answer = signed_in(client).post(
+        f"/api/comments/{TASK}/anchor", content=json.dumps(payload),
+        headers={"content-type": "application/json"},
     )
     assert answer.status_code == 422, answer.text
 
