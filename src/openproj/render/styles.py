@@ -824,10 +824,12 @@ article.record.view-both #body-preview { height: 100%; overflow-y: auto;
    cannot move that column however far the handle is dragged. There is no sum to
    keep balanced and so nothing that can drift out of balance.
 
-   **One number, and the second track takes the remainder** — no second value that
-   can disagree with the first. `fr` shares out what is left after the handle's
-   own track, so that number IS the two panes' share of each other at every
-   window width, and a window resize cannot make it stale.
+   **One ratio, and `fr` shares out the rest.** The script writes it as two
+   whole-pixel `fr`s (`--split` and `--split-rest`, see `applySplit`) so that no
+   pane lands a 64th of a pixel short, and both come from one stored number, so
+   they cannot disagree. `fr` shares out what is left after the handle's own
+   track, so the pair IS the two panes' share of each other at every window
+   width, and a window resize cannot make it stale.
 
    `minmax(0, …)` on both prose tracks and not a bare fraction, which is older
    than this change and must not be lost: a grid track's default minimum is its
@@ -840,7 +842,8 @@ article.record.view-both #body-preview { height: 100%; overflow-y: auto;
    split holds one visible pane and a block is the honest layout for it. */
 article.record.view-both .bodysplit {
   display: grid;
-  grid-template-columns: minmax(0, var(--split, 1fr)) calc(2 * var(--seam)) minmax(0, 1fr);
+  grid-template-columns:
+    minmax(0, var(--split, 1fr)) calc(2 * var(--seam)) minmax(0, var(--split-rest, 1fr));
 }
 /* Not a control in either of the other two views, on the pages that inline this
    sheet with no document to split — the cycle page, the cycles index and the

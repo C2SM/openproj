@@ -1082,7 +1082,9 @@ def test_the_handle_between_the_panes_is_a_control_in_one_view_and_nowhere_else(
     assert won and won.selector == "article.record.view-both .bodysplit", (
         f"the split's columns are decided by {won}\n" + says(detail, split, "grid-template-columns")
     )
-    assert won.value == "minmax(0, var(--split, 1fr)) 1.5rem minmax(0, 1fr)", won.value
+    assert won.value == (
+        "minmax(0, var(--split, 1fr)) calc(2 * var(--seam)) minmax(0, var(--split-rest, 1fr))"
+    ), won.value
 
     handle = _writing("both") + [el("div", id="splitter")]
     on = detail.winner(handle, "display")

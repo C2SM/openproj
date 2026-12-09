@@ -445,13 +445,21 @@ function applySplit() {
   // again rather than holding a ratio nobody on this screen can change.
   if (space < SPLIT_FLOOR * 2) {
     SPLIT_ROOT.style.removeProperty('--split');
+    SPLIT_ROOT.style.removeProperty('--split-rest');
     return;
   }
   const most = splitBound(space);
   const ratio = Math.min(most, Math.max(1 / most, EDITOR.split));
-  SPLIT_ROOT.style.setProperty('--split', ratio + 'fr');
+  // The ratio drawn as two whole-pixel `fr`s that add up to the room there is,
+  // rather than `ratio fr` against `1fr`. Chrome truncates each track to a 64th
+  // of a pixel, so `2.95fr` beside `1fr` drew the floor at 239.984px and an
+  // arrow key moved the join 31.98px: whether a float came out exact depended
+  // on the width of the window. Still a ratio, so a resize keeps it.
+  const box = Math.round(space * ratio / (1 + ratio));
+  SPLIT_ROOT.style.setProperty('--split', box + 'fr');
+  SPLIT_ROOT.style.setProperty('--split-rest', (space - box) + 'fr');
   // What the separator says it is at: the share of the two PANES, because the
-  // handle's own 1.5rem is not width either of them could have had. Both ends
+  // handle's own track is not width either of them could have had. Both ends
   // come off `most` rather than off the floor, so what is announced as reachable
   // is what a key or a drag can actually reach — where the floor is the tighter
   // of the two bounds this is the same arithmetic it was, `100 * FLOOR / space`.
