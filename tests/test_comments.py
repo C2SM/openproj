@@ -1384,7 +1384,9 @@ const cardRight = right('.cm-thread');
 // Every menu, opened in turn: none may be cut off by a box that scrolls it.
 const cut = [];
 for (const menu of panel.querySelectorAll('.cm-menu')) {
-  // Into sight first, as a reader's pointer would have to be.
+  // One in the shut fold of resolved threads is not drawn, so there is nothing
+  // to cut off. Into sight first, as a reader's pointer would have to be.
+  if (!menu.getClientRects().length) continue;
   menu.querySelector('summary').scrollIntoView({block: 'nearest'});
   menu.open = true;
   await new Promise(done => setTimeout(done, 20));
