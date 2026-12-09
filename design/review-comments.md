@@ -166,6 +166,14 @@ The quote stored is the source text of the selection, so the Suggest box is
 prefilled with markdown — `foo **bar**`, not `foo bar` — as GitHub's suggestion
 box is. Editing rendered text would drop bold, links and code marks on accept.
 
+On the page a suggestion is written exactly as on GitHub (jcanton, 2026-12-09):
+one box holding a ```` ```suggestion ```` block, then the comment. Edit opens
+the opening comment the same way, and taking the block out takes the
+suggestion away. The file still keeps `suggestion:` as the thread's own field,
+which the merge, the accept and the editor read; the server splits the block
+out (`split_suggestion`, `edit_markdown`). A block in a reply or a whole-record
+comment is refused with a sentence.
+
 **Highlights.** Anchored ranges are drawn as `<mark>` elements in the rendered
 body. They must be produced inside the renderer (or by the page over DOM text
 nodes) — **never by substituting into finished markup**, which

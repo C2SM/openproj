@@ -208,13 +208,15 @@ draft rather than throwing it away.
 ## Reviewing a pitch
 
 Select words in a record's reading view and choose **Comment** or **Suggest a change**; `c` does
-the first from the keyboard. A suggestion opens with the markdown under your selection, so you edit
-the source rather than retype it. The comments panel sits beside the document on a wide screen and
+the first from the keyboard. A suggestion is written as on GitHub: the box opens with a
+` ```suggestion ` block holding the markdown under your selection, so you edit the source rather
+than retype it, and say why under the block. The comments panel sits beside the document on a wide screen and
 below it on a phone, and **Comments** above the body, or `Shift+C`, opens and closes it. A comment
 on the record as a whole goes in the box at the top of the panel.
 
-Anybody who may edit the record may reply, edit, resolve or delete — deleting the first comment
-deletes the thread. **Accept** applies a suggestion in one commit, credits whoever suggested it with
+Every action on a comment is in the `⋯` at its corner. Anybody who may edit the record may reply,
+edit, resolve or delete — deleting the first comment deletes the thread, and editing a suggestion's
+comment edits its block too. **Accept** applies a suggestion in one commit, credits whoever suggested it with
 a `Co-authored-by:` trailer and resolves the thread. In the editor, Accept puts the change into
 your draft instead, and it lands with your next Save.
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from markupsafe import Markup
 
-from ..comments import Comments, Located, located, open_count
+from ..comments import Comments, Located, located, open_count, with_suggestion
 from ..model import Record, _read_date
 from .env import _compiled
 from .markdown import _markdown
@@ -96,33 +96,46 @@ _CARD = """
   </div>
   {% endif %}
   {% for one in thread.comments %}
+  {#- What Edit opens. The opening comment of a suggestion is edited with its
+      ```suggestion block, as on GitHub, and the server splits it back out. -#}
   <div class="cm-comment" id="comment-{{ one.id }}" data-comment="{{ one.id }}"
-       data-raw="{{ one.body }}">
-    <p class="cm-by"><strong>{{ one.by }}</strong>
-      <time datetime="{{ one.at.isoformat() }}">{{ day(one.at) }}</time>
-      {%- if one.edited %} · edited{% endif %}</p>
+       data-raw="{{ with_suggestion(thread.suggestion, one.body)
+                    if loop.first and thread.anchor and thread.suggestion is not none
+                    else one.body }}">
+    <div class="cm-head">
+      <p class="cm-by"><strong>{{ one.by }}</strong>
+        <time datetime="{{ one.at.isoformat() }}">{{ day(one.at) }}</time>
+        {%- if one.edited %} · edited{% endif %}</p>
+      {#- Every action in one `⋯` at the comment's corner, jcanton, 2026-12-09:
+          a row of buttons under every comment was most of the panel. The first
+          comment's carries the thread's actions too. A `<details>` and buttons,
+          not a `role="menu"`, which would promise arrow keys this does not
+          have; it is how the footer folds its own overflow away. -#}
+      {% if may_write %}
+      <details class="cm-menu">
+        <summary aria-label="Actions on {{ 'this thread' if loop.first else 'this comment' }}"
+                 title="Actions">⋯</summary>
+        <div class="cm-menu-items">
+          {% if loop.first and not thread.resolved %}
+          <button type="button" class="cm-reply">Reply</button>
+          {% if item.state == "open" and thread.suggestion is not none %}
+          <button type="button" class="cm-accept">Accept suggestion</button>
+          {% endif %}
+          <button type="button" class="cm-resolve">Resolve</button>
+          {% endif %}
+          <button type="button" class="cm-edit">Edit</button>
+          <button type="button" class="cm-delete">Delete
+            {{- ' thread' if loop.first else ' comment' }}</button>
+        </div>
+      </details>
+      {% endif %}
+    </div>
     <div class="cm-body doc">{{ rendered(one.body) }}</div>
-    {% if may_write %}
-    <p class="cm-own">
-      <button type="button" class="cm-edit" aria-label="Edit this comment">Edit</button>
-      <button type="button" class="cm-delete"
-              aria-label="{{ 'Delete this thread' if loop.first else 'Delete this comment' }}">
-        Delete</button>
-    </p>
-    {% endif %}
   </div>
   {% endfor %}
   {% if thread.resolved %}
   <p class="cm-resolution">{{ "Accepted" if thread.resolved.how == "accepted" else "Resolved" }}
     by {{ thread.resolved.by }} · {{ day(thread.resolved.at) }}</p>
-  {% elif may_write %}
-  <p class="cm-actions">
-    <button type="button" class="cm-reply">Reply</button>
-    {% if item.state == "open" and thread.suggestion is not none %}
-    <button type="button" class="cm-accept">Accept</button>
-    {% endif %}
-    <button type="button" class="cm-resolve">Resolve</button>
-  </p>
   {% endif %}
 </article>
 """
@@ -148,6 +161,7 @@ def comments_panel(
                 shortened=_shortened,
                 day=lambda when: _read_date(when.date()),
                 rendered=lambda text: _markdown(text, links),
+                with_suggestion=with_suggestion,
             )
         )
 
@@ -302,7 +316,8 @@ function draftForm(label, value, submitWords, onSubmit, extra) {
   name.textContent = label;
   const box = document.createElement('textarea');
   box.id = id;
-  box.rows = 3;
+  // Tall enough for what it opens with: a suggestion's block and its words.
+  box.rows = Math.min(12, Math.max(3, value.split('\n').length + 1));
   box.autocomplete = 'off';
   box.value = value;
   const row = document.createElement('p');
@@ -396,33 +411,28 @@ async function begin(kind, picked) {
   const quote = document.createElement('blockquote');
   quote.className = 'cm-quote';
   quote.textContent = anchor.quote;
-  let suggestion = null;
-  const extra = document.createElement('div');
-  extra.append(quote);
-  if (kind === 'suggest') {
-    const id = 'cm-suggest-' + Math.random().toString(36).slice(2, 8);
-    const name = document.createElement('label');
-    name.htmlFor = id;
-    name.textContent = 'Replace those words with';
-    suggestion = document.createElement('textarea');
-    suggestion.id = id;
-    suggestion.rows = 3;
-    suggestion.autocomplete = 'off';
-    suggestion.value = anchor.quote;
-    extra.append(name, suggestion);
-  }
+  // A suggestion is a ```suggestion block holding the selected words, in the
+  // one box, as on GitHub: change them there and say why under it. The fence is
+  // longer than any run of backticks in the words, or they would close it.
+  const fence = '`'.repeat(Math.max(3, ...(anchor.quote.match(/`+/g) || [])
+    .map(run => run.length + 1)));
+  const opening = `${fence}suggestion\n`;
+  const start = kind === 'suggest' ? `${opening}${anchor.quote}\n${fence}\n\n` : '';
   const {form, box} = draftForm(
-    kind === 'suggest' ? 'Why (optional)' : 'Comment', '',
+    kind === 'suggest' ? 'Suggestion, then why' : 'Comment', start,
     kind === 'suggest' ? 'Suggest' : 'Comment',
-    async text => wrote('', {
-      body: text, anchor, ...(suggestion ? {suggestion: suggestion.value} : {}),
-    }, kind === 'suggest' ? 'Suggestion added' : 'Comment added'),
-    extra,
+    async text => wrote('', {body: text, anchor},
+      kind === 'suggest' ? 'Suggestion added' : 'Comment added'),
+    quote,
   );
   form.classList.add('cm-opening');
   const heading = REVIEW.querySelector('h2');
   REVIEW.insertBefore(form, heading.nextSibling);
-  (suggestion || box).focus();
+  box.focus();
+  if (kind === 'suggest') {
+    const end = opening.length + anchor.quote.length;
+    box.setSelectionRange(end, end);
+  }
 }
 
 function offerChooser() {
@@ -482,6 +492,12 @@ ARTICLE.addEventListener('click', async event => {
   }
   const button = event.target.closest('#comments button');
   if (!button) return;
+  const menu = button.closest('.cm-menu');
+  // Shut once an action is chosen, except the first press of Delete, which
+  // asks on the button and has to stay in sight to be pressed again.
+  if (menu && !(button.classList.contains('cm-delete') && button.dataset.sure !== 'yes')) {
+    menu.open = false;
+  }
   const card = button.closest('.cm-thread');
   const thread = card && card.dataset.thread;
   const comment = button.closest('.cm-comment');
@@ -504,9 +520,10 @@ ARTICLE.addEventListener('click', async event => {
     // Asked on the button itself, the second press doing it: git keeps the
     // comment either way, and a dialog would stop the page.
     if (button.dataset.sure !== 'yes') {
+      const was = button.textContent;
       button.dataset.sure = 'yes';
       button.textContent = 'Delete — press again';
-      setTimeout(() => { button.dataset.sure = ''; button.textContent = 'Delete'; }, 4000);
+      setTimeout(() => { button.dataset.sure = ''; button.textContent = was; }, 4000);
       return;
     }
     await wrote(`/${comment.dataset.comment}/delete`, {}, 'Deleted');
@@ -541,6 +558,24 @@ ARTICLE.addEventListener('keydown', event => {
   if (group && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
     commentOnTheWhole(group);
+  }
+});
+
+// One menu open at a time, and Escape or a press anywhere else shuts it.
+function shutMenus(except) {
+  REVIEW.querySelectorAll('.cm-menu[open]').forEach(menu => {
+    if (menu !== except) menu.open = false;
+  });
+}
+document.addEventListener('click', event => {
+  shutMenus(event.target.closest && event.target.closest('.cm-menu'));
+});
+REVIEW.addEventListener('keydown', event => {
+  const menu = event.target.closest && event.target.closest('.cm-menu[open]');
+  if (event.key === 'Escape' && menu) {
+    event.stopPropagation();
+    menu.open = false;
+    menu.querySelector('summary').focus();
   }
 });
 
@@ -611,8 +646,25 @@ article.record.editing .cm-how { display: none; }
 .cm-body.doc { border-top: 0; padding-top: 0; }
 .cm-body > :first-child { margin-top: .2rem; }
 .cm-body > :last-child { margin-bottom: .2rem; }
-.cm-own, .cm-actions { margin: .2rem 0 0; display: flex; gap: .4rem; flex-wrap: wrap; }
-.cm-own button { font-size: .85em; }
+/* The byline with the `⋯` at its right end, and the menu hung from it. */
+.cm-head { display: flex; align-items: flex-start; gap: .4rem; }
+.cm-head .cm-by { flex: 1; }
+.cm-menu { position: relative; }
+.cm-menu > summary { list-style: none; cursor: pointer; color: var(--muted);
+                     min-width: 24px; min-height: 22px; display: flex;
+                     align-items: center; justify-content: center;
+                     border-radius: 4px; line-height: 1; }
+.cm-menu > summary::-webkit-details-marker { display: none; }
+.cm-menu > summary:hover, .cm-menu[open] > summary { color: var(--accent); }
+.cm-menu > summary:focus-visible { outline: 2px solid var(--focus); }
+.cm-menu-items { position: absolute; right: 0; top: calc(100% + 2px); z-index: 20;
+                 display: grid; min-width: 11rem; padding: .25rem;
+                 background: var(--surface); border: 1px solid var(--line);
+                 border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / .15); }
+.cm-menu-items button { all: unset; box-sizing: border-box; cursor: pointer;
+                        padding: .3rem .55rem; border-radius: 4px; white-space: nowrap; }
+.cm-menu-items button:hover { background: var(--surface-2); }
+.cm-menu-items button:focus-visible { outline: 2px solid var(--focus); }
 .cm-resolution { color: var(--muted); margin: .3rem 0 0; }
 .cm-resolved-fold > summary { cursor: pointer; color: var(--muted); margin: .3rem 0 .6rem; }
 .cm-chooser { position: absolute; z-index: 40; display: flex; gap: .3rem; padding: .25rem;

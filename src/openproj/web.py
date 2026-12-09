@@ -80,6 +80,7 @@ from .auth import (
     signed_at,
 )
 from .comments import (
+    NOWHERE_TO_SUGGEST,
     REVIEW_ID,
     Anchor,
     Comment,
@@ -93,7 +94,7 @@ from .comments import (
     comment_paths_in,
     comments_path,
     delete_comment,
-    edit_comment,
+    edit_markdown,
     edit_suggestion,
     fits,
     locate,
@@ -102,6 +103,7 @@ from .comments import (
     parse_comments,
     record_of,
     resolve,
+    split_suggestion,
 )
 from .index import Index, build_index, cascade_of
 from .model import (
@@ -3891,6 +3893,13 @@ def create_app(
         except ValueError as error:
             raise HTTPException(409, str(error)) from None
 
+    def _block_of(body: str) -> tuple[str | None, str]:
+        """The ```suggestion block in what was sent, with a malformed one a 422."""
+        try:
+            return split_suggestion(body)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
     async def _committed_review(
         record_id: str, base: str, text: str, author: str, said: str, also: dict | None = None
     ) -> JSONResponse:
@@ -4006,6 +4015,13 @@ def create_app(
         suggestion = _said(payload, "suggestion", required=False)
         # A suggestion can speak for itself; a comment cannot be empty.
         body = _said(payload, "body", required=suggestion is None) or ""
+        # The page writes a suggestion the way GitHub does, as a ```suggestion
+        # block in the comment; `suggestion` is the same thing for a program.
+        written, rest = _block_of(body)
+        if written is not None:
+            if suggestion is not None:
+                raise HTTPException(422, "send the suggestion once: as a block or as a field")
+            suggestion, body = written, rest
         anchor = None
         if payload.get("anchor") is not None:
             try:
@@ -4038,7 +4054,10 @@ def create_app(
         _review_id(thread_id, "t")
         payload = await _sent(request)
         base, _, _, _, text = _reviewed(record_id, payload)
-        reply = Comment(id=mint("c"), by=user.login, at=_now(), body=_said(payload, "body"))
+        said = _said(payload, "body")
+        if _block_of(said)[0] is not None:
+            raise HTTPException(422, NOWHERE_TO_SUGGEST)
+        reply = Comment(id=mint("c"), by=user.login, at=_now(), body=said)
         new = _reworked(add_reply, text, thread_id, reply)
         return await _committed_review(record_id, base, new, user.login, f"{record_id}: reply")
 
@@ -4055,7 +4074,9 @@ def create_app(
             new = _reworked(edit_suggestion, text, item_id, suggestion, _now())
         else:
             _review_id(item_id, "c")
-            new = _reworked(edit_comment, text, item_id, _said(payload, "body"), _now())
+            body = _said(payload, "body")
+            _block_of(body)
+            new = _reworked(edit_markdown, text, item_id, body, _now())
         said = f"{record_id}: comment edited"
         return await _committed_review(record_id, base, new, user.login, said)
 

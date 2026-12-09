@@ -47,7 +47,9 @@ from openproj.comments import (
     open_count,
     parse_comments,
     resolve,
+    split_suggestion,
     unique_span,
+    with_suggestion,
 )
 from openproj.model import MAX_BODY_BYTES, Record
 from openproj.render.markdown import UNMATCHED, _body_html, _markdown, span_for
@@ -1078,6 +1080,75 @@ def test_a_refused_press_says_why_and_leaves_the_panel(reviewed):
     assert review_calls(answer) == [("POST", f"/api/comments/{TASK}/t0000002/resolve")]
     assert "already resolved" in answer["value"]["said"]
     assert answer["value"]["kept"]
+
+
+def test_every_action_is_in_the_menu_at_the_comments_corner(as_production):
+    _, client = as_production
+    writer = page_of(signed_in(client))
+    menus = card(writer, "t0000003").all("details", "cm-menu")
+    assert [one.words() for one in menus[0].all("button")] == [
+        "Reply", "Accept suggestion", "Resolve", "Edit", "Delete thread",
+    ]
+    assert card(writer, "t0000003").all("p", "cm-actions") == []
+    resolved = card(writer, "t0000005").first("details", "cm-menu")
+    assert [one.words() for one in resolved.all("button")] == ["Edit", "Delete thread"]
+    assert panel_of(page_of(client)).all("details", "cm-menu") == []
+
+
+def test_edit_opens_a_suggestion_as_its_block_and_the_words_under_it(reviewed):
+    _, client = reviewed
+    page = page_of(signed_in(client))
+    opening = card(page, "t0000003").first(cls="cm-comment", data_comment="c0000003")
+    assert opening.attrs["data-raw"] == "```suggestion\ntwo or more ranks\n```\n\nAlso three."
+    plain = card(page, "t0000002").first(cls="cm-comment", data_comment="c0000002")
+    assert plain.attrs["data-raw"] == "Looks good."
+
+
+def test_a_suggestion_is_a_block_in_the_comment_both_ways():
+    for suggestion, body in (("two or more ranks", "Also three."), ("", ""),
+                             ("a ```fence``` inside", "Why."), ("one\ntwo\n", "")):
+        written = with_suggestion(suggestion, body)
+        assert split_suggestion(written) == (suggestion, body), written
+    assert split_suggestion("Just words.") == (None, "Just words.")
+    with pytest.raises(ValueError, match="not closed"):
+        split_suggestion("```suggestion\nhalf")
+    with pytest.raises(ValueError, match="one suggestion"):
+        split_suggestion(with_suggestion("a", "") + with_suggestion("b", ""))
+
+
+def test_editing_the_block_edits_the_suggestion_and_taking_it_out_removes_it(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    url = f"/api/comments/{TASK}/c0000003/edit"
+    changed = post(client, url, body="```suggestion\ntwo or three ranks\n```\n\nOr three.")
+    assert changed.status_code == 200, changed.text
+    thread = stored_review(path).threads[2]
+    assert (thread.suggestion, thread.comments[0].body) == ("two or three ranks", "Or three.")
+    gone = post(client, url, body="Never mind the wording.")
+    assert gone.status_code == 200, gone.text
+    assert stored_review(path).threads[2].suggestion is None
+    added = post(client, f"/api/comments/{TASK}/c0000002/edit",
+                 body="```suggestion\nthe drum seam\n```")
+    assert added.status_code == 200, added.text
+    assert stored_review(path).threads[1].suggestion == "the drum seam"
+
+
+def test_a_block_starts_a_suggestion_and_is_refused_where_there_are_no_words(reviewed):
+    path, client = reviewed
+    signed_in(client)
+    anchor = post(client, f"/api/comments/{TASK}/anchor", selected="two ranks",
+                  before="and only with ", startline=0, endline=0).json()
+    made = post(client, f"/api/comments/{TASK}", anchor=anchor,
+                body="```suggestion\ntwo or more ranks\n```\n\nThree too.")
+    assert made.status_code == 200, made.text
+    newest = newest_thread(path)
+    assert (newest.suggestion, newest.comments[0].body) == ("two or more ranks", "Three too.")
+    whole = post(client, f"/api/comments/{TASK}", body="```suggestion\nx\n```")
+    assert whole.status_code == 422, whole.text
+    reply = post(client, f"/api/comments/{TASK}/t0000002/reply", body="```suggestion\nx\n```")
+    assert reply.status_code == 422, reply.text
+    half = post(client, f"/api/comments/{TASK}/c0000002/edit", body="```suggestion\nx")
+    assert half.status_code == 422, half.text
 
 
 def test_delete_asks_on_the_button_before_it_writes(reviewed):

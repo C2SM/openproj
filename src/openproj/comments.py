@@ -255,14 +255,87 @@ def add_reply(text: str | None, thread_id: str, comment: Comment) -> str:
     return _dump(data)
 
 
-def edit_comment(text: str | None, comment_id: str, body: str, when: datetime) -> str:
-    data = _load(text)
-    thread, at = _comment_in(data, comment_id)
-    held = thread["comments"][at]
+def _stamped(held: CommentedMap, when: datetime) -> None:
     if "edited" not in held:
         held.insert(list(held).index("body"), "edited", _stamp(when))
     else:
         held["edited"] = _stamp(when)
+
+
+def edit_comment(text: str | None, comment_id: str, body: str, when: datetime) -> str:
+    data = _load(text)
+    thread, at = _comment_in(data, comment_id)
+    held = thread["comments"][at]
+    _stamped(held, when)
+    held["body"] = _text_value(body)
+    return _dump(data)
+
+
+# --- a suggestion written the way GitHub has it ----------------------------------
+#
+# On the page a suggestion is a ```suggestion block in the opening comment, so
+# writing one and editing one are writing markdown (jcanton, 2026-12-09: "the
+# suggestion should work as github's"). In the file it stays the thread's own
+# `suggestion:` field, which is what the merge, the accept and the editor's
+# markers read; these two functions are the whole of the translation.
+
+_SUGGESTION_BLOCK = re.compile(
+    r"^(?P<fence>`{3,}|~{3,})suggestion[ \t]*\n(?P<text>.*?)^(?P=fence)[ \t]*$\n?",
+    re.MULTILINE | re.DOTALL,
+)
+_SUGGESTION_OPENS = re.compile(r"^(`{3,}|~{3,})suggestion[ \t]*$", re.MULTILINE)
+
+
+def split_suggestion(markdown: str) -> tuple[str | None, str]:
+    """The ```suggestion block in a comment, if it has one, and the rest of it."""
+    found = list(_SUGGESTION_BLOCK.finditer(markdown))
+    if len(found) > 1:
+        raise ValueError("a thread has one suggestion: keep one ```suggestion block")
+    if not found:
+        if _SUGGESTION_OPENS.search(markdown):
+            raise ValueError("the ```suggestion block is not closed: end it with ``` on a line")
+        return None, markdown
+    block = found[0]
+    text = block["text"].removesuffix("\n")
+    return text, (markdown[: block.start()] + markdown[block.end() :]).strip()
+
+
+def with_suggestion(suggestion: str, body: str) -> str:
+    """The opening comment as its writer edits it: the block, then the words."""
+    longest = max((len(run) for run in re.findall(r"`+", suggestion)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}suggestion\n{suggestion}\n{fence}\n" + (f"\n{body}" if body else "")
+
+
+NOWHERE_TO_SUGGEST = (
+    "a suggestion goes in the first comment on some words: select them in the "
+    "document and choose Suggest a change"
+)
+
+
+def edit_markdown(text: str | None, comment_id: str, markdown: str, when: datetime) -> str:
+    """A comment edited as the page shows it, its ```suggestion block included:
+    the block sets the thread's suggestion, and taking it out takes that away."""
+    suggestion, body = split_suggestion(markdown)
+    data = _load(text)
+    thread, at = _comment_in(data, comment_id)
+    held = thread["comments"][at]
+    if at != 0 or not thread.get("anchor"):
+        if suggestion is not None:
+            raise ValueError(NOWHERE_TO_SUGGEST)
+    elif suggestion != thread.get("suggestion"):
+        if thread.get("resolved") is not None:
+            raise ValueError("that thread is resolved, so its suggestion can no longer change")
+        if suggestion is None:
+            del thread["suggestion"]
+        elif "suggestion" in thread:
+            thread["suggestion"] = _text_value(suggestion)
+        else:
+            after = "resolved" if "resolved" in thread else "comments"
+            thread.insert(list(thread).index(after), "suggestion", _text_value(suggestion))
+    if suggestion is None and not body.strip():
+        raise ValueError("a comment cannot be empty")
+    _stamped(held, when)
     held["body"] = _text_value(body)
     return _dump(data)
 
@@ -275,11 +348,7 @@ def edit_suggestion(text: str | None, thread_id: str, suggestion: str, when: dat
     if "suggestion" not in thread:
         raise ValueError("that thread has no suggestion to edit")
     thread["suggestion"] = _text_value(suggestion)
-    opening = thread["comments"][0]
-    if "edited" not in opening:
-        opening.insert(list(opening).index("body"), "edited", _stamp(when))
-    else:
-        opening["edited"] = _stamp(when)
+    _stamped(thread["comments"][0], when)
     return _dump(data)
 
 
