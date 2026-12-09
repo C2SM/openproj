@@ -612,6 +612,9 @@ class Located(BaseModel):
     span: tuple[int, int] | None = None
     # The first and last line of `span`, counted from 0 — what the editor marks.
     lines: tuple[int, int] | None = None
+    # Line, column and length of `span` as an `Anchor` counts them, so the page
+    # can open a new thread's box where the panel's order will put the thread.
+    place: tuple[int, int, int] | None = None
 
 
 def located(comments: Comments, body: str) -> list[Located]:
@@ -626,7 +629,9 @@ def located(comments: Comments, body: str) -> list[Located]:
             outdated.append(Located(thread=thread, state="outdated"))
         else:
             rows = (body.count("\n", 0, span[0]), body.count("\n", 0, max(span[1] - 1, span[0])))
-            open_.append(Located(thread=thread, state="open", span=span, lines=rows))
+            column = span[0] - body.rfind("\n", 0, span[0])
+            place = (rows[0] + 1, column, span[1] - span[0])
+            open_.append(Located(thread=thread, state="open", span=span, lines=rows, place=place))
     open_.sort(key=lambda item: item.span)
     return [*whole, *open_, *outdated, *resolved]
 

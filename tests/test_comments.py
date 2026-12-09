@@ -1595,6 +1595,59 @@ def test_words_selected_in_the_preview_are_offered_and_anchored(reviewed, tmp_pa
     assert (anchor["startline"], anchor["endline"]) == (1, 1), got
 
 
+# The box for a new thread opens where the thread will be once it is saved, so
+# nothing jumps and the threads around it stay in sight. `ANCHORS` is what the
+# server's `/anchor` answers for each selection, caught at the page's fetch.
+_OPENED_AT = """
+window.fetch = async (url, options) => {
+  const asked = JSON.parse(options.body);
+  return new Response(JSON.stringify(ANCHORS[asked.selected]), {status: 200});
+};
+const panel = document.getElementById('comments');
+const found = {};
+for (const words of Object.keys(ANCHORS)) {
+  const block = [...document.querySelectorAll('.doc.read p')]
+    .find(p => p.textContent.includes(words));
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode()) && !node.data.includes(words)) {}
+  const range = document.createRange();
+  const at = node.data.indexOf(words);
+  range.setStart(node, at);
+  range.setEnd(node, at + words.length);
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+  document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+  await new Promise(done => setTimeout(done, 50));
+  document.querySelector('.cm-chooser button').click();
+  await new Promise(done => setTimeout(done, 100));
+  const form = panel.querySelector('.cm-draft.cm-opening');
+  const name = element => element ? (element.id || element.className) : null;
+  found[words] = [name(form.previousElementSibling), name(form.nextElementSibling)];
+}
+return found;
+"""
+
+
+def test_a_new_thread_is_written_where_it_will_be(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+
+    def anchor(words: str) -> dict:
+        start = TASK_BODY.index(words)
+        return anchor_for(TASK_BODY, start, start + len(words), base_of(client)).model_dump()
+
+    # The open threads are on "drum seam" and then "two ranks", both on line 1.
+    words = ["artefact", "only, and only", "tapdeck reference"]
+    script = f"const ANCHORS = {json.dumps({one: anchor(one) for one in words})};\n{_OPENED_AT}"
+    got = measured_in(chrome(), demo_page(client), tmp_path / "at.html", 1600, script)
+    assert got["artefact"] == ["thread-t0000001", "thread-t0000002"], got
+    assert got["only, and only"] == ["thread-t0000002", "thread-t0000003"], got
+    # After the last open thread, before the outdated one.
+    assert got["tapdeck reference"] == ["thread-t0000003", "thread-t0000004"], got
+
+
 def test_words_not_saved_yet_are_refused_with_save_first(reviewed, tmp_path):
     from browser import chrome, measured_in
 
