@@ -1180,7 +1180,7 @@ def test_a_record_whose_threads_are_all_resolved_has_none(tmp_path):
 
 def test_the_table_row_carries_the_open_count(reviewed):
     _, client = reviewed
-    rows = {row["id"]: row for row in client.get("/api/table.json").json()["rows"]}
+    rows = client.get("/api/table.json").json()["rows"]
     assert rows[TASK]["comments"] == 4
     assert rows[TASK]["has"] == ["comments"]
     assert all(row["comments"] == 0 for key, row in rows.items() if key != TASK)

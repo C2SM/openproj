@@ -1484,10 +1484,20 @@ def test_the_app_refuses_github_auth_without_an_org(tmp_path: Path):
 COMMENTED = "issue"
 
 
+ISSUE_BODY = (
+    "The second extrapolation runs past the boundary.\n\n"
+    "It is visible at the seam, and only at the seam.\n"
+)
+
+
 def commented(plan: Path) -> str:
-    """One issue in the plan, whose body the comment tests quote from."""
+    """One issue in the plan, with a body of its own to quote from: the
+    template is guidance in HTML comments, which no comment can be about."""
+    body = plan / "issue-body.md"
+    body.write_text(ISSUE_BODY, encoding="utf-8")
     assert main(["new", COMMENTED, str(plan), "--title", "Two extrapolations",
-                 "--json"]) == 0
+                 "--body-file", str(body), "--json"]) == 0
+    body.unlink()
     record = next(plan.rglob("issue-*.md"))
     return record.name.split("--")[0].removesuffix(".md")
 
@@ -1512,8 +1522,7 @@ def test_comment_writes_a_thread_check_then_accepts(plan: Path, monkeypatch, cap
 
 def test_comment_on_words_anchors_and_suggests(plan: Path, monkeypatch, capsys):
     record_id = commented(plan)
-    body = next(plan.rglob("issue-*.md")).read_text(encoding="utf-8").split("---\n", 2)[2]
-    quote = next(line for line in body.splitlines() if line.strip() and body.count(line) == 1)
+    quote = "runs past the boundary"
     monkeypatch.setenv("OPENPROJ_AS", "ann")
     assert main(["comment", record_id, str(plan), "--on", quote, "--suggest", "Shorter."]) == 0
     capsys.readouterr()
@@ -1527,7 +1536,7 @@ def test_comment_on_an_ambiguous_quote_says_how_to_fix_it(plan: Path, monkeypatc
     record_id = commented(plan)
     capsys.readouterr()
     monkeypatch.setenv("OPENPROJ_AS", "ann")
-    assert main(["comment", record_id, str(plan), "--on", "the", "Hm."]) == 2
+    assert main(["comment", record_id, str(plan), "--on", "the seam", "Hm."]) == 2
     said = capsys.readouterr().out
     assert "quote more of it so it appears once" in said
     assert not (plan / "comments").exists()

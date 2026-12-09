@@ -5831,18 +5831,10 @@ def create_app(
             # and buying the thread would mean making the absorb tolerant of text
             # that arrived mid-commit, which is a change to the co-editing
             # invariant rather than to where a call runs.
-            # `write` for the record alone, which is nearly every commit a room
-            # makes; `write_all` only when an accept adds the comments file.
-            written = (
-                store.write_all(files, base_commit=room.base, author=author, message=message)
-                if resolved is not None
-                else store.write(
-                    path=room.path,
-                    content=content,
-                    base_commit=room.base,
-                    author=author,
-                    message=message,
-                )
+            # One call, for the record and — when an accept went with the text —
+            # its comments file. `write` is this with one file.
+            written = store.write_all(
+                files, base_commit=room.base, author=author, message=message
             )
             if written.outcome == "conflict":
                 # Into the room's own box, never into the editing surface: text
