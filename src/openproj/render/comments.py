@@ -210,7 +210,9 @@ function showReview(open) {
 TOGGLE.onclick = () => showReview(REVIEW.hidden);
 {
   const said = remembered.get(REVIEW_KEY, '');
-  showReview(said ? said === 'yes' : Number(REVIEW.dataset.open) > 0);
+  // Shut until somebody opens it, and then as they left it, on every record:
+  // jcanton, 2026-12-09, the same as the search boxes.
+  showReview(said === 'yes');
 }
 
 async function refreshReview() {
@@ -566,6 +568,12 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ace_editor .cm-line { position: absolute; background: var(--comment-mark); }
 .cm-pending { margin: .3rem 0 0; color: var(--muted); }
 .comments { font-size: .92rem; }
+/* Its own ground, so the panel reads as a place apart from the document:
+   --surface-2 is the one token that differs from the page's ground in every
+   scheme (base01 in the base16 ones), and the cards sit on the page's ground
+   inside it, which keeps a code span in a comment on the colour it has in the
+   document. */
+.panes > .comments { background: var(--surface-2); padding: .9rem 1rem; border-radius: 6px; }
 .comments h2 { font-size: 1rem; margin: 0 0 .4rem; }
 .cm-how { margin: 0 0 .6rem; }
 /* New threads are started from the read view; the editor has no selection to
@@ -575,7 +583,7 @@ article.record.editing .cm-how { display: none; }
 .cm-form textarea { width: 100%; font: inherit; resize: vertical; }
 .cm-form .cm-row { display: flex; gap: .4rem; }
 .cm-thread { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .7rem;
-             margin: 0 0 .7rem; }
+             margin: 0 0 .7rem; background: var(--bg); }
 .cm-thread:focus-visible { outline: 2px solid var(--focus); }
 .cm-thread.cm-lit { border-color: var(--accent); }
 .cm-thread[data-state="outdated"] { border-style: dashed; }
@@ -605,25 +613,51 @@ article.record.editing .cm-how { display: none; }
 .cm-chooser { position: absolute; z-index: 40; display: flex; gap: .3rem; padding: .25rem;
               background: var(--surface); border: 1px solid var(--line);
               border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / .15); }
-/* Beside the document when there is room: a third column, its own scrollport, as
-   the facts are. 70rem and not the facts' own threshold: at 1100px three columns
-   left the document 360px wide, and below this the panel follows the body.
-   Which way the cascade resolves: `.panes > .comments` inside the query is
-   (0,2,0), the same weight as the facts' placement, and nothing else places it. */
-@container (min-width: 70rem) {
-  .panes > .comments { grid-column: 3; grid-row: 1 / -1; border-left: 1px solid var(--line);
-                       padding-left: 1.5rem; overflow: auto; min-height: 0; }
+/* **Open, it is a column as wide as the facts, between the document and them**,
+   jcanton, 2026-12-09. `.panes` grows by that column rather than jumping to the
+   window's width, so the document keeps its measure whether the panel is open or
+   not. Not in the split view, which is the window's width already, and not on
+   the whole page, whose (0,4,1) hides every pane but the document.
+   (0,4,1) against the base `.panes` (0,1,0) and the split's (0,3,1). */
+article.record.with-comments:not(.view-both) .panes {
+  width: calc(var(--measure) + 22.5rem);
 }
-/* Between the facts' threshold and that one there are two columns and no room
-   for a third, and a panel left to auto-placement went into a second row and
-   squeezed both scrollports above it. So an open panel takes the facts' column,
-   and closing it gives the column back: the toggle is the person asking. */
-@container (56rem <= width < 70rem) {
-  .panes > .comments { grid-column: 2; grid-row: 1; border-left: 1px solid var(--line);
-                       padding-left: 1.5rem; overflow: auto; min-height: 0; }
-  .panes:has(> .comments:not([hidden])) > .facts { display: none; }
+/* Three columns when they fit: document, comments, facts. 76rem leaves the
+   document 31rem, about what it has beside the facts alone at the measure. The
+   `:has` selectors are (0,4,0) and more, over the facts' own (0,2,0) placement;
+   the document and the facts span every row, so the row template below is inert
+   here. */
+@container (min-width: 76rem) {
+  .panes > .comments:not([hidden]) {
+    grid-column: 2; grid-row: 1 / -1; overflow: auto; min-height: 0;
+  }
+  .panes:has(> .comments:not([hidden])) > .facts { grid-column: 3; }
+  .panes:has(> .comments:not([hidden])) > :is(.main, .facts) { grid-row: 1 / -1; }
 }
-/* Room for that column: the measure is the document's width, and three columns
-   do not fit in it. (0,3,0) against the base `.panes` (0,1,0). */
-article.record.with-comments .panes { width: 100%; }
+/* Narrower, the facts go on top of the document as they do without the panel,
+   and the panel is a column of its own beside both, the whole height. Written
+   with the record and the class weight, (0,6,1), because the editor's own
+   "both span every row" is (0,4,1) and this has to undo it. */
+@container (44rem <= width < 76rem) {
+  article.record.with-comments .panes:has(> .comments:not([hidden])) > .facts {
+    grid-column: 1; grid-row: 1; border-left: 0; padding-left: 0;
+    overflow: auto; min-height: 0;
+  }
+  article.record.with-comments .panes:has(> .comments:not([hidden])) > .main {
+    grid-column: 1; grid-row: 2; overflow: auto; min-height: 0;
+  }
+  .panes > .comments:not([hidden]) {
+    grid-column: 2; grid-row: 1 / -1; overflow: auto; min-height: 0;
+  }
+}
+/* The rows that layout needs, for the reading view: the editor has had them
+   since 2026-09-25. On the viewport and not the container, because a container
+   cannot answer a query about itself, and 50rem and not 44 so that wherever
+   this applies the container is wide enough for the placement above; between
+   the two the column is as tall as its content and scrolls with the page. */
+@media (min-width: 50rem) {
+  article.record.with-comments:not(.editing) .panes {
+    grid-template-rows: fit-content(30%) minmax(0, 1fr);
+  }
+}
 """

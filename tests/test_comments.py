@@ -1226,16 +1226,31 @@ def test_a_code_span_that_wraps_a_line_does_not_end_the_highlights_after_it():
 # In a real browser: the claims here are about what is painted and where.
 
 _PAINTED = """
+const panel = document.getElementById('comments');
+const shut = panel.hidden;
+const doc = () => document.querySelector('.doc.read').getBoundingClientRect();
+const closedWidth = doc().width;
+if (shut) document.getElementById('comments-toggle').click();
+await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
 const mark = document.querySelector('mark.cm');
 const box = mark.getBoundingClientRect();
-const panel = document.getElementById('comments').getBoundingClientRect();
-const body = document.querySelector('.doc.read').getBoundingClientRect();
+const open = panel.getBoundingClientRect();
+const body = doc();
+const facts = document.querySelector('.panes > .facts').getBoundingClientRect();
+const main = document.querySelector('.panes > .main').getBoundingClientRect();
 return {
+  shut,
   background: getComputedStyle(mark).backgroundColor,
+  panelGround: getComputedStyle(panel).backgroundColor,
+  pageGround: getComputedStyle(document.body).backgroundColor,
   width: box.width, height: box.height,
-  panelLeft: panel.left, panelTop: panel.top, panelWidth: panel.width,
-  bodyRight: body.right, bodyBottom: body.bottom,
-  hidden: document.getElementById('comments').hidden,
+  panelLeft: open.left, panelRight: open.right, panelTop: open.top,
+  panelWidth: open.width, panelHeight: open.height,
+  bodyLeft: body.left, bodyRight: body.right, bodyTop: body.top, bodyBottom: body.bottom,
+  bodyWidth: body.width, closedWidth,
+  factsLeft: facts.left, factsRight: facts.right, factsBottom: facts.bottom,
+  factsTop: facts.top, factsWidth: facts.width, mainBottom: main.bottom,
+  panelBottom: open.bottom,
 };
 """
 
@@ -1253,15 +1268,44 @@ def test_a_highlight_is_painted(reviewed, tmp_path):
     assert got["width"] > 0 and got["height"] > 0, got
 
 
-def test_the_panel_opens_beside_the_body_at_1440_and_below_it_on_a_phone(reviewed, tmp_path):
-    from browser import chrome, measured_in, measured_on_a_phone
+def test_the_panel_is_shut_until_somebody_opens_it(reviewed, tmp_path):
+    from browser import chrome, measured_in
 
     _, client = reviewed
-    page = demo_page(client)
-    wide = measured_in(chrome(), page, tmp_path / "wide.html", 1440, _PAINTED)
-    assert not wide["hidden"], "four open threads and the panel did not open"
-    assert wide["panelLeft"] >= wide["bodyRight"], wide
-    phone = measured_on_a_phone(chrome(), {"record": page}, tmp_path / "phone", _PAINTED)
+    got = measured_in(chrome(), demo_page(client), tmp_path / "shut.html", 1440, _PAINTED)
+    assert got["shut"], "four open threads, and the panel opened by itself"
+    assert got["panelGround"] != got["pageGround"], got
+
+
+def test_the_panel_is_a_column_between_the_document_and_the_facts(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    got = measured_in(chrome(), demo_page(client), tmp_path / "wide.html", 1600, _PAINTED)
+    assert got["bodyRight"] <= got["panelLeft"] < got["panelRight"] <= got["factsLeft"], got
+    # As wide as the facts, and the document keeps its width: the page grows by
+    # the column instead of jumping to the window's width.
+    assert abs(got["panelWidth"] - got["factsWidth"]) <= 2, got
+    assert abs(got["bodyWidth"] - got["closedWidth"]) <= 2, got
+
+
+def test_narrower_the_facts_go_on_top_and_the_panel_takes_the_whole_height(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    got = measured_in(chrome(), demo_page(client), tmp_path / "mid.html", 1100, _PAINTED)
+    assert got["factsBottom"] <= got["bodyTop"], got
+    assert got["bodyRight"] <= got["panelLeft"] and got["factsRight"] <= got["panelLeft"], got
+    assert abs(got["panelTop"] - got["factsTop"]) <= 2, got
+    assert got["panelBottom"] >= got["mainBottom"] - 2, got
+
+
+def test_on_a_phone_the_panel_is_under_the_document(reviewed, tmp_path):
+    from browser import chrome, measured_on_a_phone
+
+    _, client = reviewed
+    phone = measured_on_a_phone(chrome(), {"record": demo_page(client)}, tmp_path / "phone",
+                                _PAINTED)
     narrow = phone["record"]
     assert narrow["panelTop"] >= narrow["bodyBottom"], narrow
     assert narrow["panelWidth"] <= 390, narrow
