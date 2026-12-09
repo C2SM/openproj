@@ -373,7 +373,7 @@ const widths = [];
 for (const row of list.querySelectorAll('[role=option]')) {
   button.value = row.dataset.value;
   button.dispatchEvent(new Event('change', {bubbles: true}));
-  await new Promise(done => requestAnimationFrame(done));
+  await new Promise(done => setTimeout(done, 0));
   button.focus();
   button.click();
   widths.push({scheme: row.dataset.value,

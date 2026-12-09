@@ -3120,8 +3120,15 @@ const answer = (name, value) => { typeInto(name, value); boxIn(name).blur(); };
 // And typed, then given up on. Escape must not bubble: `popClose` is listening
 // for it on the way up, and a test that dispatched a bubbling one would be
 // asking about the box closing rather than about the field reverting.
-const giveUp = name => boxIn(name).dispatchEvent(
-  new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+// Twice on a ladder picker whose list is open, which one press on its chip does:
+// the first Escape is the list's, as on a select, and the second the field's.
+const giveUp = name => {
+  const box = boxIn(name);
+  const escape = () => box.dispatchEvent(
+    new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+  if (box.getAttribute('aria-expanded') === 'true') escape();
+  escape();
+};
 // The press, and not a call to `popSave()`. The button is `type="submit"` inside
 // a real `<form>`, so what is being asked is that the browser's own submit
 // reaches the handler — which is also the whole of the keyboard's path through
