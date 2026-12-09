@@ -1575,7 +1575,9 @@ await new Promise(done => setTimeout(done, 50));
 return {
   chooser: true,
   asked: asked.filter(one => one.url.endsWith('/anchor')).map(one => one.body),
-  said: document.getElementById('announce').textContent,
+  // Where `announce` speaks: the record page's own status line before the
+  // shell's region.
+  said: (document.getElementById('state') || document.getElementById('announce')).textContent,
 };
 """
 
