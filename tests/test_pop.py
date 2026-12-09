@@ -3407,6 +3407,7 @@ const arrow = name => {
 };
 const chip = fieldIn('priority');
 const before = {says: valueIn('priority'), width: chip.getBoundingClientRect().width,
+                next: fieldIn('status').getBoundingClientRect().left,
                 arrows: {status: arrow('status'), priority: arrow('priority')}};
 chip.click();
 const picker = boxIn('priority');
@@ -3415,6 +3416,7 @@ return {kind, at: POP_SCHEMA.priority_opens[kind], before,
         picker: !!picker, open: !!list && !list.hidden,
         expanded: picker && picker.getAttribute('aria-expanded'),
         width: fieldIn('priority').getBoundingClientRect().width,
+        next: fieldIn('status').getBoundingClientRect().left,
         arrow: arrow('priority')};
 """
 
@@ -3428,7 +3430,9 @@ def test_a_new_records_ladder_chips_say_what_create_writes_and_open_on_one_press
 
     The chip said nothing while the server would fill in `medium`, so the face
     was the `— nothing —` word and wider than the chip it replaced. The arrow was
-    reserved unseen, and the first press only drew the picker, closed.
+    reserved unseen, and the first press only drew the picker, closed. And the
+    picker's chip kept the card chip's border around its own, so each chip grew
+    2px on its first press and the one beside it moved.
     """
     got = _at_a_form(index, tmp_path / "chips.html", _NEW_CHILD_CHIPS)
 
@@ -3442,8 +3446,11 @@ def test_a_new_records_ladder_chips_say_what_create_writes_and_open_on_one_press
         f"one press on the priority chip did not open its list: {got}"
     )
     assert got["arrow"], "the picker's own arrow is not drawn"
-    assert abs(got["width"] - got["before"]["width"]) < 1, (
+    assert abs(got["width"] - got["before"]["width"]) < 0.5, (
         f"the chip is {got['before']['width']}px and its picker {got['width']}px"
+    )
+    assert abs(got["next"] - got["before"]["next"]) < 0.5, (
+        f"opening priority moved the status chip from {got['before']['next']} to {got['next']}"
     )
 
 

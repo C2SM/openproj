@@ -290,8 +290,10 @@ _POP_CORE_STYLE = """
 #pop .popopens:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* A chip being edited holds the picker, whose face is the same chip: the outer one
    gives up its box while it does, or the card draws a chip inside a chip. (1,2,0)
-   over the rung's own `.chip.pri-*` and `.chip.st-*` (0,2,0). */
-#pop .chip.popediting { border-color: transparent; background: none; padding: 0; }
+   over the rung's own `.chip.pri-*` and `.chip.st-*` (0,2,0). The border goes
+   and is not only made transparent: the picker's chip has its own, and two of
+   them made the chip 2px wider on the first press, and the next one moved. */
+#pop .chip.popediting { border: 0; background: none; padding: 0; }
 /* A field this box will not open: the parent of a new child, a value this view
    does not carry. Dimmed rather than removed, for the reason a refused item is
    drawn rather than left out — a row that disappears teaches nothing about why —
