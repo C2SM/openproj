@@ -344,6 +344,7 @@ _POP_CORE_STYLE = """
    grumbled at. It is `aria-hidden` and the control carries `aria-required`, so
    this is the sighted half of one fact and never the only half. */
 #pop .popreq { color: var(--sev-blocker); }
+#pop .popreq[data-off] { visibility: hidden; }
 /* The three rules that dressed a form full of boxes were here, and they are
    gone with it: there is no form full of boxes any more. `#pop .popbox` above is
    the one control this box ever draws, and it is (1,1,0) — an id beats the
@@ -2637,17 +2638,22 @@ function popMarkRequired() {
     // record needs a title.
     const part = POP.querySelector(`.card-fact[data-field="${name}"] dt`);
     if (!part) continue;
+    // On every field some status of this kind demands, and unseen where this
+    // one does not. Added and taken away, it widened the label column, and the
+    // whole card moved under the pointer that had just changed the status.
     let star = part.querySelector('.popreq');
-    if (!wanted) { if (star) star.remove(); continue; }
-    if (star) continue;
-    // `aria-hidden` and paired with `aria-required` on the control: a star a
-    // screen reader reads as part of the name is a field called "Owner star",
-    // and a star nobody but a sighted reader gets is half a fact.
-    star = document.createElement('span');
-    star.className = 'popreq';
-    star.setAttribute('aria-hidden', 'true');
-    star.textContent = ' *';
-    part.append(star);
+    if (!(gates[name] || []).length) { if (star) star.remove(); continue; }
+    if (!star) {
+      // `aria-hidden` and paired with `aria-required` on the control: a star a
+      // screen reader reads as part of the name is a field called "Owner star",
+      // and a star nobody but a sighted reader gets is half a fact.
+      star = document.createElement('span');
+      star.className = 'popreq';
+      star.setAttribute('aria-hidden', 'true');
+      star.textContent = ' *';
+      part.append(star);
+    }
+    star.toggleAttribute('data-off', !wanted);
   }
 }
 

@@ -3068,7 +3068,8 @@ const nameIn = name => {
 const markIn = name => {
   const part = fieldIn(name);
   const star = part ? part.querySelector('.popreq') : null;
-  return star ? star.textContent : '';
+  // Seen or not, since every field some status demands carries one.
+  return star && getComputedStyle(star).visibility === 'visible' ? star.textContent : '';
 };
 // Why a field will not open. On the element rather than under it: a card has no
 // room for a paragraph per row.
@@ -3458,6 +3459,56 @@ def test_a_new_records_ladder_chips_say_what_create_writes_and_open_on_one_press
     )
     assert abs(got["next"] - got["before"]["next"]) < 0.5, (
         f"opening priority moved the status chip from {got['before']['next']} to {got['next']}"
+    )
+
+
+_STARS_DO_NOT_MOVE = """
+// The new child and the status that star the most fields, so the case is the
+// one where the stars reach both label columns.
+let best = null;
+for (const row of Object.values(DATA.rows))
+  for (const kind of POP_SCHEMA.child_kinds[row.kind] || [])
+    for (const status of POP_SCHEMA.statuses[kind] || []) {
+      const count = Object.values(POP_SCHEMA.required[kind] || {})
+        .filter(at => at.includes(status)).length;
+      if (status !== POP_SCHEMA.opens[kind] && (!best || count > best.count))
+        best = {parent: row, kind, gate: status, count};
+    }
+if (!best || !best.count) return {error: 'no status of a new child demands a field'};
+const {parent, kind, gate} = best;
+openOn(parent.id);
+itemIn('new-child').click();
+itemIn('new-child-' + kind).click();
+const where = () => Object.fromEntries([...POP.querySelectorAll('.card-fact')].map(one =>
+  [one.dataset.field, Math.round(one.querySelector('dd').getBoundingClientRect().left * 10) / 10]));
+const starred = () => [...POP.querySelectorAll('.card-fact')]
+  .filter(one => markIn(one.dataset.field)).map(one => one.dataset.field);
+const before = {at: where(), starred: starred()};
+const box = openField('status');
+box.value = gate;
+box.dispatchEvent(new Event('change', {bubbles: true}));
+return {kind, gate, before, after: {at: where(), starred: starred()}};
+"""
+
+
+def test_a_status_that_demands_fields_does_not_move_the_card(index: Index, tmp_path: Path):
+    """jcanton, 2026-12-09: "when required fields appear due to different status
+    the card jumps".
+
+    The star was added to the `<dt>` when a status demanded the field and taken
+    away when it stopped, and the label column is `auto`, so every value on the
+    card moved sideways as the status changed. It is there on every field some
+    status demands, unseen until one does.
+    """
+    got = _at_a_form(index, tmp_path / "stars.html", _STARS_DO_NOT_MOVE)
+
+    assert not got.get("error"), got
+    assert got["after"]["starred"] and got["after"]["starred"] != got["before"]["starred"], (
+        f"moving a new {got['kind']} to {got['gate']} starred nothing new: {got}"
+    )
+    assert got["after"]["at"] == got["before"]["at"], (
+        f"the values moved when {got['gate']} starred {got['after']['starred']}: "
+        f"{got['before']['at']} then {got['after']['at']}"
     )
 
 
