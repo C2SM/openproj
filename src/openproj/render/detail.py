@@ -604,8 +604,8 @@ async function askPreview() {
   // The record, so the pane carries its threads' highlights; the create form
   // has no panel and so none.
   const reviewed = document.getElementById('comments');
-  const want = JSON.stringify(
-    {body: SURFACE.text(), record: reviewed ? reviewed.dataset.record : ''});
+  const record = reviewed ? reviewed.dataset.record : '';
+  const want = JSON.stringify({body: SURFACE.text(), record});
   if (want === previewShown) return;
   if (previewFlight) previewFlight.abort();
   previewFlight = new AbortController();

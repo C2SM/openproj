@@ -4248,7 +4248,7 @@ def test_both_editors_ask_for_the_preview_in_one_place(client: TestClient):
     so the loop asks that both still carry it and that neither has grown a second
     copy to disagree with the first."""
     for page in (client.get(f"/detail/{TASK}").text, client.get("/new?kind=pitch").text):
-        asked = "JSON.stringify({body: SURFACE.text()})"
+        asked = "JSON.stringify({body: SURFACE.text(), record})"
         assert page.count(asked) == 1
         # And the same string is what goes on the wire, rather than being rebuilt
         # from the two fields a second time: it is the request body and the "has
