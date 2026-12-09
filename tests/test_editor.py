@@ -1611,7 +1611,7 @@ _THROUGH_THE_SURFACE = (
     "text: SURFACE.text()}))",  # the draft writer
     "draft.text !== SURFACE.text()",  # the draft restorer
     "SURFACE.apply(() => SURFACE.splice(0, SURFACE.text().length, draft.text))",
-    "JSON.stringify({body: SURFACE.text()})",  # the preview
+    "JSON.stringify({body: SURFACE.text(), record})",  # the preview
     "SURFACE.lineCoords()",  # the scroll sync
     "const now = SURFACE.text(), was = text.toString();",  # typed
     "const want = text.toString(), was = SURFACE.text();",  # reflect
