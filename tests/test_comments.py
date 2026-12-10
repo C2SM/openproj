@@ -1756,8 +1756,10 @@ const panel = document.getElementById('comments');
 if (panel.hidden) document.getElementById('comments-toggle').click();
 const box = document.getElementById('cm-find');
 const fold = panel.querySelector('.cm-resolved-fold');
+// `checkVisibility` and not `offsetParent`: Chrome lays out a shut `<details>`
+// under `content-visibility: hidden`, so a card in the shut fold still has one.
 const seen = () => [...panel.querySelectorAll('.cm-thread')]
-  .filter(card => !card.hidden && card.offsetParent !== null)
+  .filter(card => card.checkVisibility())
   .map(card => card.dataset.thread);
 const asked = {};
 for (const query of QUERIES) {
