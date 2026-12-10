@@ -603,7 +603,16 @@ function aceSurface(area, seeded) {
   // levelled against the new width beside an editor still wrapped at the old
   // one: measured, the heading under the caret 1,680px off. A resize at an
   // unchanged size changes nothing and signals nothing.
-  addEventListener('openproj:editing', () => editor.resize());
+  //
+  // **Only once Ace has measured itself.** The wrap column is the box's width
+  // over a character's, and the session opening is also `openproj:editing`: a
+  // resize then, before the font was measured, divided by zero, wrapped at
+  // infinity, and nothing re-measured a box whose width had not changed. A
+  // paragraph stayed one screen line (`test_j_and_k_walk_the_screen_line_under_vim`).
+  addEventListener('openproj:editing', () => {
+    const renderer = editor.renderer;
+    if (renderer.characterWidth > 0 && renderer.$size.scrollerWidth > 0) editor.resize();
+  });
   editor.textInput.getElement().setAttribute('aria-label', area.getAttribute('aria-label') || '');
 
   // **The five default commands that fetch a module over the network, removed.**

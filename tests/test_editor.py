@@ -6990,7 +6990,12 @@ _LANDED_WHERE_IT_LEFT = r"""
 
 _PUT_SOMEWHERE = r"""
 (async () => {
+  // The page lands on the read view, where the editor's box is hidden and Ace
+  // measures nothing until the split shows it.
   document.getElementById('view-both').click();
+  for (let i = 0; i < 100 && !(SURFACE.editor.renderer.lineHeight > 0); i++) {
+    await new Promise(r => setTimeout(r, 50));
+  }
   await new Promise(r => setTimeout(r, 400));
   sourcePoints = null;
   const text = SURFACE.text();
@@ -7033,7 +7038,7 @@ def test_a_reload_of_a_session_comes_back_to_its_view_line_and_caret(
     there.write_text(page)
     ace = "?editor=ace"
     with _devtools(chrome(), here.as_uri() + ace, tmp_path / "p", DRAWING_WINDOW) as (call, _):
-        _until(call, "!!(SURFACE.editor && SURFACE.editor.renderer.lineHeight > 0)")
+        _until(call, "typeof SURFACE !== 'undefined' && !!SURFACE.editor")
         put = _evaluated(call, _PUT_SOMEWHERE, patient=True)
         call("Page.reload")
         time.sleep(1)
@@ -7043,7 +7048,13 @@ def test_a_reload_of_a_session_comes_back_to_its_view_line_and_caret(
         time.sleep(1)
         _until(call, "location.pathname.endsWith('there.html')")
         time.sleep(1)
-        elsewhere = _until(call, _WHERE_NOW)
+        # Whatever view this page lands in, which is the reader's preference and
+        # not this test's business: the question is whether it took the session.
+        elsewhere = _until(
+            call,
+            "typeof RESUMES === 'boolean'"
+            " && {resumes: RESUMES, caret: SURFACE.caret().from, view: VIEW}",
+        )
 
     assert put["caret"] == put["want"], f"the caret was never put where the test meant: {put}"
     assert back["view"] == "both", f"the reload came back in {back['view']!r}"
@@ -7052,7 +7063,7 @@ def test_a_reload_of_a_session_comes_back_to_its_view_line_and_caret(
         f"the caret came back at {back['caret']}, not where it was ({put['want']})"
     )
     assert back["focused"], "the editor had the keyboard before the reload and not after"
-    assert elsewhere["top"] <= 1 and elsewhere["caret"] != put["want"], (
+    assert not elsewhere["resumes"] and elsewhere["caret"] != put["want"], (
         f"another page opened afterwards inherited the session it was left from: {elsewhere}"
     )
 
