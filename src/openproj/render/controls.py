@@ -1008,6 +1008,11 @@ function textareaSurface(area) {
     onScroll(listener) { area.addEventListener('scroll', listener); },
     // A box lays itself out when it is measured, so it is laid out now
     onLaidOut(callback) { callback(); },
+    // A box re-wraps as soon as it changes width, so its own size changing is
+    // the moment its rows have moved.
+    onReflow(listener) {
+      if (typeof ResizeObserver === 'function') new ResizeObserver(() => listener()).observe(area);
+    },
 
     // The page writing rather than a person. The previous value is restored
     // rather than `false` assumed, so nesting is safe; the `finally` is what
@@ -1032,6 +1037,65 @@ function textareaSurface(area) {
 }
 
 // --- end of the textarea surface -------------------------------------------
+
+// A comment box: a plain textarea that completes `@login`, `[title` and
+// `org/repo#` the way the editor does. jcanton, 2026-12-10: "tagging users in
+// comments `@us` doesn't autocomplete ... and linking records or similar too,
+// can we have autocomplete in comments same as in the editor?"
+//
+// `attachBodyCompletion` asks a surface for the two things only Ace had: where
+// the caret is drawn, and first refusal on a key. They are added here and not to
+// `textareaSurface`, because the body's plain box is Ace-only for completion by
+// jcanton's choice ("only ace editor"), and every plain box would otherwise
+// grow a popup too.
+function completingSurface(field) {
+  const surface = textareaSurface(field);
+  // In the window's coordinates, as Ace answers, off the same mirror the gutter
+  // measures with: a zero-width marker after the text before the caret, on the
+  // caret's own logical line.
+  surface.caretBox = () => {
+    const index = surface.caret().from;
+    const at = measuredLines(field, surface.text(), (rows, lines, topOf) => {
+      let line = 0;
+      let opens = 0;
+      while (line < lines.length - 1 && index > opens + lines[line].length) {
+        opens += lines[line].length + 1;
+        line++;
+      }
+      const mark = document.createElement('span');
+      mark.textContent = '​';
+      rows[line].textContent = lines[line].slice(0, Math.max(0, index - opens));
+      rows[line].append(mark);
+      const drawn = mark.getBoundingClientRect();
+      return {
+        top: topOf(mark),
+        left: drawn.left - rows[line].parentElement.getBoundingClientRect().left,
+        height: drawn.height,
+      };
+    });
+    const box = field.getBoundingClientRect();
+    const top = box.top + (parseFloat(getComputedStyle(field).borderTopWidth) || 0)
+      + at.top - field.scrollTop;
+    return {left: box.left + at.left - field.scrollLeft, top, bottom: top + at.height};
+  };
+  // The four keys the list answers, and only while it is open: `claim` says
+  // whether it took the key. Taken keys stop here, because the comment form's
+  // own Escape removes the whole form, and a reader closing the list would lose
+  // what they had written.
+  const named = {Escape: 'esc', Enter: 'return', ArrowUp: 'up', ArrowDown: 'down'};
+  surface.keys = claim => {
+    field.addEventListener('keydown', event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.isComposing) return;
+      const key = named[event.key];
+      if (key && claim(key)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    });
+  };
+  return surface;
+}
 
 
 // Which of the two the page got. The decision is the SERVER's, because the

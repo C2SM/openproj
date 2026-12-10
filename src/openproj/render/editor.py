@@ -597,6 +597,22 @@ function aceSurface(area, seeded) {
   // it is already computed, and it settles a frame or two after the resize a
   // listener here would hear. One event, one source of the number.
   addEventListener('openproj:room', () => editor.resize());
+  // And its width, which the comments panel, the join and the width grip all
+  // change and announce as `openproj:editing`. Ace's own ResizeObserver would
+  // see it too, 50ms later, and for those 50ms the split view drew the preview
+  // levelled against the new width beside an editor still wrapped at the old
+  // one: measured, the heading under the caret 1,680px off. A resize at an
+  // unchanged size changes nothing and signals nothing.
+  //
+  // **Only once Ace has measured itself.** The wrap column is the box's width
+  // over a character's, and the session opening is also `openproj:editing`: a
+  // resize then, before the font was measured, divided by zero, wrapped at
+  // infinity, and nothing re-measured a box whose width had not changed. A
+  // paragraph stayed one screen line (`test_j_and_k_walk_the_screen_line_under_vim`).
+  addEventListener('openproj:editing', () => {
+    const renderer = editor.renderer;
+    if (renderer.characterWidth > 0 && renderer.$size.scrollerWidth > 0) editor.resize();
+  });
   editor.textInput.getElement().setAttribute('aria-label', area.getAttribute('aria-label') || '');
 
   // **The five default commands that fetch a module over the network, removed.**
@@ -1105,6 +1121,12 @@ function aceSurface(area, seeded) {
       };
       renderer.on('afterRender', check);
     },
+    // Every time Ace re-measures its box, and it re-wraps inside that same call:
+    // `$updateCachedSize` runs `adjustWrapLimit` and only then signals `resize`,
+    // so a listener here reads the new rows. Nothing on the page can say when
+    // that is, because Ace's own ResizeObserver waits 50ms before measuring, and
+    // until it has, every row is where the old width put it.
+    onReflow(listener) { editor.renderer.on('resize', () => listener()); },
 
     // **How far this surface scrolls past its last line**, which is
     // `scrollPastEnd: 1` said in pixels: the renderer's own
@@ -2114,8 +2136,8 @@ const COEDIT = (() => {
       // history with it (jcanton, 2026-09-24: "`:w` ... reloads the page,
       // effectively interrupting editing"). The read view is redrawn on the way
       // out of the session now, by `freshen`, which is when anybody can see it.
-      if (mine) savedHere(sent);
-      else STALE = true;
+      if (mine) savedHere(sent, true);
+      else readViewBehind(true);
       sent = null;
       return;
     }

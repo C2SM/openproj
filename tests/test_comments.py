@@ -1666,6 +1666,138 @@ def test_words_not_saved_yet_are_refused_with_save_first(reviewed, tmp_path):
     assert "save" in got["said"].lower(), got
 
 
+# A save that lands in place, as the page lands one: `settle` with the commit
+# the server answered. The review the page then asks for is the server's real
+# answer at that commit, caught at the page's fetch.
+_SAVED_IN_PLACE = """
+const asked = [];
+window.fetch = (url, options) => {
+  url = String(url);
+  if (url.endsWith('/anchor')) {
+    asked.push(JSON.parse(options.body));
+    return new Promise(() => {});
+  }
+  if (url.endsWith('/api/comments/' + RECORD_ID)) {
+    return Promise.resolve(new Response(JSON.stringify(REVIEW_NOW), {status: 200}));
+  }
+  return new Promise(() => {});
+};
+const settle_ = ms => new Promise(done => setTimeout(done, ms));
+document.getElementById('view-both').click();
+await settle_(300);
+settle({commit: REVIEW_NOW.head, outcome: 'saved'}, {}, SAVED_BODY);
+await settle_(200);
+const pane = document.getElementById('body-preview');
+pane.innerHTML = PREVIEW;
+const words = [...pane.querySelectorAll('p')].find(p => p.textContent.includes('saved in place'));
+const node = [...words.childNodes].find(n => n.nodeType === 3 && n.data.includes('saved in place'));
+const range = document.createRange();
+const at = node.data.indexOf('saved in place');
+range.setStart(node, at);
+range.setEnd(node, at + 'saved in place'.length);
+getSelection().removeAllRanges();
+getSelection().addRange(range);
+document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+await settle_(50);
+const chooser = document.querySelector('.cm-chooser');
+if (!chooser) return {chooser: false};
+chooser.querySelector('button').click();
+await settle_(50);
+return {
+  chooser: true,
+  asked,
+  said: (document.getElementById('state') || document.getElementById('announce')).textContent,
+};
+"""
+
+
+# Typed the way a browser types into a textarea, `insertText`, which fires the
+# `input` the completion listens for. Keys are pressed on the box itself, where
+# the comment form's own Escape would hear them if the list did not claim them.
+_COMPLETES = """
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+document.getElementById('comments-toggle').click();
+await sleep(200);
+const box = document.getElementById('cm-whole');
+box.focus();
+const type = words => document.execCommand('insertText', false, words);
+const press = key => box.dispatchEvent(
+  new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+const shown = () => [...document.querySelectorAll('ul.suggest')].find(list => !list.hidden);
+const login = SUGGEST.people[0].value;
+type('Asking @' + login.slice(0, 2));
+await sleep(50);
+const people = shown();
+const offered = people ? [...people.children].map(item => item.textContent) : [];
+// Under the caret and not somewhere else on the page: the box's own left edge
+// is where a list measured off nothing would hang.
+const hung = people ? parseFloat(people.style.left) - box.getBoundingClientRect().left : null;
+press('ArrowDown');
+press('Enter');
+await sleep(50);
+const mentioned = box.value;
+type(' and [');
+await sleep(50);
+const records = shown();
+const linkable = records ? records.children.length : 0;
+press('Escape');
+await sleep(50);
+return {login, offered, hung, mentioned, linkable, closed: !shown(), kept: box.isConnected};
+"""
+
+
+def test_a_comment_box_completes_logins_and_records_as_the_editor_does(reviewed, tmp_path):
+    """jcanton, 2026-12-10: "tagging users in comments `@us` doesn't autocomplete
+    ... and linking records or similar too, can we have autocomplete in comments
+    same as in the editor?" The editor's completion asks its surface where the
+    caret is drawn and for first refusal on a key, and only Ace answered."""
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    got = measured_in(chrome(), demo_page(client), tmp_path / "complete.html", 1600, _COMPLETES)
+    assert got["login"] in " ".join(got["offered"]), f"`@` offered {got['offered']}"
+    assert got["hung"] > 20, f"the list hangs {got['hung']}px in from the box, not at the caret"
+    assert got["mentioned"] == f"Asking @{got['login']}", got["mentioned"]
+    assert got["linkable"] > 0, "`[` offered no records"
+    assert got["closed"], "Escape left the list open"
+    assert got["kept"], "Escape closed the list and threw away the comment being written"
+
+
+def test_words_saved_in_place_are_anchored_against_the_save(reviewed, tmp_path):
+    """jcanton, 2026-12-10: "Those words are not saved yet" for words that were.
+    A Save stays in place, and the read view the preview is compared with kept
+    the text the page loaded with until leaving the editor reloaded it. The
+    review's head stayed on the loaded commit as well, so the anchor would have
+    been asked for against a body without the words in it."""
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    page = demo_page(client)
+    saved = "A paragraph saved in place.\n\n" + TASK_BODY
+    answer = signed_in(client).patch(
+        f"/api/record/{TASK}",
+        json={"base_commit": base_of(client), "fields": {}, "body": saved},
+    )
+    assert answer.status_code == 200, answer.text
+    review_now = client.get(f"/api/comments/{TASK}").json()
+    preview = client.post("/api/preview", json={"body": saved}).json()["html"]
+    script = (
+        f"const RECORD_ID = {json.dumps(TASK)};\n"
+        f"const REVIEW_NOW = {json.dumps(review_now)};\n"
+        f"const SAVED_BODY = {json.dumps(saved)};\n"
+        f"const PREVIEW = {json.dumps(preview)};\n{_SAVED_IN_PLACE}"
+    )
+    got = measured_in(chrome(), page, tmp_path / "saved.html", 1600, script)
+
+    assert got["chooser"], "selecting words in the preview drew no chooser"
+    assert "not saved" not in got["said"], f"saved words were refused: {got['said']!r}"
+    [anchor] = got["asked"]
+    assert anchor["selected"] == "saved in place", got
+    assert anchor["base_commit"] == review_now["head"], (
+        "the anchor was asked for against the commit the page loaded at, not the save"
+    )
+
+
 def test_the_preview_highlights_the_threads_where_the_draft_has_them(reviewed):
     _, client = reviewed
     # Moved down a paragraph, so a mark placed by the saved text's offsets

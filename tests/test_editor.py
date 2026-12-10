@@ -4929,9 +4929,11 @@ def test_a_save_stays_where_it_was_made(client: TestClient):
         replies=[{"status": 200, "json": {"commit": "0" * 40, "outcome": "committed"}}],
     )
     assert not saving["errors"], saving["errors"]
-    assert [call["method"] for call in saving["calls"]] == ["PATCH"], (
-        f"the save never went out, so this test drove nothing: {saving['calls']}"
-    )
+    # And then the review, which a save of the body moves on: see `readViewBehind`.
+    assert [(call["method"], call["url"].split("/")[2]) for call in saving["calls"]] == [
+        ("PATCH", "record"),
+        ("GET", "comments"),
+    ], f"the save never went out, so this test drove nothing: {saving['calls']}"
     assert saving["value"]["kept"] == {
         "view": "both",
         "reloads": 0,
@@ -5267,7 +5269,7 @@ def test_the_room_s_own_save_lands_in_place_and_leaves_nobody():
         "a room's save reloads the page again, and takes the caret and the undo "
         "history of whoever pressed it"
     )
-    assert "savedHere(sent)" in saved.group(0), (
+    assert "savedHere(sent, true)" in saved.group(0), (
         "the fields the press sent are not recorded as committed, so the counter "
         "goes on counting them after the save"
     )
@@ -6986,6 +6988,86 @@ _LANDED_WHERE_IT_LEFT = r"""
 """
 
 
+_PUT_SOMEWHERE = r"""
+(async () => {
+  // The page lands on the read view, where the editor's box is hidden and Ace
+  // measures nothing until the split shows it.
+  document.getElementById('view-both').click();
+  for (let i = 0; i < 100 && !(SURFACE.editor.renderer.lineHeight > 0); i++) {
+    await new Promise(r => setTimeout(r, 50));
+  }
+  await new Promise(r => setTimeout(r, 400));
+  sourcePoints = null;
+  const text = SURFACE.text();
+  SURFACE.setCaret(text.indexOf('line 250') + 3);
+  SURFACE.el.querySelector('textarea').focus();
+  SURFACE.scrollTo(pixelOfLine(sourceMap(), 200));
+  await new Promise(r => setTimeout(r, 300));
+  return {caret: SURFACE.caret().from, want: text.indexOf('line 250') + 3};
+})()
+"""
+
+_WHERE_NOW = r"""
+(() => {
+  if (!(SURFACE.editor && SURFACE.editor.renderer.lineHeight > 0)) return null;
+  sourcePoints = null;
+  return {
+    view: VIEW,
+    caret: SURFACE.caret().from,
+    top: Math.round(lineOfPixel(sourceMap(), SURFACE.scrolled())),
+    focused: SURFACE.el.contains(document.activeElement),
+  };
+})()
+"""
+
+
+def test_a_reload_of_a_session_comes_back_to_its_view_line_and_caret(
+    client: TestClient, tmp_path: Path
+):
+    """jcanton, 2026-12-10: "a page reload while the cursor is in the editor (in
+    edit or side-by-side modes) re-scrolls the view and puts the cursor back where
+    it was". Only the reload link carried a session across a reload, so Cmd-R
+    came back at line 1 with the caret at the end of the text. `pagehide` now
+    hands the session over too. Because `pagehide` also fires on every way OUT
+    of the page, opening another page afterwards must not inherit it: the second
+    half of this test is that."""
+    page = _with_a_long_body(client.get(f"/detail/{TASK}?editor=ace").text)
+    here = tmp_path / "here.html"
+    there = tmp_path / "there.html"
+    here.write_text(page)
+    there.write_text(page)
+    ace = "?editor=ace"
+    with _devtools(chrome(), here.as_uri() + ace, tmp_path / "p", DRAWING_WINDOW) as (call, _):
+        _until(call, "typeof SURFACE !== 'undefined' && !!SURFACE.editor")
+        put = _evaluated(call, _PUT_SOMEWHERE, patient=True)
+        call("Page.reload")
+        time.sleep(1)
+        restored = f"(() => {{ const at = {_WHERE_NOW}; return at && at.top > 1 && at; }})()"
+        back = _until(call, restored)
+        call("Page.navigate", {"url": there.as_uri() + ace})
+        time.sleep(1)
+        _until(call, "location.pathname.endsWith('there.html')")
+        time.sleep(1)
+        # Whatever view this page lands in, which is the reader's preference and
+        # not this test's business: the question is whether it took the session.
+        elsewhere = _until(
+            call,
+            "typeof RESUMES === 'boolean'"
+            " && {resumes: RESUMES, caret: SURFACE.caret().from, view: VIEW}",
+        )
+
+    assert put["caret"] == put["want"], f"the caret was never put where the test meant: {put}"
+    assert back["view"] == "both", f"the reload came back in {back['view']!r}"
+    assert abs(back["top"] - 200) <= 1, f"the reload came back at line {back['top']}, not 200"
+    assert back["caret"] == put["want"], (
+        f"the caret came back at {back['caret']}, not where it was ({put['want']})"
+    )
+    assert back["focused"], "the editor had the keyboard before the reload and not after"
+    assert not elsewhere["resumes"] and elsewhere["caret"] != put["want"], (
+        f"another page opened afterwards inherited the session it was left from: {elsewhere}"
+    )
+
+
 def test_a_reload_comes_back_to_the_line_it_left_from(client: TestClient, tmp_path: Path):
     """jcanton, 2026-09-18: *"for some reason clicking save on editing a record
     resets the scroll to the top line of the editor box (while I'd prefer if it
@@ -7297,6 +7379,134 @@ def test_the_preview_holds_the_caret_s_line_level_and_keeps_the_last_block(
         f"one line into the last code block, its foot is {got['codeBottom']:.0f}px down "
         "the preview: the block has left the pane"
     )
+
+
+# Paragraphs long enough to wrap at any width the split can have, so every
+# change of width moves every line below the first.
+_REWRAPPING = "\n\n".join(
+    f"Paragraph {at + 1}. " + "A sentence long enough to wrap across a column. " * 6
+    for at in range(60)
+)
+
+# The source side is measured off the editor's own layout, Ace's rows or a fresh
+# mirror of the box, and never off the map the sync keeps: that map is what was
+# stale. Each step waits past Ace's own 50ms resize timer, so a pass here is not
+# a race won.
+_RELAID = r"""
+(() => {
+  if (window.__relaid === undefined) {
+    window.__relaid = null;
+    (async () => {
+      const settle = ms => new Promise(go => setTimeout(go, ms));
+      const pane = document.getElementById('body-preview');
+      const area = document.querySelector('textarea[name="body"]');
+      const ace = SURFACE.editor;
+      const toggle = document.getElementById('comments-toggle');
+      if (!toggle) { window.__relaid = {missing: true}; return; }
+      const top = line => (ace
+        ? ace.session.documentToScreenRow(line - 1, 0) * ace.renderer.lineHeight
+        : lineTops(area, area.value)[line - 1]);
+      const scrolled = () => (ace ? ace.session.getScrollTop() : area.scrollTop);
+      const scrollTo = at => {
+        if (ace) { ace.session.setScrollTop(at); ace.renderer.$loop._flush(); return; }
+        area.scrollTop = at;
+        area.dispatchEvent(new Event('scroll'));
+      };
+      const where = line => ({
+        editor: top(line) - scrolled(),
+        preview: pane.querySelector(`[data-startline="${line}"]`).getBoundingClientRect().top
+          - pane.getBoundingClientRect().top,
+      });
+      // The caret on line 1, above the box once it scrolls, so the panes are held
+      // level at their top edges and the line at the top is the one to keep.
+      if (ace) ace.gotoLine(1, 0); else area.setSelectionRange(0, 0);
+      scrollTo(top(61));
+      await settle(300);
+      const before = where(61);
+      toggle.click();
+      await settle(300);
+      const opened = where(61);
+      // Scrolled with the panel open, which is the order the defect needed: the
+      // close then re-wrapped an editor the stale map had last been read against.
+      scrollTo(top(81));
+      await settle(300);
+      toggle.click();
+      await settle(300);
+      const shut = where(81);
+      const splitter = document.getElementById('splitter');
+      for (let press = 0; press < 4; press++) {
+        splitter.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true}));
+      }
+      await settle(300);
+      const joined = where(81);
+      window.__relaid = {before, opened, shut, joined};
+    })();
+  }
+  return window.__relaid;
+})()
+"""
+
+
+@pytest.mark.parametrize("editor", ["ace", "plain"])
+def test_the_panes_stay_level_when_the_comments_panel_or_the_join_moves(
+    client: TestClient, tmp_path: Path, editor: str
+):
+    """jcanton, 2026-12-10, with screenshots: opening and closing the comments
+    panel left the preview a screen away from the editor. Every change of width
+    re-wraps the editor, and the box kept its offset in pixels while its lines
+    moved under it. The two maps were thrown away and nothing re-levelled either
+    pane. Opening the panel put the line at the top of the editor 1,600px further
+    down, and a scroll before closing it again left the two panes a screen apart.
+
+    Asserted twice for each move: the line that was at the top of the editor is
+    still there, and the preview shows the same line beside it.
+
+    Ace is the leg that fails without the fix, at every step. The plain box
+    passed before it, because Chrome's scroll anchoring moved the box and the
+    scroll event that followed re-levelled the preview by accident. That leg is
+    here because the anchoring is now switched off and `relevel` does the job on
+    purpose, for both surfaces."""
+    query = f"?editor={editor}"
+    page = re.sub(
+        r'(<textarea name="body"[^>]*>).*?(</textarea>)',
+        lambda found: found.group(1) + _REWRAPPING + found.group(2),
+        client.get(f"/detail/{TASK}{query}").text,
+        count=1,
+        flags=re.DOTALL,
+    )
+    stub = (
+        "<script>sessionStorage.setItem('openproj:resumed', 'both');"
+        "window.fetch = async () => ({ok: true, json: async () => ({html: "
+        + json.dumps(preview_html(_REWRAPPING)).replace("</", "<\\/")
+        + "})});</script>"
+    )
+    where = tmp_path / "relaid.html"
+    where.write_text(page.replace("<head>", "<head>" + stub, 1))
+    with _devtools(chrome(), where.as_uri() + query, tmp_path / "p", DRAWING_WINDOW) as (
+        call,
+        _,
+    ):
+        _until(
+            call,
+            "(!SURFACE.editor || SURFACE.editor.renderer.lineHeight > 0)"
+            " && !!document.querySelector('#body-preview [data-startline=\"81\"]')",
+        )
+        got = _until(call, _RELAID, seconds=20)
+
+    assert not got.get("missing"), "the served record page drew no comments toggle"
+    assert abs(got["before"]["editor"]) < 2 and abs(got["before"]["preview"]) < 4, (
+        f"the panes were not level before anything moved: {got['before']}"
+    )
+    for step, line in (("opened", 61), ("shut", 81), ("joined", 81)):
+        seen = got[step]
+        assert abs(seen["editor"]) < 4, (
+            f"{step}: line {line} was at the top of the editor and is now "
+            f"{seen['editor']:.0f}px down it"
+        )
+        assert abs(seen["preview"] - seen["editor"]) < 4, (
+            f"{step}: line {line} is {seen['editor']:.0f}px down the editor and "
+            f"{seen['preview']:.0f}px down the preview"
+        )
 
 
 def test_the_last_line_can_be_scrolled_to_the_top_of_a_full_height_editor(
@@ -9740,7 +9950,9 @@ def test_a_stranded_save_raises_the_alarm_on_a_tab_that_missed_every_frame(clien
         "})()",
         page=True,
         socket=True,
-        replies=[{"status": 200, "json": fresh}],
+        # The review first, which the saved frame asks for at once and which is
+        # not what this test is about: refused, so it changes nothing on the page.
+        replies=[{"status": 404, "json": {}}, {"status": 200, "json": fresh}],
     )
     assert not answer["errors"], answer["errors"]
     got = answer["value"]

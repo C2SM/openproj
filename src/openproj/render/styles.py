@@ -809,9 +809,21 @@ article.record.view-both .panes { width: 100%; }
    pane below still needs its own: it exists in this view and in no other. */
 /* The rendered pane also loses `.doc`'s top rule and the space above it: those
    separate a document from the facts stacked over it, and in this view the
-   pane's neighbour is the box beside it, which carries neither. */
+   pane's neighbour is the box beside it, which carries neither.
+
+   **No scroll anchoring on either pane**, because in this view only a person may
+   scroll them. When a pane re-flows (the join dragged, the comments panel
+   opened, the window resized), Chrome moves its `scrollTop` to hold something in
+   place and fires `scroll`, and the sync cannot tell that from a reader. On the
+   preview it drove the editor from maps measured at the old width: six presses
+   on the join moved the editor 113px before Ace had even re-wrapped. The plain
+   box is anchored too, because Chrome lays a textarea's text out in a tree of
+   its own, and it jumped 1,531px with nobody touching it. Holding the panes
+   level across a re-flow is `relevel`'s job. */
 article.record.view-both #body-preview { height: 100%; overflow-y: auto;
                                          border-top: 0; padding-top: 0; }
+article.record.view-both #body-preview,
+article.record.view-both textarea.body-field { overflow-anchor: none; }
 /* Two columns in the middle view, and the reader says where the join is —
    jcanton, 2026-08-20: "in the side-by-side edit-preview view, can you make it
    possible to horizontally resize the editor vs the preview boxes? keeping their
