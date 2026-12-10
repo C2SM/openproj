@@ -1206,6 +1206,24 @@ function keepView() {
 // `freshen` brings them up to date on the way out rather than on every save.
 let STALE = false;
 
+// A save has moved what is committed, from this tab or from the room. The read
+// view is not on screen, but it is not only for reading: the comments panel
+// compares words selected in the preview with it to tell saved words from
+// unsaved ones, and anchors a new thread against the commit it was drawn at.
+// Left behind, every word a save had touched was refused as "not saved yet",
+// and a new thread would have been anchored against a body without its words,
+// until leaving the editor reloaded the page (jcanton, 2026-12-10). The review's
+// own request redraws the panel and the read view, and moves its head; the
+// facts still wait for `freshen`.
+//
+// Not `behind`, which it was for one probe: the shell declares a `behind`, every
+// page is one global scope, and the later declaration replaced this one
+// without a word.
+function readViewBehind() {
+  STALE = true;
+  if (window.refreshReview) window.refreshReview();
+}
+
 // The read view, brought up to the last save before anybody reads it — by a
 // reload, because it is the only thing that redraws all of it: the facts, the
 // title, the Progress section, and the diagrams, whose loader runs once at load.
@@ -3080,7 +3098,7 @@ function savedHere(fields) {
     WAIVING = null;
     markRequired(FORM);
   }
-  STALE = true;
+  readViewBehind();
   dirty();
   // The session was left while this was in the air, so the read view is on the
   // screen already and `freshen` ran before there was anything to freshen.

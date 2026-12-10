@@ -2128,7 +2128,7 @@ const COEDIT = (() => {
       // effectively interrupting editing"). The read view is redrawn on the way
       // out of the session now, by `freshen`, which is when anybody can see it.
       if (mine) savedHere(sent);
-      else STALE = true;
+      else readViewBehind();
       sent = null;
       return;
     }

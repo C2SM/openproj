@@ -1666,6 +1666,86 @@ def test_words_not_saved_yet_are_refused_with_save_first(reviewed, tmp_path):
     assert "save" in got["said"].lower(), got
 
 
+# A save that lands in place, as the page lands one: `settle` with the commit
+# the server answered. The review the page then asks for is the server's real
+# answer at that commit, caught at the page's fetch.
+_SAVED_IN_PLACE = """
+const asked = [];
+window.fetch = (url, options) => {
+  url = String(url);
+  if (url.endsWith('/anchor')) {
+    asked.push(JSON.parse(options.body));
+    return new Promise(() => {});
+  }
+  if (url.endsWith('/api/comments/' + RECORD_ID)) {
+    return Promise.resolve(new Response(JSON.stringify(REVIEW_NOW), {status: 200}));
+  }
+  return new Promise(() => {});
+};
+const settle_ = ms => new Promise(done => setTimeout(done, ms));
+document.getElementById('view-both').click();
+await settle_(300);
+settle({commit: REVIEW_NOW.head, outcome: 'saved'}, {}, SAVED_BODY);
+await settle_(200);
+const pane = document.getElementById('body-preview');
+pane.innerHTML = PREVIEW;
+const words = [...pane.querySelectorAll('p')].find(p => p.textContent.includes('saved in place'));
+const node = [...words.childNodes].find(n => n.nodeType === 3 && n.data.includes('saved in place'));
+const range = document.createRange();
+const at = node.data.indexOf('saved in place');
+range.setStart(node, at);
+range.setEnd(node, at + 'saved in place'.length);
+getSelection().removeAllRanges();
+getSelection().addRange(range);
+document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+await settle_(50);
+const chooser = document.querySelector('.cm-chooser');
+if (!chooser) return {chooser: false};
+chooser.querySelector('button').click();
+await settle_(50);
+return {
+  chooser: true,
+  asked,
+  said: (document.getElementById('state') || document.getElementById('announce')).textContent,
+};
+"""
+
+
+def test_words_saved_in_place_are_anchored_against_the_save(reviewed, tmp_path):
+    """jcanton, 2026-12-10: "Those words are not saved yet" for words that were.
+    A Save stays in place, and the read view the preview is compared with kept
+    the text the page loaded with until leaving the editor reloaded it. The
+    review's head stayed on the loaded commit as well, so the anchor would have
+    been asked for against a body without the words in it."""
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    page = demo_page(client)
+    saved = "A paragraph saved in place.\n\n" + TASK_BODY
+    answer = signed_in(client).patch(
+        f"/api/record/{TASK}",
+        json={"base_commit": base_of(client), "fields": {}, "body": saved},
+    )
+    assert answer.status_code == 200, answer.text
+    review_now = client.get(f"/api/comments/{TASK}").json()
+    preview = client.post("/api/preview", json={"body": saved}).json()["html"]
+    script = (
+        f"const RECORD_ID = {json.dumps(TASK)};\n"
+        f"const REVIEW_NOW = {json.dumps(review_now)};\n"
+        f"const SAVED_BODY = {json.dumps(saved)};\n"
+        f"const PREVIEW = {json.dumps(preview)};\n{_SAVED_IN_PLACE}"
+    )
+    got = measured_in(chrome(), page, tmp_path / "saved.html", 1600, script)
+
+    assert got["chooser"], "selecting words in the preview drew no chooser"
+    assert "not saved" not in got["said"], f"saved words were refused: {got['said']!r}"
+    [anchor] = got["asked"]
+    assert anchor["selected"] == "saved in place", got
+    assert anchor["base_commit"] == review_now["head"], (
+        "the anchor was asked for against the commit the page loaded at, not the save"
+    )
+
+
 def test_the_preview_highlights_the_threads_where_the_draft_has_them(reviewed):
     _, client = reviewed
     # Moved down a paragraph, so a mark placed by the saved text's offsets
