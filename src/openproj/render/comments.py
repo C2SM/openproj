@@ -62,19 +62,20 @@ _PANEL_INSIDE = """
       <button type="button" class="cm-unfind" aria-label="Clear the search"
         title="Clear the search" hidden>×</button>
     </span>
-    <span class="cm-found" role="status"></span>
   </div>
   {#- Its own line: beside the box, a sentence about a half-typed `by:` took the
       line's width from the box until there was no box left to type in. -#}
   <p class="cm-why" role="status" hidden></p>
   {% endif %}
   {% if may_write %}
-  <p class="hint cm-how" data-keys="comment">Select words in the document to comment on them
-    or suggest a change.</p>
   {#- A group and not a form: the record page is one <form>, and a parser drops a
       <form> start tag met inside another, so this one never existed in a browser
       and with it went every way to start a thread. -#}
-  <div class="cm-form cm-new-whole" role="group" aria-labelledby="cm-whole-label">
+  {#- `data-keys` here keeps `c` in the shortcut sheet for anybody who may
+      comment: the line of instructions that carried it is gone (jcanton,
+      2026-12-10, "cleaner overall"). -#}
+  <div class="cm-form cm-new-whole" role="group" aria-labelledby="cm-whole-label"
+       data-keys="comment">
     <label id="cm-whole-label" for="cm-whole">Comment on the whole record</label>
     <textarea id="cm-whole" name="body" rows="2" autocomplete="off"></textarea>
     <button type="button" class="cm-whole-go">Comment</button>
@@ -643,11 +644,9 @@ function searchReview() {
     error = problem.message;
   }
   const cards = [...REVIEW.querySelectorAll('.cm-thread')];
-  let shown = 0;
   for (const card of cards) {
     const hit = !error && threadAnswers(tree, threadFields(card), threadText(card));
     card.hidden = !hit && !card.querySelector('.cm-draft');
-    if (!card.hidden) shown++;
   }
   // The resolved fold counts what is left in it, opens while a search has
   // found something there and shuts again when the box is cleared, but only
@@ -662,10 +661,9 @@ function searchReview() {
     if (said && left && !fold.open) { fold.open = true; fold.dataset.bySearch = 'yes'; }
     if (!said && fold.dataset.bySearch) { fold.open = false; delete fold.dataset.bySearch; }
   }
-  // A search that cannot be read says why, on its own line, and the count
-  // says when one found nothing. The `×` is the way out of either.
-  REVIEW.querySelector('.cm-found').textContent =
-    said && !error ? `${shown} of ${cards.length} shown` : '';
+  // No count: beside the box it moved the box's edge on every keystroke, and
+  // the threads left are in sight (jcanton, 2026-12-10). The `×` is the way
+  // out of a search that found nothing or cannot be read.
   const why = REVIEW.querySelector('.cm-why');
   why.textContent = error ? `That search cannot be read: ${error}.` : '';
   why.hidden = !error;
@@ -866,11 +864,10 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
    document. */
 .panes > .comments { background: var(--surface-2); padding: .9rem 1rem; border-radius: 6px; }
 .comments h2 { font-size: 1rem; margin: 0 0 .4rem; }
-.cm-how { margin: 0 0 .6rem; }
 /* The box takes the line and the count keeps its end of it, as the betting
    table's does; `.hint`'s 12px is for the count, and the box keeps the panel's
    type so what is typed is as large as the comments it searches. */
-.cm-search { display: flex; align-items: center; gap: .5rem; margin: 0 0 .6rem; }
+.cm-search { display: flex; margin: 0 0 .6rem; }
 .cm-findwrap { position: relative; display: flex; flex: 1; min-width: 8rem; }
 .cm-findwrap input { flex: 1; min-width: 0; box-sizing: border-box; font: inherit;
                      font-size: .92rem; padding-right: 1.6rem; }
@@ -882,12 +879,7 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
              color: var(--muted); font-size: 1rem; line-height: 1; }
 .cm-unfind:hover { color: var(--fg); }
 .cm-unfind:focus-visible { outline: 2px solid var(--focus); }
-.cm-found { white-space: nowrap; }
-.cm-found:empty { display: none; }
 .cm-why { margin: -.3rem 0 .6rem; font-size: 12px; color: var(--sev-warn); }
-/* New threads are started from the read view; the editor has no selection to
-   start one from, so it does not say how. (0,3,0) over the rule above. */
-article.record.editing .cm-how { display: none; }
 .cm-form { display: grid; gap: .3rem; margin: 0 0 .9rem; }
 /* `border-box`, or the border and padding go on top of the 100% and the box
    stands out past the cards and its own button. */

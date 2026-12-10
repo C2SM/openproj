@@ -1739,8 +1739,11 @@ def test_the_search_box_is_drawn_over_threads(reviewed):
     box = panel.first("input", id="cm-find")
     assert box.attrs["type"] == "search"
     assert panel.first("label", cls="sr-only").attrs["for"] == "cm-find"
-    # The count is the live region; the page's `#state` is where Save speaks.
-    assert panel.first(cls="cm-found").attrs["role"] == "status"
+    # A broken query is said in a live region of its own; the page's `#state`
+    # is where Save speaks.
+    assert panel.first(cls="cm-why").attrs["role"] == "status"
+    # `c` stays in the shortcut sheet with the line of instructions gone.
+    assert panel.first(cls="cm-new-whole").attrs["data-keys"] == "comment"
 
 
 def test_a_record_with_no_threads_has_no_search_box(door):
@@ -1770,7 +1773,6 @@ for (const query of QUERIES) {
   const why = panel.querySelector('.cm-why');
   asked[query] = {
     seen: seen(),
-    count: panel.querySelector('.cm-found').textContent,
     why: why.checkVisibility() ? why.textContent : '',
     clear: clear.checkVisibility(),
     boxWidth: box.getBoundingClientRect().width,
@@ -1808,7 +1810,6 @@ def test_the_search_box_narrows_the_threads_by_the_plan_language(reviewed, tmp_p
     # The resolved thread is found inside its fold, which opens and counts it.
     assert asked["author:bo"]["seen"] == ["t0000001", "t0000005"], asked
     assert asked["author:bo"]["fold"] == [True, "1 of 1 resolved"], asked
-    assert asked["author:bo"]["count"] == "2 of 5 shown", asked
     assert asked["author:bo"]["clear"], asked
     assert asked["by:ann"]["seen"] == ["t0000002", "t0000004"], asked
     assert asked["by:ann"]["fold"] is None, "a fold with nothing found in it is still drawn"
@@ -1822,15 +1823,16 @@ def test_the_search_box_narrows_the_threads_by_the_plan_language(reviewed, tmp_p
     assert asked["has:suggestion"]["seen"] == ["t0000003"], asked
     assert asked["not author:ann and not author:bo"]["seen"] == ["t0000003"], asked
     assert asked["author:nobody"]["seen"] == [], asked
-    assert asked["author:nobody"]["count"] == "0 of 5 shown", asked
     # A query being typed says why it cannot be read, under the box, and the
     # box keeps its width: beside it, the sentence squeezed the box to nothing.
+    # Nothing beside it moves its edge either, typed or not.
     for broken in ("by:", 'title:"'):
         assert asked[broken]["why"].startswith("That search cannot be read"), asked
         assert asked[broken]["boxWidth"] > 150, asked
+    assert len({round(one["boxWidth"]) for one in asked.values()}) == 1, asked
     # Cleared, everything is back and the fold the search opened is shut again.
     assert asked[""]["seen"] == every, asked
-    assert asked[""]["fold"] == [False, "1 resolved"] and asked[""]["count"] == "", asked
+    assert asked[""]["fold"] == [False, "1 resolved"], asked
     assert not asked[""]["clear"], asked
     assert got["afterClear"] == ["", every, False], got
     # Pressing the words of a thread the search hid clears the search.
