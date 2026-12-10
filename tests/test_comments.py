@@ -1711,6 +1711,58 @@ return {
 """
 
 
+# Typed the way a browser types into a textarea, `insertText`, which fires the
+# `input` the completion listens for. Keys are pressed on the box itself, where
+# the comment form's own Escape would hear them if the list did not claim them.
+_COMPLETES = """
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+document.getElementById('comments-toggle').click();
+await sleep(200);
+const box = document.getElementById('cm-whole');
+box.focus();
+const type = words => document.execCommand('insertText', false, words);
+const press = key => box.dispatchEvent(
+  new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+const shown = () => [...document.querySelectorAll('ul.suggest')].find(list => !list.hidden);
+const login = SUGGEST.people[0].value;
+type('Asking @' + login.slice(0, 2));
+await sleep(50);
+const people = shown();
+const offered = people ? [...people.children].map(item => item.textContent) : [];
+// Under the caret and not somewhere else on the page: the box's own left edge
+// is where a list measured off nothing would hang.
+const hung = people ? parseFloat(people.style.left) - box.getBoundingClientRect().left : null;
+press('ArrowDown');
+press('Enter');
+await sleep(50);
+const mentioned = box.value;
+type(' and [');
+await sleep(50);
+const records = shown();
+const linkable = records ? records.children.length : 0;
+press('Escape');
+await sleep(50);
+return {login, offered, hung, mentioned, linkable, closed: !shown(), kept: box.isConnected};
+"""
+
+
+def test_a_comment_box_completes_logins_and_records_as_the_editor_does(reviewed, tmp_path):
+    """jcanton, 2026-12-10: "tagging users in comments `@us` doesn't autocomplete
+    ... and linking records or similar too, can we have autocomplete in comments
+    same as in the editor?" The editor's completion asks its surface where the
+    caret is drawn and for first refusal on a key, and only Ace answered."""
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    got = measured_in(chrome(), demo_page(client), tmp_path / "complete.html", 1600, _COMPLETES)
+    assert got["login"] in " ".join(got["offered"]), f"`@` offered {got['offered']}"
+    assert got["hung"] > 20, f"the list hangs {got['hung']}px in from the box, not at the caret"
+    assert got["mentioned"] == f"Asking @{got['login']}", got["mentioned"]
+    assert got["linkable"] > 0, "`[` offered no records"
+    assert got["closed"], "Escape left the list open"
+    assert got["kept"], "Escape closed the list and threw away the comment being written"
+
+
 def test_words_saved_in_place_are_anchored_against_the_save(reviewed, tmp_path):
     """jcanton, 2026-12-10: "Those words are not saved yet" for words that were.
     A Save stays in place, and the read view the preview is compared with kept
