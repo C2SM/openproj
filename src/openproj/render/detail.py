@@ -831,6 +831,13 @@ function lineOfPixel(points, top) {
 let paneSetTo = null;
 let sourceSetTo = null;
 
+// Where the two panes were last left level: the source line at the anchor and
+// how far down the box the anchor was. A re-wrap keeps the box's offset in
+// pixels and moves every line under it, so this is the only record of what the
+// reader was looking at once the rows have moved. Forgotten when the box is
+// scrolled outside the split, where there is nothing to hold level.
+let levelled = null;
+
 // Where on the screen the two panes are held level: the caret's line, so that
 // the preview shows the line being written, and when the caret is scrolled out
 // of the editor, the edge it left by. Clamped rather than falling back to the
@@ -857,10 +864,11 @@ function follow() {
   const line = lineOfPixel(sourceMap(), SURFACE.scrolled() + at);
   VIEW_PANE.scrollTop = pixelOfLine(previewMap(), line) - at;
   paneSetTo = VIEW_PANE.scrollTop;
+  levelled = {line, at};
 }
 
 function syncFromSource() {
-  if (VIEW !== 'both') return;
+  if (VIEW !== 'both') { levelled = null; return; }
   const at = SURFACE.scrolled();
   // Within a pixel, because a scroller rounds what it is given to its own
   // device pixels, and Ace to whole ones
@@ -884,10 +892,40 @@ function syncFromPreview() {
   // `changeScrollTop` from inside `setScrollTop`, so its echo arrives before
   // this function has returned, and a textarea's arrives as an event later on.
   const level = anchor();
-  const want = pixelOfLine(sourceMap(), lineOfPixel(previewMap(), at + level)) - level;
+  const line = lineOfPixel(previewMap(), at + level);
+  const want = pixelOfLine(sourceMap(), line) - level;
   sourceSetTo = want;
   SURFACE.scrollTo(want);
   sourceSetTo = SURFACE.scrolled();
+  levelled = {line, at: level};
+}
+
+// The editor re-wrapped: the comments panel opened or shut, the join or the
+// width grip moved, the window changed. Both maps were thrown away on the way
+// here, and that was all that happened — so the box kept its offset in pixels
+// while its lines moved under it, and the preview kept its own. Opening the
+// panel moved the caret's line 1,600px down an editor 1,000px tall, and closing
+// it again after a scroll left the preview a screen behind the source
+// (jcanton, 2026-12-10, with screenshots).
+//
+// So the line that was at the anchor is put back where it was on the screen,
+// and the preview is levelled with it. That record is forgotten when the box is
+// scrolled in Write alone, so a reader who scrolled there and came back is
+// followed from where they are. The box's own offset cannot be the witness,
+// because a re-wrap moves it too: a wider box is a shorter document, and
+// closing the panel clamped the box 294px up before anything here had run.
+function relevel() {
+  sourcePoints = null;
+  previewPoints = null;
+  if (VIEW !== 'both') return;
+  fitPreviewTail();
+  if (levelled) {
+    const want = pixelOfLine(sourceMap(), levelled.line) - levelled.at;
+    sourceSetTo = want;
+    SURFACE.scrollTo(want);
+    sourceSetTo = SURFACE.scrolled();
+  }
+  follow();
 }
 
 // A card's quote pressed in Write and preview: the caret put on the quote in
@@ -922,6 +960,7 @@ SURFACE.onInput(() => { sourcePoints = null; refreshPreview(); });
 // A caret that moves with the box standing still, an arrow key or a click,
 // still moves the anchor, and the preview with it.
 SURFACE.onCaret(() => { if (VIEW === 'both') follow(); });
+SURFACE.onReflow(relevel);
 // Both maps are in pixels and every pixel here is a function of the width — and
 // the room under the preview is a function of the height, so it is measured
 // again here too.
