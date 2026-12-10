@@ -531,7 +531,7 @@ wheels = [
 
 [[package]]
 name = "openproj"
-version = "0.94.2"
+version = "0.95.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
