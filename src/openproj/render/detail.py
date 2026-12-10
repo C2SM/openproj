@@ -852,18 +852,39 @@ function measured() {
 // of the editor, the edge it left by. Clamped rather than falling back to the
 // top, so the anchor moves continuously as the caret leaves the box and the
 // preview never jumps.
-function anchor() {
+//
+// Read off the pane that is driving and never off the one about to be moved.
+// The preview's side once asked the editor where the caret was and then moved
+// the editor, which moved the caret. Where the source is k times taller than
+// the rendered side, a run of long links say, each step corrected the last by
+// a factor of 1 - k: past k = 1 the editor swung back and forth under a preview
+// scrolled smoothly, and past k = 2 every swing was wider than the one before
+// (jcanton, 2026-12-10, with a screen recording).
+function caretLine() {
   const text = SURFACE.text();
   const from = SURFACE.caret().from;
   let line = 0;
   for (let at = text.indexOf('\n'); at !== -1 && at < from; at = text.indexOf('\n', at + 1)) {
     line++;
   }
-  const tops = sourceMap();
+  return line;
+}
+
+function clamped(y) {
   const height = SURFACE.lineHeight ? SURFACE.lineHeight() : 0;
   const room = Math.max(0, SURFACE.el.clientHeight - height);
-  const y = (tops[line] ? tops[line].top : 0) - SURFACE.scrolled();
   return Math.min(Math.max(y, 0), room);
+}
+
+function anchor() {
+  const tops = sourceMap();
+  const line = caretLine();
+  return clamped((tops[line] ? tops[line].top : 0) - SURFACE.scrolled());
+}
+
+// The same height, found where the preview draws the caret's line
+function previewAnchor() {
+  return clamped(pixelOfLine(previewMap(), caretLine() + 1) - VIEW_PANE.scrollTop);
 }
 
 // The preview put level with the editor, whoever asked
@@ -900,7 +921,7 @@ function syncFromPreview() {
   // Written down BEFORE the write as well as after it: Ace reports
   // `changeScrollTop` from inside `setScrollTop`, so its echo arrives before
   // this function has returned, and a textarea's arrives as an event later on.
-  const level = anchor();
+  const level = previewAnchor();
   const line = lineOfPixel(previewMap(), at + level);
   const want = pixelOfLine(sourceMap(), line) - level;
   sourceSetTo = want;
