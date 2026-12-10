@@ -1756,6 +1756,7 @@ const panel = document.getElementById('comments');
 if (panel.hidden) document.getElementById('comments-toggle').click();
 const box = document.getElementById('cm-find');
 const fold = panel.querySelector('.cm-resolved-fold');
+const clear = panel.querySelector('.cm-unfind');
 // `checkVisibility` and not `offsetParent`: Chrome lays out a shut `<details>`
 // under `content-visibility: hidden`, so a card in the shut fold still has one.
 const seen = () => [...panel.querySelectorAll('.cm-thread')]
@@ -1766,19 +1767,28 @@ for (const query of QUERIES) {
   box.value = query;
   box.dispatchEvent(new Event('input', {bubbles: true}));
   await new Promise(done => setTimeout(done, 20));
+  const why = panel.querySelector('.cm-why');
   asked[query] = {
     seen: seen(),
     count: panel.querySelector('.cm-found').textContent,
-    none: !panel.querySelector('.cm-none').hidden,
+    why: why.checkVisibility() ? why.textContent : '',
+    clear: clear.checkVisibility(),
+    boxWidth: box.getBoundingClientRect().width,
     fold: fold.hidden ? null : [fold.open, fold.querySelector('summary').textContent],
   };
 }
+// The `x` empties the box.
+box.value = 'author:cy';
+box.dispatchEvent(new Event('input', {bubbles: true}));
+clear.click();
+await new Promise(done => setTimeout(done, 20));
+const afterClear = [box.value, seen(), clear.checkVisibility()];
 // The words of a thread the search hid, pressed in the document.
 box.value = 'author:cy';
 box.dispatchEvent(new Event('input', {bubbles: true}));
 document.querySelector('mark.cm[data-thread="t0000002"]').click();
 await new Promise(done => setTimeout(done, 20));
-return {asked, afterMark: [box.value, seen()]};
+return {asked, afterClear, afterMark: [box.value, seen()]};
 """
 
 
@@ -1787,8 +1797,9 @@ def test_the_search_box_narrows_the_threads_by_the_plan_language(reviewed, tmp_p
 
     _, client = reviewed
     queries = [
-        "author:bo", "by:ann", "three", "more", "state:outdated", "has:suggestion",
-        "not author:ann and not author:bo", "author:nobody", 'title:"', "",
+        "author:bo", "by:ann", "by:an", "three", "more", "state:outdated", "state:out",
+        "has:suggestion", "not author:ann and not author:bo", "author:nobody", "by:",
+        'title:"', "",
     ]
     script = f"const QUERIES = {json.dumps(queries)};\n{_SEARCHED}"
     got = measured_in(chrome(), demo_page(client), tmp_path / "find.html", 1600, script)
@@ -1798,21 +1809,30 @@ def test_the_search_box_narrows_the_threads_by_the_plan_language(reviewed, tmp_p
     assert asked["author:bo"]["seen"] == ["t0000001", "t0000005"], asked
     assert asked["author:bo"]["fold"] == [True, "1 of 1 resolved"], asked
     assert asked["author:bo"]["count"] == "2 of 5 shown", asked
+    assert asked["author:bo"]["clear"], asked
     assert asked["by:ann"]["seen"] == ["t0000002", "t0000004"], asked
     assert asked["by:ann"]["fold"] is None, "a fold with nothing found in it is still drawn"
+    # The fields match loosely: a prefix of a login, a prefix of a state.
+    assert asked["by:an"]["seen"] == ["t0000002", "t0000004"], asked
+    assert asked["state:out"]["seen"] == ["t0000004"], asked
     # A bare word reads the comments and the suggested words.
     assert asked["three"]["seen"] == ["t0000003"], asked
     assert asked["more"]["seen"] == ["t0000003"], asked
     assert asked["state:outdated"]["seen"] == ["t0000004"], asked
     assert asked["has:suggestion"]["seen"] == ["t0000003"], asked
     assert asked["not author:ann and not author:bo"]["seen"] == ["t0000003"], asked
-    # Empty is not broken: nothing found says so, and so does a broken query.
-    assert asked["author:nobody"]["seen"] == [] and asked["author:nobody"]["none"], asked
-    assert asked['title:"']["count"].startswith("That search cannot be read"), asked
-    assert not asked['title:"']["none"], asked
+    assert asked["author:nobody"]["seen"] == [], asked
+    assert asked["author:nobody"]["count"] == "0 of 5 shown", asked
+    # A query being typed says why it cannot be read, under the box, and the
+    # box keeps its width: beside it, the sentence squeezed the box to nothing.
+    for broken in ("by:", 'title:"'):
+        assert asked[broken]["why"].startswith("That search cannot be read"), asked
+        assert asked[broken]["boxWidth"] > 150, asked
     # Cleared, everything is back and the fold the search opened is shut again.
     assert asked[""]["seen"] == every, asked
     assert asked[""]["fold"] == [False, "1 resolved"] and asked[""]["count"] == "", asked
+    assert not asked[""]["clear"], asked
+    assert got["afterClear"] == ["", every, False], got
     # Pressing the words of a thread the search hid clears the search.
     assert got["afterMark"] == ["", every], got
 

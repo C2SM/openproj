@@ -54,14 +54,19 @@ _PANEL_INSIDE = """
       a refresh carries what was typed across the swap. The count is the live
       region and not the page's `#state`, which is where Save says it saved. -#}
   {% if threads %}
-  <p class="hint cm-search">
-    <label for="cm-find" class="sr-only">Search the comments</label>
-    <input type="search" id="cm-find" data-keys="search" placeholder="Search comments"
-      autocomplete="off">
+  <div class="hint cm-search">
+    <span class="cm-findwrap">
+      <label for="cm-find" class="sr-only">Search the comments</label>
+      <input type="search" id="cm-find" data-keys="search" placeholder="Search comments"
+        autocomplete="off">
+      <button type="button" class="cm-unfind" aria-label="Clear the search"
+        title="Clear the search" hidden>×</button>
+    </span>
     <span class="cm-found" role="status"></span>
-  </p>
-  <p class="hint cm-none" hidden>No thread matches <strong></strong>.
-    <button type="button" class="cm-unfind">Clear the search</button></p>
+  </div>
+  {#- Its own line: beside the box, a sentence about a half-typed `by:` took the
+      line's width from the box until there was no box left to type in. -#}
+  <p class="cm-why" role="status" hidden></p>
   {% endif %}
   {% if may_write %}
   <p class="hint cm-how" data-keys="comment">Select words in the document to comment on them
@@ -602,6 +607,27 @@ function threadText(card) {
   ].map(plain).filter(Boolean).join(' ');
 }
 
+// `answers` with every field matched loosely, as `title:` is in the plan's
+// language: `by:mer` finds merganserly and `state:out` the outdated threads
+// (jcanton, 2026-12-10). The plan matches a login whole because `owner:ann`
+// must not answer for joanna across four hundred records; over the handful of
+// people in one record's threads, a prefix is what somebody types.
+function threadAnswers(node, fields, text) {
+  if (node === null) return true;
+  if ('word' in node) return !!bare(node.word, text, '');
+  if ('not' in node) return !threadAnswers(node.not, fields, text);
+  if ('both' in node)
+    return threadAnswers(node.both[0], fields, text) && threadAnswers(node.both[1], fields, text);
+  if ('either' in node)
+    return threadAnswers(node.either[0], fields, text)
+      || threadAnswers(node.either[1], fields, text);
+  // A field a thread has not got answers nothing, as in the plan's language.
+  const held = fields[node.field];
+  if (!held) return false;
+  const needle = sought(node.value);
+  return held.some(value => found(needle, plain(value)));
+}
+
 // Every card asked again: on a keystroke, and after a refresh has drawn the
 // panel anew. A thread somebody is replying to stays in sight whatever the
 // search says, so a reply being typed is never hidden from the person typing.
@@ -619,7 +645,7 @@ function searchReview() {
   const cards = [...REVIEW.querySelectorAll('.cm-thread')];
   let shown = 0;
   for (const card of cards) {
-    const hit = !error && answers(tree, threadFields(card), threadText(card), '');
+    const hit = !error && threadAnswers(tree, threadFields(card), threadText(card));
     card.hidden = !hit && !card.querySelector('.cm-draft');
     if (!card.hidden) shown++;
   }
@@ -636,15 +662,14 @@ function searchReview() {
     if (said && left && !fold.open) { fold.open = true; fold.dataset.bySearch = 'yes'; }
     if (!said && fold.dataset.bySearch) { fold.open = false; delete fold.dataset.bySearch; }
   }
-  // Empty is not broken: a search that cannot be read says why, and one that
-  // matched nothing says so with the way out beside it.
-  const count = REVIEW.querySelector('.cm-found');
-  count.textContent = !said ? ''
-    : error ? `That search cannot be read: ${error}.`
-    : `${shown} of ${cards.length} shown`;
-  const none = REVIEW.querySelector('.cm-none');
-  none.hidden = !said || !!error || shown > 0;
-  none.querySelector('strong').textContent = said;
+  // A search that cannot be read says why, on its own line, and the count
+  // says when one found nothing. The `×` is the way out of either.
+  REVIEW.querySelector('.cm-found').textContent =
+    said && !error ? `${shown} of ${cards.length} shown` : '';
+  const why = REVIEW.querySelector('.cm-why');
+  why.textContent = error ? `That search cannot be read: ${error}.` : '';
+  why.hidden = !error;
+  REVIEW.querySelector('.cm-unfind').hidden = !box.value;
 }
 
 REVIEW.addEventListener('input', event => {
@@ -845,12 +870,21 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* The box takes the line and the count keeps its end of it, as the betting
    table's does; `.hint`'s 12px is for the count, and the box keeps the panel's
    type so what is typed is as large as the comments it searches. */
-.cm-search { display: flex; align-items: baseline; gap: .5rem; margin: 0 0 .6rem; }
-.cm-search input { flex: 1; min-width: 0; box-sizing: border-box; font: inherit;
-                   font-size: .92rem; }
+.cm-search { display: flex; align-items: center; gap: .5rem; margin: 0 0 .6rem; }
+.cm-findwrap { position: relative; display: flex; flex: 1; min-width: 8rem; }
+.cm-findwrap input { flex: 1; min-width: 0; box-sizing: border-box; font: inherit;
+                     font-size: .92rem; padding-right: 1.6rem; }
+/* Chrome's own clear button shows only under the pointer and Firefox has none,
+   so there is one `×` of ours for both. */
+.cm-findwrap input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.cm-unfind { position: absolute; right: .2rem; top: 50%; transform: translateY(-50%);
+             border: 0; background: none; padding: 0 .3rem; cursor: pointer;
+             color: var(--muted); font-size: 1rem; line-height: 1; }
+.cm-unfind:hover { color: var(--fg); }
+.cm-unfind:focus-visible { outline: 2px solid var(--focus); }
 .cm-found { white-space: nowrap; }
 .cm-found:empty { display: none; }
-.cm-none { margin: 0 0 .6rem; }
+.cm-why { margin: -.3rem 0 .6rem; font-size: 12px; color: var(--sev-warn); }
 /* New threads are started from the read view; the editor has no selection to
    start one from, so it does not say how. (0,3,0) over the rule above. */
 article.record.editing .cm-how { display: none; }
