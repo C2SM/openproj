@@ -4929,9 +4929,11 @@ def test_a_save_stays_where_it_was_made(client: TestClient):
         replies=[{"status": 200, "json": {"commit": "0" * 40, "outcome": "committed"}}],
     )
     assert not saving["errors"], saving["errors"]
-    assert [call["method"] for call in saving["calls"]] == ["PATCH"], (
-        f"the save never went out, so this test drove nothing: {saving['calls']}"
-    )
+    # And then the review, which a save of the body moves on: see `readViewBehind`.
+    assert [(call["method"], call["url"].split("/")[2]) for call in saving["calls"]] == [
+        ("PATCH", "record"),
+        ("GET", "comments"),
+    ], f"the save never went out, so this test drove nothing: {saving['calls']}"
     assert saving["value"]["kept"] == {
         "view": "both",
         "reloads": 0,
@@ -9936,7 +9938,9 @@ def test_a_stranded_save_raises_the_alarm_on_a_tab_that_missed_every_frame(clien
         "})()",
         page=True,
         socket=True,
-        replies=[{"status": 200, "json": fresh}],
+        # The review first, which the saved frame asks for at once and which is
+        # not what this test is about: refused, so it changes nothing on the page.
+        replies=[{"status": 404, "json": {}}, {"status": 200, "json": fresh}],
     )
     assert not answer["errors"], answer["errors"]
     got = answer["value"]

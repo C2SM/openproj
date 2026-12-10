@@ -1280,9 +1280,13 @@ let STALE = false;
 // Not `behind`, which it was for one probe: the shell declares a `behind`, every
 // page is one global scope, and the later declaration replaced this one
 // without a word.
-function readViewBehind() {
+//
+// Only when the body moved. A save of fields alone leaves the document the
+// review is drawn on exactly as it was, and asking costs a request on every
+// press of the status hill.
+function readViewBehind(body) {
   STALE = true;
-  if (window.refreshReview) window.refreshReview();
+  if (body && window.refreshReview) window.refreshReview();
 }
 
 // The read view, brought up to the last save before anybody reads it — by a
@@ -3156,7 +3160,7 @@ function answerHere(names, status) {
 // the read view is now behind: see `STALE` in `_VIEWS`. The fields the request
 // SENT and not what the form holds now, for the reason the body is: a field
 // changed while the save was in the air is still unsaved.
-function savedHere(fields) {
+function savedHere(fields, body) {
   for (const [name, value] of Object.entries(fields || {})) {
     ORIGINAL[name] = JSON.stringify(value);
   }
@@ -3172,7 +3176,7 @@ function savedHere(fields) {
     WAIVING = null;
     markRequired(FORM);
   }
-  readViewBehind();
+  readViewBehind(body);
   dirty();
   // The session was left while this was in the air, so the read view is on the
   // screen already and `freshen` ran before there was anything to freshen.
@@ -3222,7 +3226,7 @@ function settle(answer, fields, body) {
   if (SURFACE.text() === ORIGINAL_BODY) forgetDraft();
   else writeDraft();
   box.hidden = true;
-  savedHere(fields);
+  savedHere(fields, body !== null);
   announce('saved');
 }
 
