@@ -7911,7 +7911,12 @@ def test_the_commit_bar_is_the_same_height_as_the_controls_beside_it(
         f"the commit bar is {got['bar']}px against the switcher's "
         f"{got['views']}px, so it is still the tallest thing in the row"
     )
-    assert got["kids"] == [["editbar", got["del"]], ["commitbar dirty", got["del"]]], got["kids"]
+    # Comments ends the row since 2026-12-10 and is one more button of that height.
+    assert got["kids"] == [
+        ["editbar", got["del"]],
+        ["commitbar dirty", got["del"]],
+        ["cm-togglerow", got["del"]],
+    ], got["kids"]
     # And the row is the height of the controls in it, with nothing above them.
     # `.toolrow` centres MARGIN boxes, so the `.4rem` the shell gives `.editbar`
     # made its box the tallest thing on the line and sat its buttons 6px below
