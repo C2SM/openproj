@@ -1048,14 +1048,14 @@ function textareaSurface(area) {
 // `textareaSurface`, because the body's plain box is Ace-only for completion by
 // jcanton's choice ("only ace editor"), and every plain box would otherwise
 // grow a popup too.
-function completingSurface(area) {
-  const surface = textareaSurface(area);
+function completingSurface(field) {
+  const surface = textareaSurface(field);
   // In the window's coordinates, as Ace answers, off the same mirror the gutter
   // measures with: a zero-width marker after the text before the caret, on the
   // caret's own logical line.
   surface.caretBox = () => {
-    const index = area.selectionStart;
-    const at = measuredLines(area, area.value, (rows, lines, topOf) => {
+    const index = surface.caret().from;
+    const at = measuredLines(field, surface.text(), (rows, lines, topOf) => {
       let line = 0;
       let opens = 0;
       while (line < lines.length - 1 && index > opens + lines[line].length) {
@@ -1073,10 +1073,10 @@ function completingSurface(area) {
         height: drawn.height,
       };
     });
-    const box = area.getBoundingClientRect();
-    const top = box.top + (parseFloat(getComputedStyle(area).borderTopWidth) || 0)
-      + at.top - area.scrollTop;
-    return {left: box.left + at.left - area.scrollLeft, top, bottom: top + at.height};
+    const box = field.getBoundingClientRect();
+    const top = box.top + (parseFloat(getComputedStyle(field).borderTopWidth) || 0)
+      + at.top - field.scrollTop;
+    return {left: box.left + at.left - field.scrollLeft, top, bottom: top + at.height};
   };
   // The four keys the list answers, and only while it is open: `claim` says
   // whether it took the key. Taken keys stop here, because the comment form's
@@ -1084,7 +1084,7 @@ function completingSurface(area) {
   // what they had written.
   const named = {Escape: 'esc', Enter: 'return', ArrowUp: 'up', ArrowDown: 'down'};
   surface.keys = claim => {
-    area.addEventListener('keydown', event => {
+    field.addEventListener('keydown', event => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.isComposing) return;
       const key = named[event.key];

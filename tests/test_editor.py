@@ -5269,7 +5269,7 @@ def test_the_room_s_own_save_lands_in_place_and_leaves_nobody():
         "a room's save reloads the page again, and takes the caret and the undo "
         "history of whoever pressed it"
     )
-    assert "savedHere(sent)" in saved.group(0), (
+    assert "savedHere(sent, true)" in saved.group(0), (
         "the fields the press sent are not recorded as committed, so the counter "
         "goes on counting them after the save"
     )
@@ -7031,14 +7031,15 @@ def test_a_reload_of_a_session_comes_back_to_its_view_line_and_caret(
     there = tmp_path / "there.html"
     here.write_text(page)
     there.write_text(page)
-    with _devtools(chrome(), here.as_uri(), tmp_path / "p", DRAWING_WINDOW) as (call, _):
+    ace = "?editor=ace"
+    with _devtools(chrome(), here.as_uri() + ace, tmp_path / "p", DRAWING_WINDOW) as (call, _):
         _until(call, "!!(SURFACE.editor && SURFACE.editor.renderer.lineHeight > 0)")
         put = _evaluated(call, _PUT_SOMEWHERE, patient=True)
         call("Page.reload")
         time.sleep(1)
         restored = f"(() => {{ const at = {_WHERE_NOW}; return at && at.top > 1 && at; }})()"
         back = _until(call, restored)
-        call("Page.navigate", {"url": there.as_uri()})
+        call("Page.navigate", {"url": there.as_uri() + ace})
         time.sleep(1)
         _until(call, "location.pathname.endsWith('there.html')")
         time.sleep(1)
