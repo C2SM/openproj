@@ -1727,6 +1727,94 @@ def test_a_quote_pressed_in_write_and_preview_shows_the_words_on_both_sides(revi
 
 
 
+# Searching the panel. The fixture's five threads: t0000001 by bo on the whole
+# record ("Scope?"), t0000002 by ann on "drum seam", t0000003 by cy suggesting
+# "two or more ranks" ("Also three."), t0000004 by ann and outdated, and
+# t0000005 by bo and resolved ("Ok").
+
+
+def test_the_search_box_is_drawn_over_threads(reviewed):
+    _, client = reviewed
+    panel = panel_of(page_of(signed_in(client)))
+    box = panel.first("input", id="cm-find")
+    assert box.attrs["type"] == "search"
+    assert panel.first("label", cls="sr-only").attrs["for"] == "cm-find"
+    # The count is the live region; the page's `#state` is where Save speaks.
+    assert panel.first(cls="cm-found").attrs["role"] == "status"
+
+
+def test_a_record_with_no_threads_has_no_search_box(door):
+    path, _ = door
+    with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
+        page = page_of(signed_in(client))
+    assert not panel_of(page).all("input", id="cm-find")
+
+
+# Each query typed into the box in turn, and what is left in sight after it.
+_SEARCHED = """
+const panel = document.getElementById('comments');
+if (panel.hidden) document.getElementById('comments-toggle').click();
+const box = document.getElementById('cm-find');
+const fold = panel.querySelector('.cm-resolved-fold');
+const seen = () => [...panel.querySelectorAll('.cm-thread')]
+  .filter(card => !card.hidden && card.offsetParent !== null)
+  .map(card => card.dataset.thread);
+const asked = {};
+for (const query of QUERIES) {
+  box.value = query;
+  box.dispatchEvent(new Event('input', {bubbles: true}));
+  await new Promise(done => setTimeout(done, 20));
+  asked[query] = {
+    seen: seen(),
+    count: panel.querySelector('.cm-found').textContent,
+    none: !panel.querySelector('.cm-none').hidden,
+    fold: fold.hidden ? null : [fold.open, fold.querySelector('summary').textContent],
+  };
+}
+// The words of a thread the search hid, pressed in the document.
+box.value = 'author:cy';
+box.dispatchEvent(new Event('input', {bubbles: true}));
+document.querySelector('mark.cm[data-thread="t0000002"]').click();
+await new Promise(done => setTimeout(done, 20));
+return {asked, afterMark: [box.value, seen()]};
+"""
+
+
+def test_the_search_box_narrows_the_threads_by_the_plan_language(reviewed, tmp_path):
+    from browser import chrome, measured_in
+
+    _, client = reviewed
+    queries = [
+        "author:bo", "by:ann", "three", "more", "state:outdated", "has:suggestion",
+        "not author:ann and not author:bo", "author:nobody", 'title:"', "",
+    ]
+    script = f"const QUERIES = {json.dumps(queries)};\n{_SEARCHED}"
+    got = measured_in(chrome(), demo_page(client), tmp_path / "find.html", 1600, script)
+    asked = got["asked"]
+    every = ["t0000001", "t0000002", "t0000003", "t0000004"]
+    # The resolved thread is found inside its fold, which opens and counts it.
+    assert asked["author:bo"]["seen"] == ["t0000001", "t0000005"], asked
+    assert asked["author:bo"]["fold"] == [True, "1 of 1 resolved"], asked
+    assert asked["author:bo"]["count"] == "2 of 5 shown", asked
+    assert asked["by:ann"]["seen"] == ["t0000002", "t0000004"], asked
+    assert asked["by:ann"]["fold"] is None, "a fold with nothing found in it is still drawn"
+    # A bare word reads the comments and the suggested words.
+    assert asked["three"]["seen"] == ["t0000003"], asked
+    assert asked["more"]["seen"] == ["t0000003"], asked
+    assert asked["state:outdated"]["seen"] == ["t0000004"], asked
+    assert asked["has:suggestion"]["seen"] == ["t0000003"], asked
+    assert asked["not author:ann and not author:bo"]["seen"] == ["t0000003"], asked
+    # Empty is not broken: nothing found says so, and so does a broken query.
+    assert asked["author:nobody"]["seen"] == [] and asked["author:nobody"]["none"], asked
+    assert asked['title:"']["count"].startswith("That search cannot be read"), asked
+    assert not asked['title:"']["none"], asked
+    # Cleared, everything is back and the fold the search opened is shut again.
+    assert asked[""]["seen"] == every, asked
+    assert asked[""]["fold"] == [False, "1 resolved"] and asked[""]["count"] == "", asked
+    # Pressing the words of a thread the search hid clears the search.
+    assert got["afterMark"] == ["", every], got
+
+
 # What the final review found, each one through the door it was found at.
 
 

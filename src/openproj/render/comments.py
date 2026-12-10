@@ -14,6 +14,7 @@ from markupsafe import Markup
 
 from ..comments import Comments, Located, located, open_count, with_suggestion
 from ..model import Record, _read_date
+from .controls import _QUERY_JS
 from .env import _compiled
 from .markdown import _markdown
 from .shell import Links
@@ -47,6 +48,21 @@ _PANEL = """
 
 _PANEL_INSIDE = """
   <h2 id="comments-heading">Comments</h2>
+  {#- The search box speaks the language the plan's boxes speak, over threads
+      rather than records (jcanton, 2026-12-10). Drawn with the rest of the
+      inside, so a record with no threads has no box to search nothing with;
+      a refresh carries what was typed across the swap. The count is the live
+      region and not the page's `#state`, which is where Save says it saved. -#}
+  {% if threads %}
+  <p class="hint cm-search">
+    <label for="cm-find" class="sr-only">Search the comments</label>
+    <input type="search" id="cm-find" data-keys="search" placeholder="Search comments"
+      autocomplete="off">
+    <span class="cm-found" role="status"></span>
+  </p>
+  <p class="hint cm-none" hidden>No thread matches <strong></strong>.
+    <button type="button" class="cm-unfind">Clear the search</button></p>
+  {% endif %}
   {% if may_write %}
   <p class="hint cm-how" data-keys="comment">Select words in the document to comment on them
     or suggest a change.</p>
@@ -205,6 +221,14 @@ COMMENTS_JS = Markup(
     r"""
 <script>
 (() => {
+"""
+    # The query language, inside this function and not beside it: its `const`s
+    # and its `class QueryError` are top-level lexical names, and a second
+    # classic script declaring one of them on a page is a SyntaxError that
+    # takes that whole script with it. Scoped here, the record page holds one
+    # copy and nothing else on it can collide.
+    + _QUERY_JS
+    + r"""
 const REVIEW = document.getElementById('comments');
 if (!REVIEW) return;
 const RECORD = REVIEW.dataset.record;
@@ -266,7 +290,9 @@ async function refreshReview() {
       }));
     const whole = document.getElementById('cm-whole');
     const kept = whole ? whole.value : '';
+    const asking = findBox() ? findBox().value : '';
     const focused = document.activeElement;
+    const searching = focused === findBox();
     REVIEW.innerHTML = answer.panel;
     for (const {form, comment, thread} of drafts) {
       const home = (comment && REVIEW.querySelector(`[data-comment="${comment}"]`))
@@ -276,7 +302,12 @@ async function refreshReview() {
     }
     const again = document.getElementById('cm-whole');
     if (again && kept) again.value = kept;
+    if (findBox()) {
+      findBox().value = asking;
+      if (searching) findBox().focus();
+    }
     if (focused && focused.isConnected && focused.focus) focused.focus();
+    searchReview();
     REVIEW.dataset.open = String(answer.open);
     reading().innerHTML = answer.body;
     TOGGLE.querySelector('.cm-n').textContent = String(answer.open);
@@ -534,6 +565,98 @@ document.addEventListener('keydown', event => {
   }
 });
 
+// --- searching the panel -------------------------------------------------------
+//
+// The plan's query language over this record's threads: `author:ann`, words,
+// `and`, `or`, `not` and brackets, parsed by the same `queryTree` the table
+// and the betting table use. A thread is the unit, because a reply read
+// without the comment it answers is half an argument. `author:ann` shows
+// every thread ann wrote in, whole.
+//
+// The fields are read off the cards the server drew rather than shipped beside
+// them: the card already holds every value, and a second copy is a copy a
+// refresh could leave behind. `by` and `status` are spelled as second names
+// here rather than in `ALIASES`, which is the plan's list and would teach the
+// table's box words that mean nothing to a record.
+const findBox = () => document.getElementById('cm-find');
+
+function threadFields(card) {
+  const authors = [...card.querySelectorAll('.cm-by strong')]
+    .map(name => name.textContent.trim().toLowerCase());
+  const state = [card.dataset.state];
+  const has = [];
+  if ('suggestion' in card.dataset) has.push('suggestion');
+  if ('quote' in card.dataset) has.push('quote');
+  return {author: authors, by: authors, state, status: state, has};
+}
+
+// A bare word reads the comments, the words they are on and the suggested
+// ones, each plained whole and joined on the space `found` stops at. Substring
+// only: the loose tier is for an id or a title somebody half remembers, and
+// over paragraphs of prose it answers nearly anything of four letters.
+function threadText(card) {
+  return [
+    ...[...card.querySelectorAll('.cm-body')].map(body => body.textContent),
+    card.dataset.quote || '',
+    card.dataset.suggestion || '',
+  ].map(plain).filter(Boolean).join(' ');
+}
+
+// Every card asked again: on a keystroke, and after a refresh has drawn the
+// panel anew. A thread somebody is replying to stays in sight whatever the
+// search says, so a reply being typed is never hidden from the person typing.
+function searchReview() {
+  const box = findBox();
+  if (!box) return;
+  const said = box.value.trim();
+  let tree = null, error = '';
+  try {
+    tree = queryTree(said);
+  } catch (problem) {
+    if (!(problem instanceof QueryError)) throw problem;
+    error = problem.message;
+  }
+  const cards = [...REVIEW.querySelectorAll('.cm-thread')];
+  let shown = 0;
+  for (const card of cards) {
+    const hit = !error && answers(tree, threadFields(card), threadText(card), '');
+    card.hidden = !hit && !card.querySelector('.cm-draft');
+    if (!card.hidden) shown++;
+  }
+  // The resolved fold counts what is left in it, opens while a search has
+  // found something there and shuts again when the box is cleared, but only
+  // if it was the search that opened it.
+  const fold = REVIEW.querySelector('.cm-resolved-fold');
+  if (fold) {
+    const folded = [...fold.querySelectorAll('.cm-thread')];
+    const left = folded.filter(card => !card.hidden).length;
+    fold.querySelector('summary').textContent =
+      said ? `${left} of ${folded.length} resolved` : `${folded.length} resolved`;
+    fold.hidden = !!said && !left;
+    if (said && left && !fold.open) { fold.open = true; fold.dataset.bySearch = 'yes'; }
+    if (!said && fold.dataset.bySearch) { fold.open = false; delete fold.dataset.bySearch; }
+  }
+  // Empty is not broken: a search that cannot be read says why, and one that
+  // matched nothing says so with the way out beside it.
+  const count = REVIEW.querySelector('.cm-found');
+  count.textContent = !said ? ''
+    : error ? `That search cannot be read: ${error}.`
+    : `${shown} of ${cards.length} shown`;
+  const none = REVIEW.querySelector('.cm-none');
+  none.hidden = !said || !!error || shown > 0;
+  none.querySelector('strong').textContent = said;
+}
+
+REVIEW.addEventListener('input', event => {
+  if (event.target === findBox()) searchReview();
+});
+
+function unsearch() {
+  if (!findBox() || !findBox().value) return;
+  findBox().value = '';
+  searchReview();
+}
+
 // --- the panel's own controls --------------------------------------------------
 
 function flash(element) {
@@ -546,6 +669,9 @@ ARTICLE.addEventListener('click', async event => {
   if (mark && shownDocument() && shownDocument().contains(mark)) {
     showReview(true);
     const card = document.getElementById('thread-' + mark.dataset.thread);
+    // Pressing the words is asking for that thread, by name: a search that
+    // hid it gives way rather than leave the press with nothing to show.
+    if (card && card.hidden) unsearch();
     if (card) { card.scrollIntoView({block: 'nearest'}); card.focus(); flash(card); }
     return;
   }
@@ -556,6 +682,11 @@ ARTICLE.addEventListener('click', async event => {
   // asks on the button and has to stay in sight to be pressed again.
   if (menu && !(button.classList.contains('cm-delete') && button.dataset.sure !== 'yes')) {
     menu.open = false;
+  }
+  if (button.classList.contains('cm-unfind')) {
+    unsearch();
+    findBox().focus();
+    return;
   }
   const card = button.closest('.cm-thread');
   const thread = card && card.dataset.thread;
@@ -711,6 +842,15 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
 .panes > .comments { background: var(--surface-2); padding: .9rem 1rem; border-radius: 6px; }
 .comments h2 { font-size: 1rem; margin: 0 0 .4rem; }
 .cm-how { margin: 0 0 .6rem; }
+/* The box takes the line and the count keeps its end of it, as the betting
+   table's does; `.hint`'s 12px is for the count, and the box keeps the panel's
+   type so what is typed is as large as the comments it searches. */
+.cm-search { display: flex; align-items: baseline; gap: .5rem; margin: 0 0 .6rem; }
+.cm-search input { flex: 1; min-width: 0; box-sizing: border-box; font: inherit;
+                   font-size: .92rem; }
+.cm-found { white-space: nowrap; }
+.cm-found:empty { display: none; }
+.cm-none { margin: 0 0 .6rem; }
 /* New threads are started from the read view; the editor has no selection to
    start one from, so it does not say how. (0,3,0) over the rule above. */
 article.record.editing .cm-how { display: none; }
