@@ -824,6 +824,18 @@ REVIEW.addEventListener('keydown', event => {
   }
 });
 
+// Every box in the panel completes `@login`, `[title` and `org/repo#` as the
+// editor does. On first focus rather than once at load: the panel's markup is
+// replaced whenever the review is drawn again, and a reply's or an edit's box
+// is made when somebody asks for it.
+REVIEW.addEventListener('focusin', event => {
+  const box = event.target;
+  if (!box.matches || !box.matches('textarea') || box.dataset.completes) return;
+  if (typeof completingSurface !== 'function' || typeof attachBodyCompletion !== 'function') return;
+  box.dataset.completes = '1';
+  attachBodyCompletion(completingSurface(box));
+});
+
 addEventListener('openproj:comments', event => {
   if (event.detail && event.detail.record === RECORD) refreshReview();
 });
