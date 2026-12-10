@@ -7297,6 +7297,86 @@ def test_a_wheel_brings_the_other_pane_all_the_way_with_it(client: TestClient, t
         )
 
 
+# Every item a long link, which wraps to three rows in the editor and draws as
+# `#1457` in the preview. The source side is several times taller than the
+# rendered side here, and that ratio is what the defect needs.
+_LINKED_BODY = "\n".join(
+    f"- G{n}. One rule of the porting guide, said in a few words "
+    f"([#14{n:02d}](https://github.com/C2SM/icon4py/pull/14{n:02d}"
+    f"#discussion_r40{n:02d}{'7' * 24}))."
+    for n in range(80)
+)
+
+# The caret put on line 40 and centred, then the preview scrolled down 4px a step,
+# and where the editor was after each step.
+_FOLLOWED = r"""
+(() => {
+  if (window.__followed === undefined) {
+    window.__followed = null;
+    (async () => {
+      const settle = ms => new Promise(go => setTimeout(go, ms));
+      const pane = document.getElementById('body-preview');
+      const editor = SURFACE.editor;
+      editor.gotoLine(40, 10, false);
+      editor.centerSelection();
+      await settle(400);
+      const tops = [SURFACE.scrolled()];
+      for (let step = 0; step < 12; step++) {
+        pane.scrollTop += 4;
+        await settle(16);
+        tops.push(SURFACE.scrolled());
+      }
+      window.__followed = tops;
+    })();
+  }
+  return window.__followed;
+})()
+"""
+
+
+def test_scrolling_the_preview_past_the_caret_moves_the_editor_one_way(
+    client: TestClient, tmp_path: Path
+):
+    """jcanton, 2026-12-10, with a screen recording: scrolling the preview over a
+    run of long links made the editor flicker. The panes are held level at the
+    caret's line, and that height was read off the editor, the pane the sync was
+    about to move. Where the source is k times taller than the preview, each step
+    corrected the last by a factor of 1 - k, so past k = 1 the editor swung back
+    and forth, and past k = 2 every step swung further than the one before.
+    """
+    page = re.sub(
+        r'(<textarea name="body"[^>]*>).*?(</textarea>)',
+        lambda found: found.group(1) + _LINKED_BODY + found.group(2),
+        client.get(f"/detail/{TASK}?editor=ace").text,
+        count=1,
+        flags=re.DOTALL,
+    )
+    stub = (
+        "<script>sessionStorage.setItem('openproj:resumed', 'both');"
+        "window.fetch = async () => ({ok: true, json: async () => ({html: "
+        + json.dumps(preview_html(_LINKED_BODY)).replace("</", "<\\/")
+        + "})});</script>"
+    )
+    where = tmp_path / "linked.html"
+    where.write_text(page.replace("<head>", "<head>" + stub, 1))
+    with _devtools(chrome(), where.as_uri() + "?editor=ace", tmp_path / "p", DRAWING_WINDOW) as (
+        call,
+        _,
+    ):
+        _until(
+            call,
+            "SURFACE.editor && SURFACE.editor.renderer.lineHeight > 0"
+            " && !!document.querySelector('#body-preview [data-startline=\"60\"]')",
+        )
+        tops = _until(call, _FOLLOWED, seconds=40)
+
+    moves = [round(after - before, 1) for before, after in zip(tops, tops[1:], strict=False)]
+    assert all(move >= -0.5 for move in moves), (
+        f"the preview went down 4px a step and the editor moved {moves}"
+    )
+    assert tops[-1] > tops[0], f"the editor did not follow the preview: {moves}"
+
+
 # Forty paragraphs and then a code block, the last thing in the document, which
 # starts on line 81 and spans thirteen lines.
 _ENDS_IN_CODE = "\n\n".join(f"Paragraph {at + 1} of the document." for at in range(40)) + (
