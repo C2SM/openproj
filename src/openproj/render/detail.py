@@ -838,6 +838,15 @@ let sourceSetTo = null;
 // scrolled outside the split, where there is nothing to hold level.
 let levelled = null;
 
+// Whether the rows the source map is made of have been measured. Ace signals
+// `resize` while it is still laying itself out on load, before it knows its
+// line height, and a map taken then is every line at zero: a line read off it
+// and "put back" by the next `resize` opened a record 320 lines down with the
+// caret on line 1. The same wait `onLaidOut` makes for the reload's return.
+function measured() {
+  return !SURFACE.lineHeight || SURFACE.lineHeight() > 0;
+}
+
 // Where on the screen the two panes are held level: the caret's line, so that
 // the preview shows the line being written, and when the caret is scrolled out
 // of the editor, the edge it left by. Clamped rather than falling back to the
@@ -864,7 +873,7 @@ function follow() {
   const line = lineOfPixel(sourceMap(), SURFACE.scrolled() + at);
   VIEW_PANE.scrollTop = pixelOfLine(previewMap(), line) - at;
   paneSetTo = VIEW_PANE.scrollTop;
-  levelled = {line, at};
+  levelled = measured() ? {line, at} : null;
 }
 
 function syncFromSource() {
@@ -897,7 +906,7 @@ function syncFromPreview() {
   sourceSetTo = want;
   SURFACE.scrollTo(want);
   sourceSetTo = SURFACE.scrolled();
-  levelled = {line, at: level};
+  levelled = measured() ? {line, at: level} : null;
 }
 
 // The editor re-wrapped: the comments panel opened or shut, the join or the
@@ -919,7 +928,7 @@ function relevel() {
   previewPoints = null;
   if (VIEW !== 'both') return;
   fitPreviewTail();
-  if (levelled) {
+  if (levelled && measured()) {
     const want = pixelOfLine(sourceMap(), levelled.line) - levelled.at;
     sourceSetTo = want;
     SURFACE.scrollTo(want);
@@ -1145,12 +1154,42 @@ const RESUMED = 'openproj:resumed';
 // them moves the line somebody was reading.
 const RESUMED_AT = 'openproj:resumed-at';
 
+// And where the caret was, and whether the editor had the keyboard. jcanton,
+// 2026-12-10: "a page reload while the cursor is in the editor (in edit or
+// side-by-side modes) re-scrolls the view and puts the cursor back where it
+// was". A UTF-16 index into the text, the unit every surface counts in, and the
+// text is the same on both sides of the reload: the draft written on the way
+// out, or what is committed when there was nothing unsaved.
+const RESUMED_CARET = 'openproj:resumed-caret';
+
+// Which record a session was left from, written only by `pagehide`. Every other
+// writer hands the session across a reload it starts itself. `pagehide` fires
+// on EVERY way out — a link to another record, a closed tab, Back — and a
+// session left that way must not open the next record in an editor at the line
+// this one was on. So what `pagehide` wrote counts only on a reload of the same
+// path. The shell's reload link is `href=""`, which the browser reports as a
+// navigation and not a reload, which is why the check is not made of the other
+// writers too.
+const RESUMED_FOR = 'openproj:resumed-for';
+const RESUMES = (() => {
+  const left = forThisTab.get(RESUMED_FOR, '');
+  forThisTab.forget(RESUMED_FOR);
+  if (!left) return true;
+  let reloaded = true;
+  try {
+    const [arrival] = performance.getEntriesByType('navigation');
+    if (arrival) reloaded = arrival.type === 'reload';
+  } catch (error) { /* no timeline: the path is the whole of the check */ }
+  return reloaded && left === location.pathname;
+})();
+
 // Read once and forgotten, before the branch rather than inside it: a link wins
 // the argument below, and a one-shot that survives losing it fires on the next
 // page this tab opens instead.
 const RESUMING = (() => {
   const held = forThisTab.get(RESUMED);
   forThisTab.forget(RESUMED);
+  if (!RESUMES) return null;
   // The two session views, and `view` from `freshen`: a page with a draft in
   // it opens a session on load, and one that was left for the read view goes
   // back to it with the draft still in the box. Anything else is a hand-edited
@@ -1163,7 +1202,12 @@ const RESUMING = (() => {
 const RESUMING_AT = (() => {
   const held = Number(forThisTab.get(RESUMED_AT));
   forThisTab.forget(RESUMED_AT);
-  return Number.isFinite(held) && held > 1 ? held : 0;
+  return RESUMES && Number.isFinite(held) && held > 1 ? held : 0;
+})();
+const RESUMING_CARET = (() => {
+  const held = forThisTab.map(RESUMED_CARET);
+  forThisTab.forget(RESUMED_CARET);
+  return RESUMES && Number.isInteger(held.at) && held.at >= 0 ? held : null;
 })();
 
 // Called by the shell's reload link immediately before the reload, and by
@@ -1181,7 +1225,24 @@ function keepView() {
   // scrolls by — so a wrapped line counts as the one line it is rather than as
   // the three rows it draws.
   forThisTab.set(RESUMED_AT, String(Math.round(lineOfPixel(sourceMap(), SURFACE.scrolled()))));
+  forThisTab.set(RESUMED_CARET, JSON.stringify({
+    at: SURFACE.caret().from,
+    focused: SURFACE.el.contains(document.activeElement),
+  }));
 }
+
+// Any reload, and not only the ones this page starts: Cmd-R in the middle of a
+// sentence comes back in the same view, on the same line, with the caret where
+// it was. Not over a one-shot something on this page has already written for
+// this unload: `freshen` writes "land on the read view" and reloads while `VIEW`
+// still names the session it is leaving, and writing the session here would
+// reload straight back into the editor.
+addEventListener('pagehide', () => {
+  if (forThisTab.get(RESUMED, '')) return;
+  if (VIEW !== 'edit' && VIEW !== 'both') return;
+  keepView();
+  forThisTab.set(RESUMED_FOR, location.pathname);
+});
 
 // --- a save that lands where you are -----------------------------------------
 //
@@ -1312,10 +1373,23 @@ if (VIEW_LINKED) {
   // The map is rebuilt for the landing and dropped again afterwards, because a
   // column of zeroes cached before it is the column every later sync would
   // scroll the preview by.
-  if (RESUMING_AT) {
+  //
+  // The caret before the scroll, because putting it back scrolls it into view;
+  // the line somebody was reading wins, and the caret is wherever that leaves
+  // it. Clamped, because the room may hand this tab a shorter text than the one
+  // the index was taken in.
+  if (RESUMING_AT || RESUMING_CARET) {
     SURFACE.onLaidOut(() => {
+      if (RESUMING_CARET) {
+        SURFACE.setCaret(Math.min(RESUMING_CARET.at, SURFACE.text().length));
+        if (RESUMING_CARET.focused) {
+          const into = SURFACE.el.matches('textarea')
+            ? SURFACE.el : SURFACE.el.querySelector('textarea');
+          if (into) into.focus({preventScroll: true});
+        }
+      }
       sourcePoints = null;
-      SURFACE.scrollTo(pixelOfLine(sourceMap(), RESUMING_AT));
+      if (RESUMING_AT) SURFACE.scrollTo(pixelOfLine(sourceMap(), RESUMING_AT));
       sourcePoints = null;
       syncFromSource();
     });

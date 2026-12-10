@@ -6986,6 +6986,74 @@ _LANDED_WHERE_IT_LEFT = r"""
 """
 
 
+_PUT_SOMEWHERE = r"""
+(async () => {
+  document.getElementById('view-both').click();
+  await new Promise(r => setTimeout(r, 400));
+  sourcePoints = null;
+  const text = SURFACE.text();
+  SURFACE.setCaret(text.indexOf('line 250') + 3);
+  SURFACE.el.querySelector('textarea').focus();
+  SURFACE.scrollTo(pixelOfLine(sourceMap(), 200));
+  await new Promise(r => setTimeout(r, 300));
+  return {caret: SURFACE.caret().from, want: text.indexOf('line 250') + 3};
+})()
+"""
+
+_WHERE_NOW = r"""
+(() => {
+  if (!(SURFACE.editor && SURFACE.editor.renderer.lineHeight > 0)) return null;
+  sourcePoints = null;
+  return {
+    view: VIEW,
+    caret: SURFACE.caret().from,
+    top: Math.round(lineOfPixel(sourceMap(), SURFACE.scrolled())),
+    focused: SURFACE.el.contains(document.activeElement),
+  };
+})()
+"""
+
+
+def test_a_reload_of_a_session_comes_back_to_its_view_line_and_caret(
+    client: TestClient, tmp_path: Path
+):
+    """jcanton, 2026-12-10: "a page reload while the cursor is in the editor (in
+    edit or side-by-side modes) re-scrolls the view and puts the cursor back where
+    it was". Only the reload link carried a session across a reload, so Cmd-R
+    came back at line 1 with the caret at the end of the text. `pagehide` now
+    hands the session over too. Because `pagehide` also fires on every way OUT
+    of the page, opening another page afterwards must not inherit it: the second
+    half of this test is that."""
+    page = _with_a_long_body(client.get(f"/detail/{TASK}?editor=ace").text)
+    here = tmp_path / "here.html"
+    there = tmp_path / "there.html"
+    here.write_text(page)
+    there.write_text(page)
+    with _devtools(chrome(), here.as_uri(), tmp_path / "p", DRAWING_WINDOW) as (call, _):
+        _until(call, "!!(SURFACE.editor && SURFACE.editor.renderer.lineHeight > 0)")
+        put = _evaluated(call, _PUT_SOMEWHERE, patient=True)
+        call("Page.reload")
+        time.sleep(1)
+        restored = f"(() => {{ const at = {_WHERE_NOW}; return at && at.top > 1 && at; }})()"
+        back = _until(call, restored)
+        call("Page.navigate", {"url": there.as_uri()})
+        time.sleep(1)
+        _until(call, "location.pathname.endsWith('there.html')")
+        time.sleep(1)
+        elsewhere = _until(call, _WHERE_NOW)
+
+    assert put["caret"] == put["want"], f"the caret was never put where the test meant: {put}"
+    assert back["view"] == "both", f"the reload came back in {back['view']!r}"
+    assert abs(back["top"] - 200) <= 1, f"the reload came back at line {back['top']}, not 200"
+    assert back["caret"] == put["want"], (
+        f"the caret came back at {back['caret']}, not where it was ({put['want']})"
+    )
+    assert back["focused"], "the editor had the keyboard before the reload and not after"
+    assert elsewhere["top"] <= 1 and elsewhere["caret"] != put["want"], (
+        f"another page opened afterwards inherited the session it was left from: {elsewhere}"
+    )
+
+
 def test_a_reload_comes_back_to_the_line_it_left_from(client: TestClient, tmp_path: Path):
     """jcanton, 2026-09-18: *"for some reason clicking save on editing a record
     resets the scroll to the top line of the editor box (while I'd prefer if it
