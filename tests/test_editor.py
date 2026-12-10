@@ -705,15 +705,17 @@ def test_the_parent_control_still_holds_the_id(client: TestClient):
     assert control.group(1).startswith(("proj-", "pitch-", "task-")) or control.group(1) == ""
 
 
-def test_the_kind_is_read_before_the_name_on_every_page_that_has_one(client: TestClient):
-    """What a thing *is* is the first question a page answers.
+def test_the_kind_leads_the_line_under_the_name_on_every_page_that_has_one(client: TestClient):
+    """What a thing *is* is said once, first on the line that describes it.
 
     The kind was the middle item of a line under the title, between an id and a
-    status; it is now the eyebrow above the heading. It is the one fact on this
-    page that never changes, which is what makes it the one that belongs there.
+    status, then an eyebrow above the heading on a line of its own, and since
+    2026-12-10 the first item on the meta line. jcanton asked for the vertical
+    space above the editor back. The way back left its own line the
+    same day and leads the row of controls.
 
-    Three headers have to agree, and this is what "agree" means: back link,
-    eyebrow, heading, meta line, in that order.
+    So "agree" means: the way back, the heading, the meta line, in that order,
+    with the kind inside the meta line and before the id.
 
     **Parsed, not searched.** This asked `page.index("<h1>")` until 2026-08-24,
     which is a claim about a string and not about the document: a stylesheet
@@ -734,17 +736,30 @@ def test_the_kind_is_read_before_the_name_on_every_page_that_has_one(client: Tes
                     continue
                 if name == "heading" and element.tag == "h1":
                     found[name] = at
-                elif name != "heading" and name in classes and element.tag in ("p", "div"):
+                elif name != "heading" and name in classes:
                     found[name] = at
         missing = [name for name in wanted if name not in found]
         assert not missing, f"the page has no {missing}"
         return [found[name] for name in wanted]
 
     detail = client.get(f"/detail/{TASK}").text
-    back, kind, heading, meta = order(detail, "back", "eyebrow", "heading", "meta")
-    assert back < kind < heading < meta, (
-        "the header does not read back link, kind, name, id — it reads "
-        f"{sorted(zip((back, kind, heading, meta), ('back', 'kind', 'name', 'id'), strict=True))}"
+    back, heading, meta, kind = order(detail, "origin", "heading", "meta", "kindslot")
+    assert back < heading < meta < kind, (
+        "the header does not read way back, name, then the kind on the meta line: "
+        f"{sorted(zip((back, heading, meta, kind), ('back', 'name', 'meta', 'kind'), strict=True))}"
+    )
+    line = re.search(r'<p class="meta">(.*?)</p>', detail, re.S)
+    assert line and line.group(1).lstrip().startswith('<span class="kindslot">'), (
+        "the kind is not the first thing on the meta line"
+    )
+    assert line.group(1).index("kindslot") < line.group(1).index(TASK)
+    assert not [e for e in elements(detail) if "back" in e.attrs.get("class", "").split()], (
+        "the way back is a line of its own again, for somebody who has a row of controls"
+    )
+    # Comments ends the same row, between the controls and the form.
+    row = detail.index('<div class="toolrow">')
+    assert row < detail.index('id="comments-toggle"') < detail.index('<form id="edit"'), (
+        "the comments switch is not in the row of controls"
     )
     said = [e for e in elements(detail) if "kind-" in e.attrs.get("class", "")]
     assert len(said) == 1, f"the kind is said {len(said)} times, not once"
@@ -767,20 +782,20 @@ def test_the_kind_is_read_before_the_name_on_every_page_that_has_one(client: Tes
     # The create form is the same document in another mode, so the picker that
     # decides the kind sits where the kind chip sits.
     new = client.get("/new").text
-    back, picker, heading = order(new, "back", "eyebrow", "heading")
-    assert back < picker < heading, "the kind picker is not where the kind chip is"
+    back, heading, meta, picker = order(new, "origin", "heading", "meta", "kindslot")
+    assert back < heading < meta < picker, "the kind picker is not where the kind chip is"
     assert any("kindpick" in e.attrs.get("class", "") for e in elements(new)), (
-        "the eyebrow on the create form is not the picker that decides the kind"
+        "the kind slot on the create form is not the picker that decides the kind"
     )
 
-    # The cycle page has no eyebrow on purpose: its heading is "Cycle 37", so the
+    # The cycle page has no kind on purpose: its heading is "Cycle 37", so the
     # kind is already the first word of the name and a chip above it would be the
     # restatement the id column's kind chip was. What it does share is the shape.
     cycle = client.get("/cycle/37").text
     assert '<p class="back"><a href="/cycles">' in cycle
     back, heading, meta = order(cycle, "back", "heading", "meta")
     assert back < heading < meta, "the cycle page does not share the header's shape"
-    assert not [e for e in elements(cycle) if "eyebrow" in e.attrs.get("class", "")]
+    assert not [e for e in elements(cycle) if "kindslot" in e.attrs.get("class", "")]
 
 
 def test_a_betting_cell_saves_only_what_somebody_typed(client: TestClient):
@@ -5480,8 +5495,11 @@ const box = sel => {
 // width, so they stay left aligned like the nav and don't move anymore at all" —
 // is about the row, and `editbar-first` below is what still says the controls
 // themselves begin where the nav begins.
-const HEADER = ['.back', '.toolrow', '#commitbar', '.eyebrow',
-                'article.record h1', 'article.record .meta'];
+//
+// `.back` and `.eyebrow` left the list on 2026-12-10 with the rows they were:
+// the way back leads `.toolrow` and the kind leads `.meta`, so both ride boxes
+// that are still here.
+const HEADER = ['.toolrow', '#commitbar', 'article.record h1', 'article.record .meta'];
 // And the CONTROLS inside one of those six, because a box that holds while its
 // contents slide is what the six alone cannot see. `.editbar` is the page's
 // width in every view and was so before this list existed; the three segments

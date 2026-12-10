@@ -8282,7 +8282,7 @@ const row = [...document.querySelectorAll(
 return {
   row: row.map(el => ({name: el.getAttribute('aria-label') || el.textContent.trim(),
                        ...box(el)})),
-  back: box(document.querySelector('.back a.origin')),
+  back: box(document.querySelector('a.origin')),
 };
 """
     got = measured_on_a_phone(
@@ -8302,6 +8302,40 @@ return {
         f"Delete starts {delete['left'] - views[-1]['right']}px after the view it sits beside"
     )
     assert got["back"]["h"] >= 24, f"the way back is a {got['back']['h']}px target"
+
+
+def test_a_phone_spends_no_row_on_what_it_cannot_use(record_pages: dict[str, str], tmp_path: Path):
+    """jcanton, 2026-12-10, of the space above the document on a phone: no
+    comments column opens there, so the switch for one is gone. And the commit
+    bar's reserved box wrapped under the controls into a second row of blank
+    page, held for a session that on a phone opens full page with its own bar.
+
+    So the row of controls is one line of controls, and the heading follows it.
+    `visibility: hidden` still lays a box out, so "not shown" here is "has no
+    box", which is what the reservation had and must not have on a phone.
+    """
+    from browser import chrome, measured_on_a_phone
+
+    script = """
+const at = sel => { const el = document.querySelector(sel);
+  if (!el) return null;
+  const b = el.getBoundingClientRect();
+  return {top: Math.round(b.top), bottom: Math.round(b.bottom),
+          laid: el.getClientRects().length > 0}; };
+return {row: at('.toolrow'), bar: at('#commitbar'), toggle: at('#comments-toggle'),
+        heading: at('article.record h1')};
+"""
+    got = measured_on_a_phone(
+        chrome(), {"pitch": record_pages["pitch"]}, tmp_path / "rows", script
+    )["pitch"]
+    assert got["toggle"] is not None, "the page has no comments switch to hide"
+    assert not got["toggle"]["laid"], "a phone draws a switch for a column it cannot open"
+    assert not got["bar"]["laid"], "a phone holds a row of blank page for the commit bar"
+    row = got["row"]
+    assert row["bottom"] - row["top"] <= 48, f"the row of controls is two rows on a phone: {row}"
+    assert got["heading"]["top"] - row["bottom"] < 24, (
+        f"a band of page between the controls and the heading: {row} then {got['heading']}"
+    )
 
 
 # The graph once ELK has answered and the shell has measured the room: the

@@ -1140,7 +1140,18 @@ _RECORD_ON_A_PHONE = (
   /* The way back is a line of text on its own, and on a phone a line of 13px
      text is a 15px target. Padded rather than enlarged: the box grows and the
      words stay the size of the breadcrumb they are. */
-  .back a.origin { display: inline-block; padding: .4rem 0; }
+  .back a.origin, article.record .editbar a.origin {
+    display: inline-block; padding: .4rem 0;
+  }
+  /* No comments column opens on a phone, so no switch for one (jcanton,
+     2026-12-10). */
+  .cm-togglerow { display: none; }
+  /* The commit bar's reserved box is a whole second row on a phone: it wraps
+     under the controls and holds a band of blank page there for a session
+     that, on a phone, opens full page and draws its own bar. (0,4,1) with the
+     `.toolrow`, over the reservation's (0,3,1): this block is inlined BEFORE
+     that rule, so it has to win on weight. */
+  article.record .toolrow > .editbar + .commitbar[hidden] { display: none; }
   /* What a phone does not offer, by jcanton's call on 2026-10-08: the slide
      editor is three panes that want a desk, and side by side is two slivers
      (`WRITE_PHONE` turns it into Write if it is asked for anyway). */
@@ -1503,12 +1514,17 @@ article.record h1 { font-size: 1.5rem; margin: .2rem 0; }
 .meta { color: var(--muted); margin-top: 0; display: flex; flex-wrap: wrap;
         gap: .4rem; align-items: baseline; }
 .meta code { font-family: var(--font-mono); font-size: 12px; }
-/* The line above the title. It carries the one fact that has to be read before
-   the name — on the detail page the kind, on the create form the picker that
-   decides it — and it is tucked tight against the heading so the two read as one
-   header rather than as a paragraph with a heading under it. */
-.eyebrow { margin: 0 0 .15rem; color: var(--muted); }
+/* The kind (the chip, or on the create form the picker that decides it)
+   leads the meta line. It was a line of its own above the title until
+   2026-12-10. */
+.kindslot { color: var(--muted); }
 .back { margin: 0 0 .5rem; font-size: 12px; }
+/* The way back leads the row of controls for anybody who has one, at the size
+   it had on its own line, and a clear gap before the first control so the two
+   do not read as one group. */
+article.record .editbar a.origin { font-size: 12px; margin-right: .6rem; }
+/* Comments at the row's far end, wherever the commit bar beside it ends. */
+.toolrow > .cm-togglerow { margin: 0 0 0 auto; }
 /* The empty band between the switcher's row and the commit bar — jcanton,
    2026-08-24: "there is also an empty vertical space between the editor
    switching views buttons and the ... save/cancel bar, please remove that".

@@ -7796,7 +7796,7 @@ def test_the_kind_control_actually_changes_the_kind_in_a_real_browser(
             # address moved at all — not a string this test could know in advance.
             (
                 """location.pathname.startsWith('/detail/task-')
-                  + ' ' + document.querySelector('.eyebrow .chip').textContent.trim()""",
+                  + ' ' + document.querySelector('.kindslot .chip').textContent.trim()""",
                 0,
             ),
         ],

@@ -1482,8 +1482,16 @@ _DETAIL = """
 
       What is rendered is the destination for a page opened cold — a bookmark, a
       link in chat, a fresh tab — and the shell's script rewrites it when the tab
-      it is in remembers a view. `class="origin"` is that script's hook. -#}
-  <p class="back"><a class="origin" href="{{ links.records }}">← all records</a></p>
+      it is in remembers a view. `class="origin"` is that script's hook.
+
+      It leads the row of controls for anybody who has that row. jcanton,
+      2026-12-10, asked for the vertical space above the editor back: six rows
+      stood between the nav and the document, and this link was one of them on
+      its own. A reader the server would refuse has no row of controls to join,
+      so for them it keeps its line. -#}
+  {%- set back_link %}<a class="origin" href="{{ links.records }}">← all records</a>{% endset %}
+  {%- set in_toolrow = editable and may_write %}
+  {% if not in_toolrow %}<p class="back">{{ back_link }}</p>{% endif %}
   {#- An edit kept in this browser while the network was away, sent later and
       refused because somebody changed the same places first: what clashed, and
       a side for each (design/offline.md). First on the page because it is the
@@ -1567,7 +1575,7 @@ _DETAIL = """
       The wrapper is only drawn for somebody who may write, because the bar is
       the only other thing in it and a reader's is `display: none` throughout. -#}
   <div class="toolrow">
-  <p class="editbar">{% if not creating %}{{ slidebar }}{% endif %}{{ viewbar }}{%
+  <p class="editbar">{{ back_link }}{% if not creating %}{{ slidebar }}{% endif %}{{ viewbar }}{%
     if not creating %}
     <button type="button" class="delete">Delete</button>{% endif %}</p>
   {% endif %}
@@ -1627,6 +1635,9 @@ _DETAIL = """
     <span id="state" role="status"></span>
     {% endif %}
   </div>
+  {#- Comments at the far end of the same row, for the same reason the way
+      back is at the near end: it was a row of its own for one button. -#}
+  {% if may_write and e.comments %}<p class="cm-togglerow">{{ e.comments_toggle }}</p>{% endif %}
   {% if may_write %}</div>{% endif %}
   {% if may_write and not creating %}
   {#- The question, under the button that asks it. Hidden until then: a page that
@@ -1700,20 +1711,23 @@ _DETAIL = """
       title "should always be below" the view buttons, in every view. It used to
       sit above them as a heading while the box the form held sat below them, so
       starting an edit moved the record's name down the page; the two are one
-      slot now and the slot does not travel. What a thing *is* is still read
-      first within the header: kind, then name, then the meta line. -#}
+      slot now and the slot does not travel.
+
+      The kind leads the meta line under the name since 2026-12-10, and it was
+      a line of its own above it: one chip on a row the height of a button. It
+      is still the first thing on the line that says what this record is. -#}
   {%- if creating %}
   {#- The kind sits where the stored record's kind chip sits: the two are the
       same document in two modes, and this is the control that decides which
       kind the reader will be looking at afterwards. Options come off `KINDS`,
       never written out — a rung added to the ladder is on this menu the day it
       lands. -#}
-  <p class="eyebrow"><label class="kindpick">kind
+  {%- set kind_slot %}<span class="kindslot"><label class="kindpick">kind
       <select id="kind">
         {% for k in kinds %}<option value="{{ k }}"
           {% if k == creating %}selected{% endif %}>{{ k|human }}</option>{% endfor %}
       </select>
-    </label></p>
+    </label></span>{% endset %}
   {%- else %}
   {#- **The chip IS the control** — jcanton, 2026-08-26: "instead of a hyperlink
       it would be better to make the kind chip clickable when in edit or
@@ -1734,7 +1748,7 @@ _DETAIL = """
       Rendered as a `<button>` whenever there is a server, and dressed back down
       to a chip by the stylesheet until the record is being edited: a control that
       APPEARS when you start editing would move the heading under the pointer. -#}
-  <p class="eyebrow">{% if editable %}<button type="button"
+  {%- set kind_slot %}<span class="kindslot">{% if editable %}<button type="button"
     class="chip kind-{{ e.kind }} kindchip">{{ e.kind|human }}</button><label
     class="becomeswrap" hidden><span class="sr-only">Change this record's kind</span
     ><select class="becomes">
@@ -1765,7 +1779,7 @@ _DETAIL = """
         printed into `<p class="eyebrow">` above the kind chip of every record
         nobody can edit: the whole static export, and every reader without a
         commit bit. -#}<span class="chip kind-{{ e.kind }}">{{ e.kind|human }}</span>{%
-    endif %}</p>
+    endif %}</span>{% endset %}
   {%- if editable %}
   {#- Asked before it is done, and it says the expensive part out loud: the id
       carries the kind, so this mints a new record and retires this one. Every
@@ -1812,16 +1826,17 @@ _DETAIL = """
   {% if creating %}
   <input name="title" data-type="text" value="" aria-label="Title"
          class="field title-field" placeholder="Title">
-  <p class="meta">the id and the file are the server's to choose</p>
+  <p class="meta">{{ kind_slot }}<span>· the id and the file are the server's to choose</span></p>
   {% else %}
-  <p class="meta"><code>{{ e.id }}</code>
+  <p class="meta">{{ kind_slot }}<code>{{ e.id }}</code>
      {% if e.parent %}· in {{ e.parent_link }}{% endif %}
      {#- One span, because `.meta` is a flex row with a gap: as loose items the
          commas between the titles were items too, each a gap away from the
          title it follows. -#}
      {% if e.contains %}<span>· contains {{ e.contains }}</span>{% endif %}</p>
   {% endif %}
-  {% if e.comments %}<p class="cm-togglerow">{{ e.comments_toggle }}</p>{% endif %}
+  {% if e.comments and not in_toolrow %}<p class="cm-togglerow">{{ e.comments_toggle
+    }}</p>{% endif %}
   <div class="panes">
     <aside class="facts">
       {#- The id only where there is one of these on the page. This template is
