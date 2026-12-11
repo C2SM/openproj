@@ -87,6 +87,7 @@ from .markdown import (
 from .markdown import (
     _inlined_assets as inlined_assets,
 )
+from .news import news_between
 from .pop import _POP_STYLE, _pop_js
 from .preview import card_preview
 from .records import render_records
@@ -235,6 +236,7 @@ __all__ = [
     "_payload",
     "_pop_js",
     "_row",
+    "news_between",
     "_scheme_css",
     "_shaping_hints",
     "_static_dir",
