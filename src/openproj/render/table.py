@@ -1399,7 +1399,7 @@ function draw() {
   syncExpanders();
   // News heard while a cell was open waits for this: a cell closes by redrawing.
   // A failure there is the banner, as it would have been had the shell run it.
-  if (newsWaiting && !cellOpen()) {
+  if (newsWaiting && !editing()) {
     const late = () => showMoved({commit: heardHead || ''});
     redrawFromNews().then(ok => { if (!ok) late(); }, late);
   }
@@ -3471,8 +3471,7 @@ function armLandingPoll() {
     // Never over somebody's typing: the redraw a refresh ends in replaces the
     // whole tbody, and an open editor holds a value that exists nowhere else
     // yet. The poll waits its ten seconds again rather than costing a key.
-    if (WRITING || CREATING || tbody.querySelector('td input, td select')
-        || !document.getElementById('askfor').hidden) { armLandingPoll(); return; }
+    if (editing()) { armLandingPoll(); return; }
     // Guarded, because the fetch rejects in exactly the conditions this poll
     // exists for — a laptop waking onto the tick, a moment offline, a server
     // mid-restart — and the handle is already null by here, so an escaped
@@ -3556,7 +3555,7 @@ addEventListener('openproj:sent', async event => {
   const {id, answer} = event.detail;
   if (!DATA.rows[id]) return;
   markSaved(answer, id);
-  if (WRITING || CREATING || tbody.querySelector('td input, td select')) return;
+  if (editing()) return;
   // The mark first, from what is already here: the row's value is the one sent,
   // so nothing about it waits on the re-read below.
   draw();
@@ -3906,14 +3905,26 @@ document.getElementById('blockers').addEventListener('click', event => {
 // whole tbody and the editor holds a value that exists nowhere else yet. The news is answered
 // `true` now and kept, and `draw` — which is what closing a cell ends in — runs it.
 let newsWaiting = false;
-function cellOpen() { return !!tbody.querySelector('td input, td select'); }
+// The one question every redraw that nobody asked for puts first: is somebody in the middle of
+// something a replaced tbody would eat — a save in flight, a row being created, an open cell
+// editor, the ask-for form. It was written out at each of three sites, and the news redraw's
+// copy held on the cell alone.
+function editing() {
+  return WRITING || CREATING || !!tbody.querySelector('td input, td select')
+    || !document.getElementById('askfor').hidden;
+}
 async function redrawFromNews() {
-  if (cellOpen()) { newsWaiting = true; return true; }
+  if (editing()) { newsWaiting = true; return true; }
   newsWaiting = false;
   if (!await refreshRows()) return false;
   draw();
   return true;
 }
+// A save ends the hold without a draw of its own where nothing changed on screen, so it is
+// asked again then too.
+addEventListener('openproj:wrote', () => setTimeout(() => {
+  if (newsWaiting && !editing()) draw();
+}, 0));
 if (typeof live === 'function')
   live({ids: () => Object.keys(DATA.rows), quiet: '*', refresh: redrawFromNews});
 // Column widths, dragged and remembered. The defaults are whatever the browser

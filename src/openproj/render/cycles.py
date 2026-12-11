@@ -687,6 +687,10 @@ let WROTE = 0;
 // `betRefresh` after a clash, and a script stopped anywhere between the two would
 // otherwise turn that call into a ReferenceError on a `let` not yet reached.
 let betSwapping = false;
+// News that arrived while a Save was going out or a refresh was in the air. Answered `true` to
+// the shell and run when the busy thing finishes: `false` is the banner, and a colleague's row
+// moving during your own save is exactly the news this page draws quietly.
+let betWaiting = false;
 const BET_POLL_MS = 30000;
 const BET_CURRENT = 'The betting table is up to date with the plan';
 
@@ -804,6 +808,7 @@ async function flush(quiet) {
     }
   } finally {
     FLUSHING = false;
+    if (betWaiting) betRefresh();
   }
   mark();
   if (problems.length) {
@@ -1430,11 +1435,12 @@ function betHeld(row) {
   return PENDING.has(row.dataset.id) || row.contains(document.activeElement);
 }
 
-// True when the rows were brought up to date, false when they could not be, so
-// the poll asks again rather than believing it is current.
+// True when the rows were brought up to date or will be as soon as what is in the way is done,
+// false when they could not be, which is the shell's banner.
 async function betRefresh() {
-  if (betSwapping || FLUSHING) return false;
+  if (betSwapping || FLUSHING) { betWaiting = true; return true; }
   betSwapping = true;
+  betWaiting = false;
   const wrote = WROTE;
   try {
     const answer = await fetch(location.pathname + location.search,
@@ -1442,7 +1448,10 @@ async function betRefresh() {
     if (!answer.ok) return false;
     const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
     const rows = fresh.querySelector('#bets tbody');
-    if (!rows || FLUSHING || WROTE !== wrote) return false;
+    if (!rows) return false;
+    // A page fetched before a commit landed would put back what that commit replaced: ask once
+    // more, from the finally below, rather than give up and banner.
+    if (FLUSHING || WROTE !== wrote) { betWaiting = true; return true; }
     const base = (fresh.getElementById('base') || {}).value || BASE.value;
     // Everything below runs without yielding, so what is held is decided in the
     // same instant the rows are replaced.
@@ -1488,6 +1497,7 @@ async function betRefresh() {
     return false;
   } finally {
     betSwapping = false;
+    if (betWaiting && !FLUSHING) betRefresh();
   }
 }
 
@@ -1502,6 +1512,8 @@ if (typeof live === 'function') live({
   ids: () => ['cycle-' + NUMBER].concat(betRows().map(row => row.dataset.id)),
   judge: news => {
     // Everything changed, so the cycle's own setup did too.
+    // An avatar or a drawing is not about a record on this page.
+    if (news.about) return 'none';
     if (news.unknown || !news.moved) return 'loud';
     if ((news.changed || []).includes('cycle-' + NUMBER)) return 'loud';
     const shown = new Set(betRows().map(row => row.dataset.id));

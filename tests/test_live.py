@@ -643,7 +643,6 @@ def pages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
         }
 
 
-TABLE_ANSWER = {"json": {"rows": {}, "problems": []}}
 # Counts what a page asks for from here on, which `calls` only says once it is over.
 ASKED = (
     "const asked = []; const was = fetch;"
@@ -651,44 +650,88 @@ ASKED = (
 )
 
 
+def payload_of(page: str) -> dict:
+    found = re.search(r'<script[^>]*id="payload"[^>]*>(.*?)</script>', page, re.S)
+    assert found, "the table page carries no payload"
+    return json.loads(found.group(1))
+
+
+def renamed_rows(page: str) -> tuple[str, dict]:
+    """The page's own rows, with the first one retitled: an answer that is a real
+    change and not an empty plan, so a redraw that did not happen is visible."""
+    rows = payload_of(page)["rows"]
+    first = sorted(rows)[0]
+    rows[first] = {**rows[first], "title": "Retitled by somebody else"}
+    return first, rows
+
+
 def test_the_table_redraws_somebody_elses_save_without_a_banner(pages: dict[str, str]):
+    record, rows = renamed_rows(pages["table"])
     got = live(
         pages["table"],
-        "const record = Object.keys(DATA.rows)[0];"
-        f"{ASKED} frame({{commit: {json.dumps(B)}, changed: [record],"
-        " moved: {[record]: ['status']}, came: [], went: []});"
+        f"{ASKED} frame({{commit: {json.dumps(B)}, changed: [{json.dumps(record)}],"
+        f" moved: {{{json.dumps(record)}: ['title']}}, came: [], went: []}});"
         "await settle();"
-        "return {banner: !moved.hidden, asked};",
-        replies=[TABLE_ANSWER],
+        f"return {{banner: !moved.hidden, asked, title: DATA.rows[{json.dumps(record)}].title}};",
+        replies=[{"json": {"rows": rows, "problems": []}}],
     )
-    assert got["value"] == {"banner": False, "asked": ["/api/table.json"]}
+    assert got["value"] == {
+        "banner": False,
+        "asked": ["/api/table.json"],
+        "title": "Retitled by somebody else",
+    }
 
 
-def test_the_table_waits_for_an_open_cell_and_then_redraws(pages: dict[str, str]):
+@pytest.mark.parametrize(
+    "hold",
+    [
+        "tbody.querySelector = s => (/td input/.test(s) ? {} : find(s));",
+        "CREATING = true;",
+        "WRITING = true;",
+    ],
+    ids=["a cell is open", "a row is being created", "a save is in flight"],
+)
+def test_the_table_waits_for_what_somebody_is_doing_and_then_redraws(
+    pages: dict[str, str], hold: str
+):
+    record, rows = renamed_rows(pages["table"])
+    release = (
+        "tbody.querySelector = find; CREATING = false; WRITING = false;"
+        " draw(); await settle();"
+    )
     got = live(
         pages["table"],
-        "const record = Object.keys(DATA.rows)[0];"
-        f"{ASKED}"
-        "let open = true;"
-        "const find = tbody.querySelector.bind(tbody);"
-        "tbody.querySelector = s => (open && /td input/.test(s)) ? {} : find(s);"
-        f"frame({{commit: {json.dumps(B)}, changed: [record],"
-        " moved: {[record]: ['status']}, came: [], went: []});"
+        f"{ASKED} const find = tbody.querySelector.bind(tbody); {hold}"
+        f"frame({{commit: {json.dumps(B)}, changed: [{json.dumps(record)}],"
+        f" moved: {{{json.dumps(record)}: ['title']}}, came: [], went: []}});"
         "await settle();"
         "const during = asked.slice();"
-        "open = false; draw(); await settle();"
-        "return {during, after: asked, banner: !moved.hidden};",
-        replies=[TABLE_ANSWER],
+        f"{release}"
+        f"return {{during, after: asked, banner: !moved.hidden,"
+        f" title: DATA.rows[{json.dumps(record)}].title}};",
+        replies=[{"json": {"rows": rows, "problems": []}}],
     )
-    assert got["value"] == {"during": [], "after": ["/api/table.json"], "banner": False}
+    assert got["value"] == {
+        "during": [],
+        "after": ["/api/table.json"],
+        "banner": False,
+        "title": "Retitled by somebody else",
+    }
 
 
-def bets_of(page: str) -> str:
+def bets_of(page: str, new_row: bool = False) -> str:
     """Just the betting table, as a fresh page would carry it: the driver's parser
-    recurses on a whole cycle page deeper than node's stack allows."""
+    recurses on a whole cycle page deeper than node's stack allows. With `new_row`,
+    one more row than the page has, so a redraw that happened is visible."""
     table = re.search(r'<table[^>]*id="bets".*?</table>', page, re.S)
     assert table, "the cycle page has no betting table"
-    return f'<input id="base" value="{"f" * 40}">{table.group(0)}'
+    html = table.group(0)
+    if new_row:
+        row = re.search(r'<tr[^>]*data-id="([^"]+)".*?</tr>', html, re.S)
+        assert row, "the betting table has no row to copy"
+        copy = row.group(0).replace(row.group(1), "task-zzzzzz")
+        html = html.replace(row.group(0), row.group(0) + copy)
+    return f'<input id="base" value="{"f" * 40}">{html}'
 
 
 def test_the_betting_table_redraws_without_a_banner(pages: dict[str, str]):
@@ -698,12 +741,34 @@ def test_the_betting_table_redraws_without_a_banner(pages: dict[str, str]):
         f"{ASKED} frame({{commit: {json.dumps(B)}, changed: [record],"
         " moved: {[record]: ['status']}, came: [], went: []});"
         "await settle();"
-        "return {banner: !moved.hidden, asked, rows: betRows().length};",
-        replies=[{"text": bets_of(pages["cycle"])}],
+        "return {banner: !moved.hidden, asked, ids: betRows().map(row => row.dataset.id)};",
+        replies=[{"text": bets_of(pages["cycle"], new_row=True)}],
         here="/cycle/37",
     )
     assert got["value"]["banner"] is False
     assert got["value"]["asked"] == ["/cycle/37"]
+    assert "task-zzzzzz" in got["value"]["ids"], "the table was fetched and not redrawn"
+
+
+def test_the_betting_table_holds_news_during_a_save_and_redraws_after(pages: dict[str, str]):
+    got = live(
+        pages["cycle"],
+        "const record = betRows()[0].dataset.id;"
+        f"{ASKED} GOAL_DIRTY = true; FLUSHING = true; betWaiting = false;"
+        f"frame({{commit: {json.dumps(B)}, changed: [record],"
+        " moved: {[record]: ['status']}, came: [], went: []});"
+        "await settle();"
+        "const during = {asked: asked.slice(), banner: !moved.hidden, waiting: betWaiting};"
+        "FLUSHING = false; GOAL_DIRTY = false; ROSTER_DIRTY = false;"
+        "await betRefresh(); await settle();"
+        "return {during, asked, banner: !moved.hidden,"
+        " ids: betRows().map(row => row.dataset.id)};",
+        replies=[{"text": bets_of(pages["cycle"], new_row=True)}],
+        here="/cycle/37",
+    )
+    assert got["value"]["during"] == {"asked": [], "banner": False, "waiting": True}
+    assert got["value"]["banner"] is False
+    assert "task-zzzzzz" in got["value"]["ids"]
 
 
 def test_the_cycles_own_setup_changing_is_a_banner(pages: dict[str, str]):
@@ -717,7 +782,19 @@ def test_the_cycles_own_setup_changing_is_a_banner(pages: dict[str, str]):
     assert got["value"] == {"banner": True, "asked": []}
 
 
+def test_somebodys_avatar_or_drawing_is_not_news_on_the_cycle_page(pages: dict[str, str]):
+    got = live(
+        pages["cycle"],
+        "return ['icon', 'drawing'].map(about => planNews("
+        "{commit: " + json.dumps(B) + ", about, changed: [], came: [], went: []}, LIVE));",
+    )
+    assert got["value"] == ["none", "none"]
+
+
 def test_the_deck_redraws_without_a_banner(pages: dict[str, str]):
+    extra = '<article class="slide" data-id="zzz" data-key="zzz:0"></article>'
+    fresh = pages["deck"].replace('id="sheets">', f'id="sheets">{extra}', 1)
+    assert fresh != pages["deck"], "the deck has no #sheets to add a slide to"
     got = live(
         pages["deck"],
         "const record = [...document.querySelectorAll('#sheets [data-id]')]"
@@ -725,13 +802,15 @@ def test_the_deck_redraws_without_a_banner(pages: dict[str, str]):
         f"{ASKED} frame({{commit: {json.dumps(B)}, changed: [record],"
         " moved: {[record]: ['status']}, came: [], went: []});"
         "await settle();"
-        "return {banner: !moved.hidden, asked, record};",
-        replies=[{"text": pages["deck"]}],
+        "return {banner: !moved.hidden, asked, record,"
+        " added: !!document.querySelector('#sheets [data-id=\"zzz\"]')};",
+        replies=[{"text": fresh}],
         here="/deck/37",
     )
     assert got["value"]["record"], "the deck showed no record"
     assert got["value"]["banner"] is False
     assert got["value"]["asked"] == ["/deck/37"]
+    assert got["value"]["added"], "the deck was fetched and its slides not swapped"
 
 
 def test_the_betting_table_and_the_deck_keep_no_timer_of_their_own(pages: dict[str, str]):
