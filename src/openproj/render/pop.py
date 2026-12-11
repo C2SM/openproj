@@ -238,8 +238,8 @@ _POP_CORE_STYLE = """
    `min-width: 17rem` is a box 272px wide in a 260px window, hanging off the far
    edge of a `position: fixed` element there is no way to scroll to. The menu's
    own 20rem happens to fit the narrowest desktop window anybody opens; a form's
-   26rem does not. */
-/* **26rem is `#card`'s own `max-width`, and the two are the same number on
+   34rem does not. */
+/* **34rem is `#card`'s own `max-width`, and the two are the same number on
    purpose.** jcanton, 2026-09-18, on the first form drawn: "can the `edit` box
    be the same as the floating card box, just with clickable/editable fields?
    instead of a new tall, column box" — and, when the first answer widened the
@@ -254,6 +254,39 @@ _POP_CORE_STYLE = """
   min-width: min(17rem, calc(100vw - 16px));
   max-width: min(34rem, calc(100vw - 16px));
   padding: 0;
+}
+/* **And the form is given a size, not a range: the widest it may be, from the
+   first draw.** jcanton, 2026-12-11, on a new child opened in the graph: "it
+   jumps and hides boxes". Shrink-to-fit made the card exactly as wide as the
+   controls open in it, and a control is wider than the word it replaces — a
+   pitch's card measured 415px shut and 532px with any text box open, 458px with
+   a date. Each press then re-placed the box against the pointer, so the card
+   grew leftwards over the graph, and where 532px no longer fitted beside the
+   pointer it flipped to the other side of it: 506px, on one click on Appetite.
+   The value tracks are `minmax(0, 1fr)`, so at a fixed width a control takes the
+   room its track has rather than making more. */
+#pop.popforming { width: min(34rem, calc(100vw - 16px)); }
+/* The other half of the same jump, in the other axis: a control must not be
+   taller than the line it replaces, or every field opened moves every row under
+   it and the buttons with them — 3px for a text box, 6px for a date, 5px for the
+   title. So a control is exactly one of its line's lines, its border drawn into
+   the margin around it. `1lh` is the control's own line, and `line-height:
+   inherit` is what makes that its row's. The checkbox and the picker are not
+   boxes with a line of text in them, and the picker's face is the chip it
+   replaces already (`.rungpick` above). */
+#pop .popform .popbox:not([type="checkbox"]):not(.rungpick) {
+  line-height: inherit; height: calc(1lh + 2px);
+  padding-block: 0; margin-block: -1px; vertical-align: top;
+}
+#pop .popform input.popbox[type="checkbox"] { height: 1lh; margin-block: 0; vertical-align: top; }
+/* A new record's title before it has one, or after Escape gave the typed one up,
+   is an empty `<p>` — a line 0px tall, which took the whole card up by its own
+   height and left nothing to click to type a title in. The dash every other
+   empty field on this card draws, and kept out of the name: the line's
+   `aria-label` already says the field is empty. */
+#pop .popform .card-title { min-height: 1lh; }
+#pop .popform .card-title:empty::before {
+  content: '—' / ''; color: var(--muted); font-weight: 400;
 }
 #pop .popheading { margin: 0; font-size: 13px; font-weight: 600; }
 /* The form's copy of it, off the screen and still in the document. `.sr-only`'s
@@ -883,6 +916,8 @@ function popKeep() {
   const box = POP.getBoundingClientRect();
   if (box.bottom > innerHeight - room)
     POP.style.top = `${Math.max(room, innerHeight - room - box.height)}px`;
+  if (box.right > innerWidth - room)
+    POP.style.left = `${Math.max(room, innerWidth - room - box.width)}px`;
 }
 
 // **The menu never moves once placed, and a drill-down is not a move.**
@@ -1389,17 +1424,18 @@ let POP_FORM = null;
 
 // --- what the form says -----------------------------------------------------
 
-// The refusals, and the ONE place in this box that re-places itself.
+// The refusals, and the one change to a form that may move it.
 //
-// **The form is the exception to "the menu never moves once placed; it only
-// dies", and the reason is concrete rather than aesthetic.** A menu's content is
-// fixed the moment it is drawn; a form's is not — a refusal list growing under a
-// box already near the foot of the window pushes its own Save button off the
-// bottom, and a `position: fixed` box is not something the page can be scrolled
-// to. `popPlace` places against `POP_AT`, the pointer this box was opened at, so
-// the corner is kept for as long as the new content fits and flips or clamps
-// exactly as the first placement would have. What the design's rule is really
-// about stays true: nothing that moves the page UNDER this box re-places it.
+// **A form keeps the corner it was first drawn at, and moves only as far as its
+// own foot needs to stay in the window** — `popKeep`, the phone's drill-down
+// rule. A refusal list growing under a box already near the foot of the window
+// would push its own Save button off the bottom, and a `position: fixed` box is
+// not something the page can be scrolled to. It used to be `popPlace`, against
+// the pointer, on every change: a box that had opened above the pointer moved
+// its top with every line it gained, and one that had grown wider flipped to the
+// pointer's other side. jcanton, 2026-12-11: "it jumps". What the design's rule
+// is really about stays true: nothing that moves the page UNDER this box
+// re-places it.
 function popFormSays(lines) {
   const form = POP_FORM;
   if (!form || !form.why) return;
@@ -1421,7 +1457,7 @@ function popLines(list, slug, lines) {
     return said;
   }));
   list.hidden = !lines.length;
-  popPlace();
+  popKeep();
 }
 
 // --- the confirmation -------------------------------------------------------
@@ -1972,6 +2008,10 @@ function popDrawForm() {
     popSave();
   });
   box.addEventListener('keydown', popTab);
+  // Placed against the pointer when the box turns into a form, and kept where it
+  // is when a form draws itself again — a field taken, Tab, a gated status. See
+  // `popFormSays`.
+  const again = POP.classList.contains('popforming');
   POP.classList.add('popforming');
   // **`role="dialog"` and not `menu`, and the swap is not cosmetic**: a `<form>`
   // is not a child a `role="menu"` may have, and a reader arriving inside one
@@ -1985,7 +2025,7 @@ function popDrawForm() {
   form.controls = new Map();
   popWireFields(box);
   popMarkRequired();
-  popPlace();
+  if (again) popKeep(); else popPlace();
   // Into the field somebody came here to change, if there is one.
   for (const name of form.opens.filter(name => form.names.includes(name)))
     popOpenField(name);
@@ -2157,7 +2197,7 @@ function popOpenField(name) {
   // the status moves, and `reviewers` stops being demanded the moment
   // `review_waived` is ticked — two controls, one rule, and a listener per
   // special case is how the third one gets forgotten.
-  control.addEventListener('change', () => { popMarkRequired(); popPlace(); });
+  control.addEventListener('change', () => { popMarkRequired(); popKeep(); });
   // And the two that are chips re-dress as they are picked. The box redraws when
   // a value is written, which is too late: while the picker is open the chip
   // around it is still wearing the old rung's tint, and a chip reading `Done` in
@@ -2176,7 +2216,7 @@ function popOpenField(name) {
   // defined no-op on a date box and a `<select>` has no such method at all —
   // the pair `openEditor` (`table.py`) is careful about for the same two types.
   if (control.type === 'text' && control.select) control.select();
-  popPlace();
+  popKeep();
 }
 
 // A chip wearing the value now in it: the class that tints it, the mark inside
@@ -2320,7 +2360,7 @@ function popShutField(name, slot, was) {
   // after the fields, it is a real control, and it is what Tab would have
   // reached anyway.
   if (POP_FORM.save) POP_FORM.save.focus();
-  popPlace();
+  popKeep();
 }
 
 // Focus, when nothing is open: the first field this card can edit, so that a box
@@ -3814,7 +3854,9 @@ async function popCascade(asking) {
   popReach(asking, answer.said || []);
   asking.note.textContent = POP_REVERT;
   asking.really.disabled = false;
-  popPlace();
+  // Kept, not placed again: the list of what goes arrives after the question is
+  // already on screen, and the box must not move under the pointer reading it.
+  popKeep();
 }
 
 // The consequences, in the words the record page uses and the markup it draws
