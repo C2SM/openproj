@@ -401,6 +401,28 @@ def test_coming_back_asks_what_was_missed_once(page: str, drawn: str):
     assert got["head"] == B
 
 
+def test_coming_back_hears_the_drawings_and_icons_it_missed(page: str, drawn: str):
+    """A drawing saved and an icon chosen while the tab was away. The catch-up used to be
+    the records' news alone, and heard as the whole span: the drawing was never re-stamped
+    and the avatar never redrawn, and no banner said so."""
+    missed = {**change(B), "drawings": ["draw-0a0b0c", "draw-111111"], "icons": ["ann"]}
+    answer = live(
+        page,
+        "const judged = [];"
+        "live({judge: news => { judged.push(news.about ? news.about + ':' + (news.drawing || '')"
+        "  : 'plan'); return news.about ? 'quiet' : 'none'; }, refresh: async news => {"
+        "  spied.push(news.about + ':' + (news.drawing || '')); return true; }});"
+        "__hide(); __show(); await settle(); await readPile(); await settle();"
+        "return {judged, refreshed: spied, banner: !moved.hidden};",
+        health=[{**QUIET_DAY, "head": drawn}, {**QUIET_DAY, "head": B}, {**QUIET_DAY, "head": B}],
+        replies=[{"json": missed}],
+    )
+    got = answer["value"]
+    assert got["judged"] == ["plan", "drawing:draw-0a0b0c", "drawing:draw-111111", "icon:"]
+    assert got["refreshed"] == ["drawing:draw-0a0b0c", "drawing:draw-111111", "icon:"]
+    assert not got["banner"]
+
+
 def test_a_poll_never_asks_about_a_head_this_tab_made(page: str, drawn: str):
     answer = live(
         page,

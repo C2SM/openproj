@@ -5323,7 +5323,28 @@ def create_app(
         drawn = today or date.today()
         was = _build_index_at(since, drawn)[1]
         changed = render.changed_between(was, now)
-        return JSONResponse({"commit": commit, "changed": changed, **render.news_between(was, now)})
+        told = {"commit": commit, "changed": changed, **render.news_between(was, now)}
+        # And what the span did that touches no record, which a frame would have
+        # said in `about`: the drawings saved and the people whose file moved (an
+        # icon is a person's). Read off the blobs, which a drawing's bytes are, so
+        # a tab that slept through a re-save still re-stamps the picture rather than
+        # hearing the catch-up as everything it needed.
+        then, here = store.blobs(since), store.blobs(commit)
+        differ = sorted(one for one in then.keys() | here.keys() if then.get(one) != here.get(one))
+
+        def named(directory: str, suffix: str) -> list[str]:
+            return [
+                path.removeprefix(directory + "/").removesuffix(suffix)
+                for path in differ
+                if path.startswith(directory + "/")
+                and path.endswith(suffix)
+                and "/" not in path.removeprefix(directory + "/")
+            ]
+
+        told["drawings"] = [one for one in named(DRAWING_DIR, DRAWING_SUFFIX)
+                            if DRAWING_PATTERN.match(one)]
+        told["icons"] = named(PEOPLE_DIR, ".md")
+        return JSONResponse(told)
 
     @app.get("/static/{name}")
     def vendored(name: str) -> Response:

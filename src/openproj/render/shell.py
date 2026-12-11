@@ -6265,6 +6265,16 @@ async function catchUp(since, head) {
   // reaches — unless a frame has moved the head on meanwhile.
   if (heardHead === head) heardHead = news.commit;
   hear(news, true);
+  // What the span did that is not a record, as the frames it stands in for would
+  // have said it: one drawing at a time, since a page redraws a drawing by its id,
+  // and the icons once, since only the People page draws them and it redraws all.
+  // Without these a drawing saved while the tab was away was heard as part of the
+  // span and then never re-stamped, and nothing said so.
+  const about = {commit: news.commit, changed: [], came: [], went: []};
+  for (const drawing of Array.isArray(news.drawings) ? news.drawings : []) {
+    hear({...about, about: 'drawing', drawing: String(drawing)}, true);
+  }
+  if (Array.isArray(news.icons) && news.icons.length) hear({...about, about: 'icon'}, true);
 }
 
 // The health poll's head. Different from the last one heard means news this page

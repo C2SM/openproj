@@ -3199,6 +3199,20 @@ def test_the_news_since_a_commit_is_what_moved_after_it(client: httpx.Client):
     assert client.get("/api/news", params={"since": commit}).json()["moved"] == {}
 
 
+def test_the_news_since_a_commit_names_the_drawings_and_icons_it_saved(client: TestClient):
+    """A drawing and an icon are news a frame says in `about`, and a tab that was away
+    heard no frame: the catch-up said nothing of either, so the drawing was never
+    re-stamped and the avatar never redrawn, with no banner either."""
+    before = head(client)
+    made = client.post("/api/drawing", content=PNG, headers={"content-type": "image/png"}).json()
+    assert client.put("/api/icon", json={"icon": "fox"}).status_code == 200
+    answer = client.get("/api/news", params={"since": before}).json()
+    assert answer["drawings"] == [made["id"]]
+    assert answer["icons"] == [ANN.login]
+    after = client.get("/api/news", params={"since": head(client)}).json()
+    assert after["drawings"] == after["icons"] == []
+
+
 def test_news_since_a_commit_nobody_has_is_unknown(client: httpx.Client):
     for since in ("0" * 40, "x", ""):
         assert client.get("/api/news", params={"since": since}).json() == {"unknown": True}
