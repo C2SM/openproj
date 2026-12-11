@@ -410,12 +410,26 @@ def test_the_picker_is_one_width_whichever_scheme_is_chosen(tmp_path: Path):
 _GLYPH = """
 const root = document.documentElement;
 const button = document.getElementById('theme');
-const read = () => ({
-  glyph: button.textContent.trim(),
-  named: button.getAttribute('aria-label'),
-  theme: root.dataset.theme ?? null,
-  stored: localStorage.getItem('openproj:theme'),
-});
+// How far the drawing's ink sits from the circle's centre, in CSS px. The ink's
+// own box (`getBBox`) and not the svg's: the svg is centred by the flexbox
+// whatever is drawn in it, and what was off centre was the ink.
+const offBy = svg => {
+  const box = svg.getBBox();
+  const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2)
+    .matrixTransform(svg.getScreenCTM());
+  const c = button.getBoundingClientRect();
+  return Math.round(Math.hypot(p.x - (c.x + c.width / 2), p.y - (c.y + c.height / 2)) * 100) / 100;
+};
+const read = () => {
+  const shown = [...button.querySelectorAll('svg')].filter(one => one.getClientRects().length);
+  return {
+    glyph: shown.map(one => one.getAttribute('class')).join(' '),
+    offBy: shown.map(offBy),
+    named: button.getAttribute('aria-label'),
+    theme: root.dataset.theme ?? null,
+    stored: localStorage.getItem('openproj:theme'),
+  };
+};
 const following = read();
 button.click();
 const light = read();
@@ -448,20 +462,26 @@ def test_the_switch_wears_the_mode_it_is_in_and_names_the_one_it_offers(tmp_path
         chrome(), page, tmp_path / "glyph.html", 1200, _GLYPH, height=900, patience=1500
     )
 
+    # Centred to a quarter of a pixel, the ink and not the box. The characters
+    # these replaced sat as far off as their fallback font put them.
+    for state in ("following", "light", "dark"):
+        off = got[state].pop("offBy")
+        assert len(off) == 1 and off[0] <= 0.25, f"{state}: the ink is {off}px off centre"
+    got["again"].pop("offBy")
     assert got["following"] == {
-        "glyph": "\u25d0",
+        "glyph": "follow",
         "named": "Light mode",
         "theme": None,
         "stored": None,
     }, got["following"]
     assert got["light"] == {
-        "glyph": "\u2600",
+        "glyph": "light",
         "named": "Dark mode",
         "theme": "light",
         "stored": "light",
     }, got["light"]
     assert got["dark"] == {
-        "glyph": "\u263e",
+        "glyph": "dark",
         "named": "Follow the browser",
         "theme": "dark",
         "stored": "dark",

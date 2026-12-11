@@ -6270,7 +6270,7 @@ def test_the_current_nav_item_is_drawn_and_not_merely_resolved(
 
     # And the mark costs the row nothing. The item gains padding and a border, so
     # the question is whether the nav got taller — it does not, because the theme
-    # toggle is a 28px circle and the marked item comes to less than that.
+    # toggle is a 22px circle and the marked item comes to less than that.
     def navbox(name: str, extra: str) -> dict:
         html = page.replace("</body>", extra + "</body>")
         return measured_in(browser, html, tmp_path / f"navbox-{name}.html", 1280, _GEOMETRY)

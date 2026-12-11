@@ -928,9 +928,10 @@ nav a, #buildhelp a { position: relative; }
    `nav a:visited`'s (0,1,2), which settles the fight by weight instead of by
    which rule happens to be written last.
    The padding does not make the row taller. Measured in Chrome, not reasoned
-   about: the box is 24.69px against a sibling's 19.5, and the nav is 28 either
-   way because the theme toggle is a 28px circle and it is the tallest thing in
-   the row. Giving a row of space back at the heading and taking it again here
+   about: with no vertical padding the box is 21.5px against a sibling's 19.5,
+   and the theme toggle is a 22px circle and the tallest thing in the row. At
+   .1rem the box was 24.7 and would have set the row's height itself. Giving a
+   row of space back at the heading and taking it again here
    would be the change undoing itself, so a test measures this too.
    The footer's Help link wears the same mark on the Help page, which left the
    nav for the footer and took its you-are-here with it. One rule and not a copy
@@ -958,7 +959,7 @@ nav a[aria-current="page"], nav a[aria-current="page"]:visited,
 #build a[aria-current="page"]:hover {
   color: var(--accent); font-weight: 600; text-decoration: none;
   background: var(--surface-2); border: 1px solid var(--accent);
-  border-radius: 3px; padding: .1rem .45rem; }
+  border-radius: 3px; padding: 0 .45rem; }
 /* The page's own name. Four of the six pages had no heading at all, which leaves
    a screen reader with nothing to say the page IS and a skip link with nowhere
    to land. Sized down from the browser's 2em: these are dense pages and the
@@ -1201,13 +1202,15 @@ pre.mermaid[data-processed] svg { height: auto; }
 #laptop a { color: var(--local); }
 #outboxlist button { font: inherit; }
 #theme {
-  width: 28px; height: 28px; border-radius: 50%;
+  width: 22px; height: 22px; border-radius: 50%;
   border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg);
-  /* The glyphs are small inside their em box — the sun especially — so the box
-     is grown until the drawing fills the button rather than floating in it. */
-  font-size: 19px; line-height: 26px; cursor: pointer; padding: 0;
+  cursor: pointer; padding: 0;
   display: flex; align-items: center; justify-content: center;
 }
+/* The drawing is the state, written by `labelTheme` as `data-mode`. */
+#theme svg { display: none; width: 14px; height: 14px; }
+#theme[data-mode="follow"] svg.follow, #theme[data-mode="light"] svg.light,
+#theme[data-mode="dark"] svg.dark { display: block; }
 #theme:hover { border-color: var(--accent); color: var(--accent); }
 .derived { color: var(--muted); font-variant-numeric: tabular-nums; font-style: italic; }
 /* How much window is left for the one box on a page that is meant to fill it —
@@ -2555,8 +2558,10 @@ tr.nothing .hint { margin: 0 0 .75rem; }
 @media {{ phone }} {
   input, select, textarea { font-size: 16px !important; }
   /* The scheme picker was a select and grew with the rule above, which kept it
-     a target a thumb can hit. It is a button now and does not match it. */
-  .schemepick .rungpick { font-size: 16px; }
+     a target a thumb can hit. It is a button now and does not match it. 13px
+     and not the 16 it was: 23.4px tall beside the 22px toggle, where 16 made it
+     27.6 and the tallest thing in the footer. */
+  .schemepick .rungpick { font-size: 13px; }
   /* The search box is `min-width: 16rem`, which was 256px of 13px text and is
      256px of 16px text — the same box holding a fifth fewer characters, so
      "Search titles, tags, PRs, people" came back from this change clipped at
@@ -2605,11 +2610,14 @@ tr.nothing .hint { margin: 0 0 .75rem; }
      issue. */
   #build { gap: .5rem .75rem; }
   /* The fold's `⋯` is a target and was 22x16, two pixels from the theme
-     toggle's 28px circle: the one control on the row a thumb is sent to when the
-     row runs out of room. As big as that circle, and centred like it. */
+     toggle: the one control on the row a thumb is sent to when the row runs out
+     of room. As big as the toggle's 22px circle, and centred like it. Under
+     WCAG 2.5.8's 24px, and a target by its spacing instead: the row's .75rem
+     gap keeps a 24px circle on either clear of the other. Both were 28px, and
+     with the picker they made the footer 38.6px where the words need 27. */
   #buildmore > summary {
     display: flex; align-items: center; justify-content: center;
-    min-width: 28px; min-height: 28px; padding: 0;
+    min-width: 22px; min-height: 22px; padding: 0;
   }
   /* The nav loses the element that was forcing it wide, so what is left is
      links. Nothing else changes: they were already wrapping. */
@@ -2744,7 +2752,24 @@ tr.nothing .hint { margin: 0 0 .75rem; }
           class="chipword">openproj</span><span aria-hidden="true">openproj</span>
           {%- for family in families %}<span aria-hidden="true">{{ family.label }}</span>
           {%- endfor %}</span><span class="rungpick-chev" aria-hidden="true"></span></button></span>
-<button type="button" id="theme"></button></span></nav>
+<button type="button" id="theme" data-mode="follow">
+  {#- Drawn, not typed. The three were the characters U+25D0, U+2600 and U+263E,
+      and none of them is in Inter, so each came from whichever fallback font the
+      system had, with its ink wherever that font put it in the em box: off
+      centre in the circle, and by a different amount for each (jcanton,
+      2026-12-11). Each drawing's ink is centred on 8,8 of its own grid. -#}
+  <svg class="follow" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"
+    fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 0 0 12.5z"
+    fill="currentColor"/></svg>
+  <svg class="light" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"
+    fill="currentColor"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41
+    M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41"
+    stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+  {#- The crescent's ink runs 0.3 units further left than right of its outer
+      circle's centre, so that centre is at 8.3 and not 8. -#}
+  <svg class="dark" viewBox="0 0 16 16" aria-hidden="true"><path
+    d="M8.78 2.02A6 6 0 1 0 13.69 10.63A5 5 0 0 1 8.78 2.02z" fill="currentColor"/></svg>
+</button></span></nav>
 {#- The home for a message on the pages that have nowhere to put one. Every page
     that announces anything had a `#state` of its own and every one of those was
     inside `{% if editable %}`, so a page you can only read carried no live
@@ -5427,7 +5452,7 @@ function chosenTheme() {
 // shown in light mode and vice-versa"). The title and the aria-label stay the
 // destination, because those are read as an action by anybody who reaches them:
 // "Dark mode" on the sun is what the click does.
-const THEME_GLYPH = {'': '\u25d0', light: '\u2600', dark: '\u263e'};
+
 const THEME_NAME = {'': 'Follow the browser', light: 'Light mode', dark: 'Dark mode'};
 
 function nextTheme() {
@@ -5435,7 +5460,7 @@ function nextTheme() {
 }
 
 function labelTheme() {
-  THEME.textContent = THEME_GLYPH[chosenTheme()];
+  THEME.dataset.mode = chosenTheme() || 'follow';
   THEME.title = THEME_NAME[nextTheme()];
   THEME.setAttribute('aria-label', THEME.title);
 }
