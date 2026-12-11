@@ -6303,6 +6303,15 @@ function heardOf(head) {
     return;
   }
   if (head === heardHead || movedWriting || movedOurs.has(head)) return;
+  // A head that only comments lead to from the last one heard: nothing in the plan
+  // moved, and the comments were heard as they landed. Adopted rather than asked
+  // about, because a comment-only commit has no untyped frame to move the head, so
+  // every poll after a comment, in every open tab, asked `/api/news` — and the
+  // server builds a whole index at `since` to answer it, about half a second each.
+  if (!headGuessed && onTopOf(head, heardHead)) {
+    heardHead = head;
+    return;
+  }
   const since = heardHead;
   heardHead = head;
   headGuessed = false;

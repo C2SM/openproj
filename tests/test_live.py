@@ -645,6 +645,29 @@ def test_commenting_and_then_saving_is_not_news_to_the_tab_that_did_both(page: s
     assert answer["value"] == {"banner": False, "head": Y}
 
 
+def test_a_poll_after_a_comment_asks_the_server_nothing(page: str, drawn: str):
+    """A comment-only commit has no untyped frame, so the head never moved to it and the
+    next poll in every open tab asked `/api/news` about it, which costs the server an
+    index built at `since`. Comments alone lead from the head heard to the head polled,
+    so there is nothing to ask. One more commit past them is still asked about."""
+    answer = live(
+        page,
+        "live(spec({loud: '*'}));"
+        f"frame({{t: 'comments', record: 'task-1', commit: {json.dumps(C)},"
+        f"        parent: {json.dumps(drawn)}}});"
+        f"frame({{t: 'comments', record: 'task-1', commit: {json.dumps(D)},"
+        f"        parent: {json.dumps(C)}}});"
+        "await settle(); await readPile(); await settle();"
+        "const adopted = heardHead;"
+        "await readPile(); await settle();"
+        "return {adopted, banner: !moved.hidden};",
+        health=[{**QUIET_DAY, "head": drawn}, {**QUIET_DAY, "head": D}, {**QUIET_DAY, "head": Y}],
+        replies=[{"json": change(Y)}],
+    )
+    assert answer["value"]["adopted"] == D
+    assert [call["url"] for call in answer["news"]] == [f"/api/news?since={D}"], answer["news"]
+
+
 def test_somebody_elses_save_on_a_comment_is_heard_as_itself(page: str, drawn: str):
     answer = live(
         page,
