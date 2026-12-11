@@ -808,7 +808,7 @@ async function flush(quiet) {
     }
   } finally {
     FLUSHING = false;
-    if (betWaiting) betAgain();
+    if (betWaiting) liveAgain();
   }
   mark();
   if (problems.length) {
@@ -1435,13 +1435,6 @@ function betHeld(row) {
   return PENDING.has(row.dataset.id) || row.contains(document.activeElement);
 }
 
-// The deferred run. The shell was told `true` when the news was kept, so a failure here has
-// nobody left to ask and the page would stay stale in silence: it is the banner instead.
-function betAgain() {
-  const late = () => showMoved({commit: heardHead || ''});
-  betRefresh().then(ok => { if (!ok) late(); }, late);
-}
-
 // True when the rows were brought up to date or will be as soon as what is in the way is done,
 // false when they could not be, which is the shell's banner.
 async function betRefresh() {
@@ -1504,7 +1497,7 @@ async function betRefresh() {
     return false;
   } finally {
     betSwapping = false;
-    if (betWaiting && !FLUSHING) betAgain();
+    if (betWaiting && !FLUSHING) liveAgain();
   }
 }
 

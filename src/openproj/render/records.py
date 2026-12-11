@@ -242,12 +242,9 @@ RECORD_TABLE.addEventListener('focusout', event => {
   recordsLeft();
 });
 
-// The shell was told `true` when the news was kept, so a failure here has nobody
-// left to ask and the page would stay stale in silence: it is the banner instead.
+// The kept news, run once nothing holds the list (`liveAgain`, the shell).
 function recordsLeft() {
-  if (!recordsWaiting || recordsHeld()) return;
-  const late = () => showMoved({commit: heardHead || ''});
-  recordsRefresh().then(ok => { if (!ok) late(); }, late);
+  if (recordsWaiting && !recordsHeld()) liveAgain();
 }
 
 // True when the rows were brought up to date or will be as soon as what is in the

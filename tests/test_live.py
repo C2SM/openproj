@@ -930,6 +930,38 @@ def test_a_save_that_finishes_runs_the_refresh_it_was_holding(pages: dict[str, s
     assert "task-zzzzzz" in got["value"]["ids"]
 
 
+# What lets each page's kept news go, and the reply that lets it.
+LET_GO = {
+    "table": ("newsWaiting = true; draw();", []),
+    "cycle": (
+        "GOAL_DIRTY = true; betWaiting = true; await flush(true);",
+        [{"json": {"commit": C}}],
+    ),
+    "records": ("recordsWaiting = true; recordsLeft();", []),
+}
+
+
+@pytest.mark.parametrize("name", list(LET_GO))
+def test_news_a_page_kept_runs_through_the_shell_when_it_lets_go(
+    pages: dict[str, str], name: str
+):
+    """The table, the betting table and the records list each wrote the deferred run out
+    for themselves, outside the shell's one-at-a-time `quietly`, with a banner on failure
+    copied three times. It is `liveAgain` now: the page's own refresh, as the shell runs
+    it, and a refresh that fails is the shell's banner."""
+    let_go, replies = LET_GO[name]
+    here = {"table": "/table", "cycle": "/cycle/37", "records": "/"}[name]
+    got = live(
+        pages[name],
+        "const asked = []; LIVE.refresh = async news => { asked.push(news); return false; };"
+        f"{let_go} await settle();"
+        "return {asked: asked.length, banner: !moved.hidden};",
+        replies=replies,
+        here=here,
+    )["value"]
+    assert got == {"asked": 1, "banner": True}
+
+
 def records_answer(page: str, extra: str = "note-new") -> tuple[dict, str]:
     """What the server would answer for the records list after somebody added a
     record: only the table and its payload, because the driver overflows its stack

@@ -6117,6 +6117,16 @@ async function quietly(news) {
   if (liveWaiting.length) quietly(liveWaiting.shift());
 }
 
+// A page's own refresh, run again now that whatever held it has let go: the cell
+// closed, the Save landed, the pointer left. The page answered `true` when it kept
+// that news, so it has nobody left to ask, and a failure here is the banner the
+// shell would have put up. Through `quietly`, so it waits behind a refresh already
+// running instead of overlapping it; the three pages that hold news each wrote
+// this step out for themselves, outside that one-at-a-time lock.
+function liveAgain() {
+  quietly({commit: heardHead || '', changed: [], moved: {}, came: [], went: []});
+}
+
 // Two pieces of plan news as one: the union of what each moved, the later
 // commit. Either one without `moved` makes the whole of it "everything". Never
 // given news `about` something else (see `quietly`), whose keys it would drop.

@@ -1398,11 +1398,7 @@ function draw() {
   // redraw is where the state goes, and there is nowhere else it is kept.
   syncExpanders();
   // News heard while a cell was open waits for this: a cell closes by redrawing.
-  // A failure there is the banner, as it would have been had the shell run it.
-  if (newsWaiting && !editing()) {
-    const late = () => showMoved({commit: heardHead || ''});
-    redrawFromNews().then(ok => { if (!ok) late(); }, late);
-  }
+  if (newsWaiting && !editing()) liveAgain();
 }
 // The control bar changed the query string; what that means to a table is a
 // redraw, and to the graph beside it a different set of nodes.
