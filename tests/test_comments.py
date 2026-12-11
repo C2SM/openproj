@@ -508,6 +508,22 @@ def test_a_mark_across_a_wrapped_line_is_one_mark():
     assert parser.stack == [] and parser.marks == 1
 
 
+def test_overlapping_marks_both_cover_the_words_they_share():
+    # Only the first thread was drawn on a shared word, so the second quote
+    # looked shorter than what its card said it was about.
+    body = "foo bar baz qux\n"
+    marks = [(0, 11, "t1111111"), (4, 15, "t2222222")]
+    html = str(_markdown(body, STATIC, marks=marks))
+    parser = Nesting()
+    parser.feed(html)
+    assert parser.stack == []
+    assert (
+        '<mark class="cm" data-thread="t1111111"><mark class="cm" data-thread="t2222222">'
+        "bar baz</mark></mark>"
+    ) in html
+    assert '<mark class="cm" data-thread="t2222222"> qux</mark>' in html
+
+
 def test_a_mark_below_an_html_comment_lands_on_its_words():
     body = "<!-- a\nb -->\nThe real text.\n"
     start = body.index("real")
