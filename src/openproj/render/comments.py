@@ -372,6 +372,16 @@ function draftForm(label, value, submitWords, onSubmit, extra) {
   box.rows = Math.min(12, Math.max(3, value.split('\n').length + 1));
   box.autocomplete = 'off';
   box.value = value;
+  // Rows count newlines, and a comment is one long line wrapped in a narrow
+  // panel: an edit opened on three rows of a paragraph. Measured once it is on
+  // the page, and grown as it is typed into, never shrunk under a drag.
+  const fit = () => {
+    if (!box.isConnected || box.scrollHeight <= box.clientHeight) return;
+    box.style.height = 'auto';
+    box.style.height = box.offsetHeight - box.clientHeight + box.scrollHeight + 'px';
+  };
+  box.addEventListener('input', fit);
+  requestAnimationFrame(fit);
   const row = document.createElement('p');
   row.className = 'cm-row';
   const go = document.createElement('button');
@@ -895,7 +905,8 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cm-form { display: grid; gap: .3rem; margin: 0 0 .9rem; }
 /* `border-box`, or the border and padding go on top of the 100% and the box
    stands out past the cards and its own button. */
-.cm-form textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
+.cm-form textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical;
+                   max-height: 60vh; }
 .cm-form .cm-row { display: flex; gap: .4rem; }
 .cm-thread { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .7rem;
              margin: 0 0 .7rem; background: var(--bg); }
