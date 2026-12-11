@@ -16,7 +16,19 @@ import pytest
 from fastapi.testclient import TestClient
 from test_injection import run_js
 from test_store import commit_directly
-from test_web import ANN, DONE, OTHER, PITCH, SECRET, SEED, SESSION_COOKIE, TASK
+from test_web import (
+    ANN,
+    CLIENT_ID,
+    CLIENT_SECRET,
+    DONE,
+    ORG,
+    OTHER,
+    PITCH,
+    SECRET,
+    SEED,
+    SESSION_COOKIE,
+    TASK,
+)
 
 from openproj.auth import sign_session
 from openproj.web import create_app
@@ -723,6 +735,59 @@ def pages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
             "records": client.get("/").text,
             "graph": client.get("/graph").text,
         }
+
+
+@pytest.fixture(scope="module")
+def read_only(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    """The same pages for somebody signed out of a GitHub deployment: served, live, and
+    unable to write, which is the half of each template a writer never renders."""
+    from test_deck import BET, BET_FILE
+
+    path = tmp_path_factory.mktemp("live-readers") / "plan.git"
+    pygit2.init_repository(str(path), bare=True, initial_head="main")
+    commit_directly(path, SEED | {BET: BET_FILE}, "seed the corpus")
+    app = create_app(
+        path, auth="github", org=ORG, secret=SECRET, client_id=CLIENT_ID,
+        client_secret=CLIENT_SECRET,
+    )
+    with TestClient(app) as client:
+        return {"table": client.get("/table").text, "cycle": client.get("/cycle/37").text}
+
+
+def test_a_readers_table_redraws_somebody_elses_save_without_a_banner(
+    pages: dict[str, str], read_only: dict[str, str]
+):
+    """`editing()` asked after `CREATING` and `#askfor`, and `refreshRows` lived beside
+    them, all in the writer's half of the template: a reader's table threw on every
+    frame, and the shell put the banner up for each."""
+    assert "function adderHtml" not in read_only["table"], "this table is a writer's"
+    record, rows = renamed_rows(read_only["table"])
+    got = live(
+        read_only["table"],
+        f"{ASKED} frame({{commit: {json.dumps(B)}, changed: [{json.dumps(record)}],"
+        f" moved: {{{json.dumps(record)}: ['title']}}, came: [], went: []}});"
+        "await settle();"
+        f"return {{banner: !moved.hidden, asked, title: DATA.rows[{json.dumps(record)}].title}};",
+        replies=[{"json": {"rows": rows, "problems": []}}],
+        here="/table",
+    )
+    assert got["value"] == {
+        "banner": False, "asked": ["/api/table.json"], "title": "Retitled by somebody else"
+    }
+
+
+def test_a_readers_cycle_page_judges_its_news(read_only: dict[str, str]):
+    """The registration sits in the template's editable half, and the served cycle page is
+    rendered editable for everybody (the saves are what refuse a reader), so a reader is
+    registered: a row moving is quiet and the cycle's own setup is the banner."""
+    row = change(changed=["task-c00009"], moved={"task-c00009": ["status"]})
+    setup = change(changed=["cycle-37"], moved={})
+    got = live(
+        read_only["cycle"],
+        f"return [planNews({json.dumps(row)}, LIVE), planNews({json.dumps(setup)}, LIVE)];",
+        here="/cycle/37",
+    )["value"]
+    assert got == ["quiet", "loud"]
 
 
 # Counts what a page asks for from here on, which `calls` only says once it is over.

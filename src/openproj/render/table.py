@@ -1744,9 +1744,25 @@ const UNREAD = DATA.unread || {};
 // and in the tooltip that promises one.
 const reads = (row, key) => !(UNREAD[row.kind] || []).includes(key);
 
+// The rows read again, for a reader and a writer alike: plan news redraws a reader's
+// table too, and this lived in the writer's half alone, so a signed-out reader's table
+// threw on every frame and put the banner up for each. Null when there is nothing to draw.
+async function readRows() {
+  const response = await fetch('/api/table.json');
+  if (!response.ok) return null;
+  const fresh = await response.json();
+  if (!fresh || !fresh.rows) return null;
+  DATA.rows = fresh.rows;
+  regroup(fresh.problems || []);
+  summarise();
+  return fresh;
+}
+
 {% if not editable %}
 // A rendered file has no server to save to, so the table is a table.
 const EDITABLE = null;
+// And a reader's has no marks of its own to settle.
+async function refreshRows() { return Boolean(await readRows()); }
 {% else %}
 const BASE = document.getElementById('base');
 const EDITABLE = DATA.editable;
@@ -3567,13 +3583,8 @@ async function refreshRows() {
   // payload's arithmetic, and clearing its mark off this answer would show a
   // commit as landed while it exists only on this instance.
   const asked = new Set(UNLANDED.keys());
-  const response = await fetch('/api/table.json');
-  if (!response.ok) return false;
-  const fresh = await response.json();
-  if (!fresh || !fresh.rows) return false;
-  DATA.rows = fresh.rows;
-  regroup(fresh.problems || []);
-  summarise();
+  const fresh = await readRows();
+  if (!fresh) return false;
   settleMarks(fresh, asked);
   return true;
 }
@@ -3906,6 +3917,9 @@ let newsWaiting = false;
 // editor, the ask-for form. It was written out at each of three sites, and the news redraw's
 // copy held on the cell alone.
 function editing() {
+  // A reader has none of these to be in the middle of, and `CREATING` and `#askfor` exist
+  // only in a writer's page: asked of a reader's, the question threw.
+  if (!EDITABLE) return false;
   return WRITING || CREATING || !!tbody.querySelector('td input, td select')
     || !document.getElementById('askfor').hidden;
 }

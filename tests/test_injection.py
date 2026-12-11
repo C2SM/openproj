@@ -600,7 +600,16 @@ def registers_for_news(page: str) -> bool:
     return False
 
 
-def test_every_page_registers_for_plan_news(tmp_path: Path):
+def hears_news(page: str) -> bool:
+    """Whether the page carries the shell's plan-news manager at all: a live page does,
+    and a login page or a refusal drawn without the stream does not."""
+    parser = _ScriptText()
+    parser.feed(page)
+    return any("function live(spec)" in source for source in parser.scripts)
+
+
+@pytest.mark.parametrize("who", ["writer", "reader"])
+def test_every_page_registers_for_plan_news(tmp_path: Path, who: str):
     """A page nobody decided about is loud for every frame, which is how a page
     that is never about the plan came to say "The plan changed" for every save.
 
@@ -608,14 +617,29 @@ def test_every_page_registers_for_plan_news(tmp_path: Path):
     opened at its census URL and must call `live(` in what it serves, or be named
     in `NO_PLAN_NEWS` with the reason. `/login` and the static export draw no
     shell stream, so neither is a route here at all.
+
+    And as a reader, signed out of a GitHub deployment, because a template draws a
+    reader the other half of itself: a registration inside `{% if editable %}` is a
+    reader bannered for every frame. A route that answers a reader with no live page
+    (a sign-in, a refusal) has nothing to register.
     """
     from fastapi.routing import APIRoute
 
     path = tmp_path / "news-census.git"
     pygit2.init_repository(str(path), bare=True, initial_head="main")
     commit_directly(path, corpus(BENIGN), "seed a plan for the plan-news census")
-    app = create_app(path, auth="dev", secret="a-signing-secret-for-tests")
-    with TestClient(app) as client:
+    if who == "writer":
+        app = create_app(path, auth="dev", secret="a-signing-secret-for-tests")
+    else:
+        app = create_app(
+            path,
+            auth="github",
+            org="kilnlab",
+            secret="a-signing-secret-for-tests",
+            client_id="Iv1.0123456789abcdef",
+            client_secret="a-client-secret",
+        )
+    with TestClient(app, follow_redirects=False) as client:
         pages = {
             route.path
             for route in app.routes
@@ -629,9 +653,15 @@ def test_every_page_registers_for_plan_news(tmp_path: Path):
                     route.path_regex.match(where)
                 ):
                     if _is_page(route):
+                        got = client.get(url)
+                        if who == "reader" and not (
+                            got.status_code == 200 and hears_news(got.text)
+                        ):
+                            registered.setdefault(route.path, True)
+                            break
                         registered[route.path] = registered.get(
                             route.path, True
-                        ) and registers_for_news(client.get(url).text)
+                        ) and registers_for_news(got.text)
                     break
     assert pages, "no HTML GET routes at all, so nothing was checked"
     unnamed = {route for route in pages if route not in registered}
