@@ -2507,7 +2507,9 @@ def test_the_theme_is_chosen_before_the_first_paint(rendered: Path):
 
 def test_every_page_carries_the_toggle(rendered: Path):
     for page in PAGES:
-        assert '<button type="button" id="theme">' in read(rendered, page), page
+        assert '<button type="button" id="theme" data-mode="follow">' in read(rendered, page), (
+            page
+        )
 
 
 # --- storage ----------------------------------------------------------------

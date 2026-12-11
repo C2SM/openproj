@@ -1207,8 +1207,9 @@ pre.mermaid[data-processed] svg { height: auto; }
   cursor: pointer; padding: 0;
   display: flex; align-items: center; justify-content: center;
 }
-/* The drawing is the state, written by `labelTheme` as `data-mode`. */
-#theme svg { display: none; width: 14px; height: 14px; }
+/* The drawing is the state, written by `labelTheme` as `data-mode`. No pointer
+   events, so a press anywhere in the circle lands on the button itself. */
+#theme svg { display: none; width: 14px; height: 14px; pointer-events: none; }
 #theme[data-mode="follow"] svg.follow, #theme[data-mode="light"] svg.light,
 #theme[data-mode="dark"] svg.dark { display: block; }
 #theme:hover { border-color: var(--accent); color: var(--accent); }
