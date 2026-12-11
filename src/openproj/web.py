@@ -2301,11 +2301,16 @@ def create_app(
 
         The stream carries two kinds of frame, told apart by `"t"`:
 
-          {"commit": sha, "changed": [ids], "moved": {id: [keys]},
+          {"commit": sha, "parent": sha, "changed": [ids], "moved": {id: [keys]},
            "came": [ids], "went": [ids], "about"?: ..., "drawing"?: id}
                                               — a write landed in the LOCAL
               repository. No discriminator, and staying that way: it is the
               shape every already-shipped page recognises a plan change by.
+              `parent` is the commit's first parent, null for a root. A tab
+              whose last heard head is not that parent missed commits nobody
+              announced — the pusher absorbs the remote's without a frame — and
+              asks `/api/news` for them rather than trusting `moved`, which is
+              about this one commit only.
               `moved`, `came` and `went` are what the commit changed as the
               pages draw it (`render.news_between`); they arrive a moment after
               the write's response, and a frame WITHOUT them means the diff could
@@ -2727,8 +2732,8 @@ def create_app(
         """The frame for one commit, and the index it was drawn from (the next
         commit's `before` when it follows this one). Runs on a worker thread."""
         drawn = today or date.today()
-        frame = {"commit": commit, "changed": changed, **about}
         parent = store.parent(commit)
+        frame = {"commit": commit, "parent": parent, "changed": changed, **about}
         try:
             if parent is None:
                 return frame, None

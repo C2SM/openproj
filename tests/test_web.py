@@ -3116,6 +3116,18 @@ def test_a_frame_names_what_the_save_moved(live_server: str):
     assert frame["came"] == [] and frame["went"] == []
 
 
+def test_a_frame_names_the_commit_it_was_made_on(live_server: str):
+    """A tab compares `parent` with the last head it heard, and a mismatch is
+    commits it was never told about, which `moved` does not cover."""
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    with httpx.Client(base_url=live_server, cookies=cookies, timeout=15) as reader:
+        before = head(reader)
+    [frame] = _frames(
+        live_server, cookies, 1, lambda writer: save(writer, TASK, {"priority": "high"})
+    )
+    assert frame["parent"] == before
+
+
 def test_two_quick_saves_are_announced_in_the_order_they_landed(live_server: str):
     cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
     landed: list[str] = []
@@ -6751,7 +6763,9 @@ def test_a_hidden_tab_lets_its_stream_go_and_catches_up_when_shown(client: TestC
     answer = run_js(
         client.get("/table").text,
         "(async () => {"
-        "  const settle = async () => { for (let i = 0; i < 10; i++) await null; };"
+        # Fifty turns and not ten: shown again, the page asks `/api/news` what it
+        # missed after the health read, which is a second fetch to settle.
+        "  const settle = async () => { for (let i = 0; i < 50; i++) await null; };"
         "  const look = () => ({streams: __streams(), moved: !moved.hidden,"
         "                       said: moved.innerHTML});"
         "  await settle();"

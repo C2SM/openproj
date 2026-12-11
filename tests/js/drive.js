@@ -942,6 +942,16 @@ async function run(html, expression, options) {
     cancelAnimationFrame: () => {},
     Event: DriverEvent,
     CustomEvent: DriverEvent,
+    // A fetched page, parsed into a document of its own the way the shell's
+    // `swapIcon`, the deck's `refresh` and the betting table's read one: queries
+    // answer from that markup, and a miss is a miss. Its scripts are taken out
+    // first, as they are from the page itself, because they are not run and the
+    // parser would read a `</div>` inside a template literal as markup.
+    DOMParser: class {
+      parseFromString(text) {
+        return makeDocument(new Map(), String(text).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' '));
+      }
+    },
     EventSource: class {
       constructor() {
         this.onmessage = this.onerror = null;
