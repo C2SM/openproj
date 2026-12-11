@@ -1035,58 +1035,37 @@ article.record.with-comments:not(.view-both) .panes {
   .panes:has(> .comments:not([hidden])) > .facts { grid-column: 3; }
   .panes:has(> .comments:not([hidden])) > :is(.main, .facts) { grid-row: 1 / -1; }
 }
-/* Narrower, the facts are a band across the top, over the document AND the
-   panel, and the panel is a column beside the document only. jcanton,
-   2026-12-11: the panel ran up beside the fields, "but the comments refer to
-   the body, not the fields", and the fields were one pair a line down a third of
-   the height with room for two across. Written with the record and the class
-   weight, (0,6,1), because the editor's own "both span every row" is (0,4,1)
-   and this has to undo it.
+/* **Narrower, the panel takes the facts' place.** jcanton, 2026-12-11. It
+   was a third column beside the facts stacked over the document, which ran the
+   panel up beside the fields although every comment is about the body, and left
+   the fields one pair a line in a third of the height. A band of fields across
+   the top over both was tried the same day and refused: it cost too much of the
+   height, and it moved between the reading view and the split, which are
+   different widths. So the document keeps its column and the panel has the
+   facts' slot, the whole height, while it is open; shutting it brings the
+   fields back. The facts are not drawn rather than squeezed, and their controls
+   are still in the form, so a Save still sends them.
 
-   **The band's edge is the facts' own bottom border**, and not the document's
-   top rule. `.doc` carries that rule inside `.main`, which scrolls, so the first
-   line scrolled took the only line between the fields and the text away with
-   it. A border on a scrollport is outside what it scrolls, so this one stays
-   put; the document's rule is taken off where it would sit just under it, and
-   only there — under the progress list it still separates the two. (0,6,2) and
-   (0,7,1) against `.doc`'s (0,1,0).
-
-   The `dl` and `dt` rules undo the sidebar's caption-over-value, which the
-   wide query in `styles.py` still applies from 56rem, and put back the base
-   spacing for pairs drawn side by side.
-
-   `span 2` and not `1 / -1`: the panel's track is implicit (see `.panes`), and
-   `-1` counts explicit lines only, so it is the end of column 1. */
+   With the record and the class weight, (0,6,1), because the editor's own
+   "both span every row" is (0,4,1) and the stacked facts' placement has to be
+   undone too. */
 @container (44rem <= width < 76rem) {
   article.record.with-comments .panes:has(> .comments:not([hidden])) > .facts {
-    grid-column: 1 / span 2; grid-row: 1; border-left: 0; padding-left: 0;
-    border-bottom: 1px solid var(--line); padding-bottom: .6rem;
-    overflow: auto; min-height: 0;
-  }
-  article.record.with-comments .panes:has(> .comments:not([hidden])) > .facts dl {
-    grid-template-columns: var(--pairs); gap: .45rem 1rem;
-  }
-  article.record.with-comments .panes:has(> .comments:not([hidden])) > .facts dt {
-    padding-top: .35rem;
+    display: none;
   }
   article.record.with-comments .panes:has(> .comments:not([hidden])) > .main {
-    grid-column: 1; grid-row: 2; overflow: auto; min-height: 0;
+    grid-column: 1; grid-row: 1 / -1; overflow: auto; min-height: 0;
   }
-  article.record.with-comments .panes:has(> .comments:not([hidden])) > .main
-    > .doc:first-child { border-top: 0; }
   .panes > .comments:not([hidden]) {
-    grid-column: 2; grid-row: 2; overflow: auto; min-height: 0;
+    grid-column: 2; grid-row: 1 / -1; overflow: auto; min-height: 0;
     border-left: 1px solid var(--line); border-radius: 0; padding: .9rem var(--seam);
   }
 }
-/* The rows that layout needs, for the reading view: the editor has had them
-   since 2026-09-25. On the viewport and not the container, because a container
-   cannot answer a query about itself, and 50rem and not 44 so that wherever
-   this applies the container is wide enough for the placement above; between
-   the two the column is as tall as its content and scrolls with the page. */
-@media (min-width: 50rem) {
-  article.record.with-comments:not(.editing) .panes {
-    grid-template-rows: fit-content(30%) minmax(0, 1fr);
-  }
-}
+/* **Open, the reading view is the height of the frame**, as the editor always
+   is. Reading, `.pagefill` is as tall as what is in it up to the frame, and the
+   two columns left here are scrollports that contribute little: the document
+   and the panel stopped where the panel's own cards ended, 60px short of the
+   footer. The facts used to hide that, being taller than the frame themselves.
+   A definite height lets the one auto row stretch to it. */
+.pagefill:has(> article.record.with-comments) { height: var(--room); }
 """

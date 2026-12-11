@@ -1399,13 +1399,8 @@ article.record > form { display: flex; flex-direction: column; flex: 1; min-heig
      was 2.5rem then a rule then 1.5rem beside the facts, and .75rem a side at the
      splitter. A token because the splitter's track, the preview's narrow-window
      rule and the comments column all have to agree with the gap here.
-     `--side` is the facts' track, for the comments column to be as wide.
-     `--pairs` is the facts as the hover card lays them out, two pairs across,
-     for wherever they are a band over the document rather than a column
-     beside it: there are two such layouts, one per query, and one track list,
-     which a third query widens to three pairs where the band has the room. */
+     `--side` is the facts' track, for the comments column to be as wide. */
   --seam: 1.25rem; --side: 20rem;
-  --pairs: repeat(2, auto minmax(0, 1fr));
   display: grid; gap: 0 var(--seam);
   /* Both of these used to be inside the query below and neither may stay there,
      because a container cannot answer its own query: `container-type` makes
@@ -1502,21 +1497,6 @@ article.record.editing .panes { grid-template-rows: fit-content(30%) 1fr; }
 @container (width < 56rem) {
   article.record.editing .panes > .facts { overflow: auto; min-height: 6rem; }
   article.record.editing .panes > .main { min-height: min-content; }
-}
-/* **Stacked, the facts are a band two pairs across**, as the hover card draws
-   them. jcanton, 2026-12-11: one pair a line down the whole width of the page
-   was a list that had to be scrolled inside its 30% of the height, with half
-   the width empty beside it. From 40rem, where the window's own one-column
-   rule for a phone stops. The comments panel's narrow layout asks the same of
-   a wider band, in its own query (`comments.py`). */
-@container (40rem <= width < 56rem) {
-  .panes > .facts dl { grid-template-columns: var(--pairs); }
-}
-/* Three across once a pair can have 20rem, the facts column's own width. Set on
-   `.facts` because a query reaches only the container's descendants; inert
-   wherever the facts are a column, which reads no `--pairs`. */
-@container (min-width: 60rem) {
-  .panes > .facts { --pairs: repeat(3, auto minmax(0, 1fr)); }
 }
 /* A handle, not a border. It was a full-height 2px rule in --line, which is
    exactly how a page draws the edge of a pane; this is a short grip that says
