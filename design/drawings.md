@@ -668,7 +668,7 @@ holding the bitmap it decoded the first time. `/drawings/` answers `cache-contro
 no-cache` with an ETag and would have served the new bytes to anybody who asked
 (`web.py:3861`). Neither the bytes nor the headers were ever wrong. Nobody asked.
 
-`refreshDrawing(path)` in `render/controls.py` is the ask, called once at the one place
+`refreshDrawing(id)` in the shell (`render/shell.py`) is the ask, called once at the one place
 the bytes change. Two things in it are load-bearing:
 
 - **The `?v=` stamp.** Assigning an identical `src` is a no-op, and even a freshly built

@@ -167,8 +167,8 @@ every record whose file differs, those that came or went, and `cycle-N` for
 every cycle whose setup differs. It also answers `drawings`, the ids whose bytes
 differ, and `icons`, the people whose file does, because a frame says those in
 `about` and the catch-up has no frames to say them. The shell hears one drawing
-news per id and one icon news after the catch-up itself. The stream is not replayed (Cloud Run recycles it
-every 300 s) and a hidden tab stops listening, so this is how the catch-up after
+news per id and one icon news after the catch-up itself. The stream is not
+replayed (Cloud Run recycles it every 300 s) and a hidden tab stops listening, so this is how the catch-up after
 `heardOf` knows what it missed instead of assuming everything. A sha the server
 cannot resolve answers `{"unknown": true}`, and the page treats that as every
 key on every record, which is today's behaviour. It takes a sha in the plan's

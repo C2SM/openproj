@@ -879,15 +879,17 @@ applyFilter();
 // The bars are placed from dates and efforts the server computed, and a record that moves one
 // moves every bar after it, so there is no redrawing a single row here: what the chart draws
 // changing is the banner, and so is a frame nobody could read. Which keys those are is said by
-// what the chart does NOT draw — a body, a comment, a slide — so a field the scheduler learns
-// to read tomorrow is loud without a list here learning it too.
+// what the chart does NOT draw — a body, a comment, a slide, and what a tick or a thread moves
+// (`progress`, `progress_text`, `has`), which only the hover card shows — so a field the
+// scheduler learns to read tomorrow is loud without a list here learning it too. A tick is news
+// on its record's own page and nowhere else (design/plan-news.md).
 //
 // It was `loud: '*'` over the drawn ids, which was both. Too loud: the commonest save there is,
 // a body edited on a scheduled record, put the banner on every open timeline, and so did any
 // issue or note created anywhere. Too quiet: a record that GAINS a bar (sized, given a start)
 // moves `start` on an id that is not drawn yet, and that was nothing.
 const UNPLANNED = {{ unplanned|tojson }};
-const NOT_DRAWN_HERE = new Set(['body', 'comments', 'slide']);
+const NOT_DRAWN_HERE = new Set(['body', 'comments', 'slide', 'progress', 'progress_text', 'has']);
 function timelineNews(news) {
   if (news.about) return 'none';
   if (news.unknown || !news.moved) return 'loud';

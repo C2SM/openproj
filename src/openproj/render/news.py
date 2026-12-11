@@ -1,10 +1,11 @@
 """What a commit moved, per record, as the pages draw it.
 
 The question is asked of `_row`, the one row the table, the graph and the
-timeline are drawn from, and not of the stored frontmatter: a tick in a task
-changes its pitch's rollup and perhaps its dates, and neither is a change to the
-pitch's file. A copy of the derivation rules written for this would drift from
-the ones on screen.
+timeline are drawn from, because a resize in a task moves its pitch's rollup and
+perhaps its dates, and neither is a change to the pitch's file. A copy of the
+derivation rules written for this would drift from the ones on screen. The
+stored fields are named as well, so a field no row carries (`slide`) is never
+a change nobody hears about.
 """
 
 from __future__ import annotations
