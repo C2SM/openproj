@@ -3176,6 +3176,36 @@ def test_an_accepted_suggestion_carries_its_parent_only_in_its_untyped_frame(
     assert untyped["commit"] == comments["commit"]
 
 
+def test_a_commit_the_news_cannot_read_is_still_announced_and_the_next_one_too(
+    live_server: str, monkeypatch: pytest.MonkeyPatch
+):
+    """One worker announces every commit, so an exception out of one turn of it was
+    every later save announced to a queue nobody read: `store.parent` sat outside the
+    guard. The first frame says the commit happened and nothing about what moved,
+    which a tab reads as everything; the second is whole."""
+    from openproj.store import Store
+
+    real, failed = Store.parent, []
+
+    def once(self, commit):
+        if not failed:
+            failed.append(commit)
+            raise RuntimeError("a commit this store cannot read")
+        return real(self, commit)
+
+    monkeypatch.setattr(Store, "parent", once)
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+
+    def act(writer: httpx.Client) -> None:
+        save(writer, TASK, {"priority": "high"})
+        save(writer, TASK, {"priority": "low"})
+
+    first, second = _frames(live_server, cookies, 2, act)
+    assert failed, "the store was never asked, so nothing failed"
+    assert "moved" not in first and "parent" not in first
+    assert second["moved"] == {TASK: ["priority"]}
+
+
 def test_two_quick_saves_are_announced_in_the_order_they_landed(live_server: str):
     cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
     landed: list[str] = []

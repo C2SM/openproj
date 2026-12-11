@@ -2758,9 +2758,12 @@ def create_app(
         """The frame for one commit, and the index it was drawn from (the next
         commit's `before` when it follows this one). Runs on a worker thread."""
         drawn = today or date.today()
-        parent = store.parent(commit)
-        frame = {"commit": commit, "parent": parent, "changed": changed, **about}
+        frame = {"commit": commit, "changed": changed, **about}
         try:
+            # Inside the `try`: a sha the store cannot read is a frame with no
+            # parent and no `moved`, which a tab reads as everything, and not an
+            # escape that kills the one worker every later frame waits behind.
+            parent = frame["parent"] = store.parent(commit)
             if parent is None:
                 return frame, None
             if before is not None and before[0] == parent and before[1] == drawn:
@@ -2772,15 +2775,32 @@ def create_app(
         except Exception:
             # Never the stream's problem: a frame without `moved` is the frame
             # every page already answers by treating everything as moved.
-            logging.getLogger(__name__).exception("could not diff %s against its parent", commit)
+            _LOG.exception("could not diff %s against its parent", commit)
             return frame, None
 
     async def _news_worker(queue: asyncio.Queue) -> None:
+        """Every announcement, in order, for as long as the app runs.
+
+        Each turn is guarded, and that is the whole of its job: this is one task,
+        and an exception out of it ends it, after which every save is announced to
+        a queue nobody reads and every tab goes quietly stale (the room's timer
+        died the same way, in `_watch`). A turn that fails still says the commit
+        happened, without `moved`, which every page reads as everything.
+        """
         before = None
         while not closing.is_set():
             commit, changed, about = await queue.get()
-            frame, before = await asyncio.to_thread(_news_frame, commit, changed, about, before)
-            broadcast(frame)
+            try:
+                frame, before = await asyncio.to_thread(
+                    _news_frame, commit, changed, about, before
+                )
+            except Exception:
+                _LOG.exception("could not announce %s", commit)
+                frame, before = {"commit": commit, "changed": changed, **about}, None
+            try:
+                broadcast(frame)
+            except Exception:
+                _LOG.exception("could not broadcast %s", commit)
 
     async def announce(commit: str, changed: list[str], about: dict | None = None) -> None:
         task = news.get("task")
