@@ -1395,6 +1395,7 @@ const open = panel.getBoundingClientRect();
 const body = doc();
 const facts = document.querySelector('.panes > .facts').getBoundingClientRect();
 const main = document.querySelector('.panes > .main').getBoundingClientRect();
+const panesBox = document.querySelector('.panes').getBoundingClientRect();
 const grip = document.getElementById('grip');
 const panes = () => document.querySelector('.panes').getBoundingClientRect().right;
 const inner = el => {
@@ -1447,7 +1448,9 @@ return {
   bodyWidth: body.width, closedWidth,
   factsLeft: facts.left, factsRight: facts.right, factsBottom: facts.bottom,
   factsTop: facts.top, factsWidth: facts.width, mainBottom: main.bottom,
-  panelBottom: open.bottom,
+  panelBottom: open.bottom, mainTop: main.top, panesTop: panesBox.top,
+  panesRight: panesBox.right, factsShown: facts.width > 0 && facts.height > 0,
+  factsShutWidth: document.querySelector('.panes > .facts').getBoundingClientRect().width,
 };
 """
 
@@ -1509,15 +1512,31 @@ def test_the_width_handle_follows_the_panel_open_and_shut(reviewed, tmp_path):
     assert abs(got["gripShut"] - got["panesShut"]) <= 1, got
 
 
-def test_narrower_the_facts_go_on_top_and_the_panel_takes_the_whole_height(reviewed, tmp_path):
+def test_narrower_the_panel_takes_the_place_of_the_facts(reviewed, tmp_path):
+    """jcanton, 2026-12-11, with a screenshot: beside the facts stacked over the
+    document, the panel ran up beside the fields although every comment is about
+    the body, and the fields were squeezed into a third of the height. A band of
+    fields over both was tried and refused. Narrow, the open panel has the facts'
+    column, the whole height, and shutting it brings the facts back.
+
+    And the document does not move. The first version grew `.panes` to the
+    window as well, so the text reflowed under the reader on every open: wider
+    at 1100, where the panel took the facts' place, and narrower at 1300, where
+    three columns split a box too small for them."""
     from browser import chrome, measured_in
 
     _, client = reviewed
-    got = measured_in(chrome(), demo_page(client), tmp_path / "mid.html", 1100, _PAINTED)
-    assert got["factsBottom"] <= got["bodyTop"], got
-    assert got["bodyRight"] <= got["panelLeft"] and got["factsRight"] <= got["panelLeft"], got
-    assert abs(got["panelTop"] - got["factsTop"]) <= 2, got
-    assert got["panelBottom"] >= got["mainBottom"] - 2, got
+    for width in (1100, 1300):
+        got = measured_in(chrome(), demo_page(client), tmp_path / f"mid-{width}.html", width,
+                          _PAINTED)
+        assert not got["factsShown"], (width, got)
+        assert got["bodyRight"] <= got["panelLeft"], (width, got)
+        assert abs(got["panelRight"] - got["panesRight"]) <= 2, (width, got)
+        assert abs(got["panelTop"] - got["panesTop"]) <= 2, (width, got)
+        assert abs(got["mainTop"] - got["panesTop"]) <= 2, (width, got)
+        assert got["panelBottom"] >= got["mainBottom"] - 2, (width, got)
+        assert abs(got["bodyWidth"] - got["closedWidth"]) <= 2, (width, got)
+        assert got["factsShutWidth"] > 0, f"{width}: shutting the panel lost the facts"
 
 
 def test_on_a_phone_the_panel_is_under_the_document(reviewed, tmp_path):

@@ -1012,9 +1012,23 @@ mark.cm.cm-lit.cm-lit-first.cm-lit-last {
    window's width, so the document keeps its measure whether the panel is open or
    not. Not in the split view, which is the window's width already, and not on
    the whole page, whose (0,4,1) hides every pane but the document.
-   (0,4,1) against the base `.panes` (0,1,0) and the split's (0,3,1). */
+   (0,4,1) against the base `.panes` (0,1,0) and the split's (0,3,1).
+
+   **And only where there is room for the whole column**, jcanton, 2026-12-11.
+   Grown to the window instead, `.panes` handed the document the difference: below
+   the three-column query the panel took the facts' place and the document got
+   wider, and just above it the three columns split a box narrower than they
+   need and the document got narrower. Either way opening the panel reflowed
+   the whole text under the reader. So the grow is all or nothing: the clamp is
+   the column when the room `.panes` sits in (`100%`) holds the measure and the
+   column, and 0 when it does not, the 1000 making the step one pixel wide. Not
+   grown, `.panes` is the width it has shut, and the panel takes the facts' place
+   in it. A query cannot say this, because the box whose width it decides is
+   the container it would ask. */
 article.record.with-comments:not(.view-both) .panes {
-  width: calc(var(--measure) + var(--side) + var(--seam));
+  width: calc(var(--measure) + clamp(0px,
+    (100% - var(--measure) - var(--side) - var(--seam) + 1px) * 1000,
+    var(--side) + var(--seam)));
 }
 /* Three columns when they fit: document, comments, facts. 76rem leaves the
    document 31rem, about what it has beside the facts alone at the measure. The
@@ -1035,31 +1049,37 @@ article.record.with-comments:not(.view-both) .panes {
   .panes:has(> .comments:not([hidden])) > .facts { grid-column: 3; }
   .panes:has(> .comments:not([hidden])) > :is(.main, .facts) { grid-row: 1 / -1; }
 }
-/* Narrower, the facts go on top of the document as they do without the panel,
-   and the panel is a column of its own beside both, the whole height. Written
-   with the record and the class weight, (0,6,1), because the editor's own
-   "both span every row" is (0,4,1) and this has to undo it. */
+/* **Narrower, the panel takes the facts' place.** jcanton, 2026-12-11. It
+   was a third column beside the facts stacked over the document, which ran the
+   panel up beside the fields although every comment is about the body, and left
+   the fields one pair a line in a third of the height. A band of fields across
+   the top over both was tried the same day and refused: it cost too much of the
+   height, and it moved between the reading view and the split, which are
+   different widths. So the document keeps its column and the panel has the
+   facts' slot, the whole height, while it is open; shutting it brings the
+   fields back. The facts are not drawn rather than squeezed, and their controls
+   are still in the form, so a Save still sends them.
+
+   With the record and the class weight, (0,6,1), because the editor's own
+   "both span every row" is (0,4,1) and the stacked facts' placement has to be
+   undone too. */
 @container (44rem <= width < 76rem) {
   article.record.with-comments .panes:has(> .comments:not([hidden])) > .facts {
-    grid-column: 1; grid-row: 1; border-left: 0; padding-left: 0;
-    overflow: auto; min-height: 0;
+    display: none;
   }
   article.record.with-comments .panes:has(> .comments:not([hidden])) > .main {
-    grid-column: 1; grid-row: 2; overflow: auto; min-height: 0;
+    grid-column: 1; grid-row: 1 / -1; overflow: auto; min-height: 0;
   }
   .panes > .comments:not([hidden]) {
     grid-column: 2; grid-row: 1 / -1; overflow: auto; min-height: 0;
     border-left: 1px solid var(--line); border-radius: 0; padding: .9rem var(--seam);
   }
 }
-/* The rows that layout needs, for the reading view: the editor has had them
-   since 2026-09-25. On the viewport and not the container, because a container
-   cannot answer a query about itself, and 50rem and not 44 so that wherever
-   this applies the container is wide enough for the placement above; between
-   the two the column is as tall as its content and scrolls with the page. */
-@media (min-width: 50rem) {
-  article.record.with-comments:not(.editing) .panes {
-    grid-template-rows: fit-content(30%) minmax(0, 1fr);
-  }
-}
+/* **Open, the reading view is the height of the frame**, as the editor always
+   is. Reading, `.pagefill` is as tall as what is in it up to the frame, and the
+   two columns left here are scrollports that contribute little: the document
+   and the panel stopped where the panel's own cards ended, 60px short of the
+   footer. The facts used to hide that, being taller than the frame themselves.
+   A definite height lets the one auto row stretch to it. */
+.pagefill:has(> article.record.with-comments) { height: var(--room); }
 """
