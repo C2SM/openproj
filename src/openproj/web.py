@@ -3843,6 +3843,21 @@ def create_app(
             )
         )
 
+    @app.get("/api/graph.json")
+    def graph_json() -> JSONResponse:
+        """The graph's elements, exactly as the page was rendered with them.
+
+        What the graph reads when somebody else saves. It used to fetch its own
+        page for one JSON block, and that page is megabytes of vendored ELK and
+        cytoscape, fetched in every open graph tab for every save, a comment
+        included. `/api/table.json` is the same answer for the table.
+
+        No gate, like that route: the Graph answers at its address in every plan
+        (`reachable`), so there is nothing to refuse, and `SWITCHED` is the census
+        of page routes, which this is not.
+        """
+        return JSONResponse(what_json_can_carry(render._elements(index_now()[1])))
+
     @app.get("/api/table.json")
     def table_json() -> JSONResponse:
         """The table's own payload, exactly as the page was rendered with it.

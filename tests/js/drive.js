@@ -758,8 +758,15 @@ async function run(html, expression, options) {
       // Parsed from the body it was actually given, so a plain-text 500 rejects
       // here exactly as it does in a browser. That rejection is the defect: it
       // took the page's Save with it.
+      //
+      // By the PAGE's `JSON`, for the `TypeError` reason above. Cytoscape's
+      // `data(object)` asks `object.constructor === Object`, and an object parsed
+      // out here answers false, so the graph's repaint set nothing and said it
+      // had: every node kept its old status under a test that called it redrawn.
       json: () => new Promise((resolve, reject) => {
-        try { resolve(JSON.parse(text)); } catch (error) { reject(error); }
+        try { resolve(vm.runInContext('JSON', context).parse(text)); } catch (error) {
+          reject(error);
+        }
       }),
       text: () => Promise.resolve(text),
       // The body as the page would hand it on, e.g. a drawing to its PUT

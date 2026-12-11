@@ -1371,13 +1371,12 @@ applyFilter();
 // reader, which is the disruption a quiet redraw exists to avoid, so this path
 // never asks for a layout (design/plan-news.md, "The graph").
 //
-// A judge and not a list of keys, because the keys cannot say everything this
-// canvas draws. A row carries `blocked_by`, a COUNT of unfinished blockers, and
-// no list: a dependency on a finished record moves no key on any row, and the
-// edge would never have been drawn. Such a save is still in `changed`, so a
-// record whose file changed is asked about even when no key moved, and the
-// refresh below compares the structure itself. `blocked_by` is not loud either:
-// it also falls when a blocker is finished, which is a status somebody set.
+// A judge and not `loud`/`quiet` lists, because two answers here are about
+// whether a record is on this canvas at all: a record that went from somewhere
+// else (an issue, a note) is nothing to a drawing of the plan, and a body is
+// drawn nowhere on it. `parent` and `depends_on` move a box or an edge.
+// `blocked_by` is not loud: it is a count of unfinished blockers and also falls
+// when a blocker is finished, which is a status somebody set.
 function graphNews(news) {
   // No drawing and no avatar is drawn on this canvas.
   if (news.about) return 'none';
@@ -1389,11 +1388,9 @@ function graphNews(news) {
   let said = (news.came || []).length ? 'quiet' : 'none';
   for (const [id, keys] of Object.entries(news.moved)) {
     if (!here.has(id)) continue;
-    if (keys.includes('parent')) return 'loud';
-    // The body is drawn nowhere here, and the page is megabytes to fetch for it.
+    if (keys.includes('parent') || keys.includes('depends_on')) return 'loud';
     if (keys.some(key => key !== 'body')) said = 'quiet';
   }
-  if ((news.changed || []).some(id => here.has(id) && !news.moved[id])) said = 'quiet';
   return said;
 }
 
@@ -1404,34 +1401,46 @@ const setOf = list => [...(list || [])].sort().join(' ');
 // agrees with no commit at all.
 async function graphRefresh() {
   if (!LOADED) return false;
-  const answer = await fetch(location.pathname + location.search,
-                             {headers: {'accept': 'text/html'}});
+  const answer = await fetch('/api/graph.json');
   if (!answer.ok) return false;
-  const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
-  const rows = JSON.parse(fresh.getElementById('elements').textContent)
+  const rows = (await answer.json())
     .map(element => element.data).filter(data => !('source' in data));
   if (rows.length !== cy.nodes().length) return false;
   // The focus is structure, and structure is what this compares first, so a node
   // outside it cannot change what is kept.
   const focused = focusKeeps();
+  const changed = new Set();
   for (const row of rows) {
     const node = cy.getElementById(row.id);
     if (!node.length) return false;
     const was = node.data();
     if ((was.parent || null) !== (row.parent || null)) return false;
-    // The graph's own list, not the row's count, and as a set: an edge is one
-    // whichever order the file lists it in.
+    // Asked again of the elements themselves and not only of the frame's keys: a
+    // catch-up the server could not answer key by key still reaches here.
     if (setOf(was.depends_on) !== setOf(row.depends_on)) return false;
     // A node entering or leaving the filter changes what is laid out, and only a
     // layout can place it.
     if ((!focused || focused.has(row.id)) && matches(was) !== matches(row)) return false;
+    if (JSON.stringify(was) !== JSON.stringify(row)) changed.add(row.id);
   }
   // `data()` will not set `id` or `parent`, and both were just compared equal.
   // Setting the rest restyles each node from its own mappers, so the fill, the
-  // marks and a box's measured name follow; no position is touched.
-  cy.batch(() => rows.forEach(row => cy.getElementById(row.id).data(row)));
+  // marks and a box's measured name follow; no position is touched. It merges,
+  // so a key the row no longer carries is taken off, or the card and `matches()`
+  // would go on reading a value no file holds.
+  cy.batch(() => rows.forEach(row => {
+    const node = cy.getElementById(row.id);
+    const gone = Object.keys(node.data()).filter(key => !(key in row));
+    if (gone.length) node.removeData(gone.join(' '));
+    node.data(row);
+  }));
   drawFocus();
   if (!NOTHING.hidden) drawNothing();
+  // A clicked card is a copy of the row it was opened on, and would go on
+  // describing the old one beside a node repainted with the new. The menu stays:
+  // it may be under a pointer that is choosing, and what it writes is one field
+  // merged against the file as it is now, so its old row costs nothing written.
+  if (changed.has(cardShowing)) hideCardNow();
   return true;
 }
 

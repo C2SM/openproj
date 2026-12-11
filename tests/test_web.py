@@ -2259,6 +2259,7 @@ def test_the_content_stays_public_when_nobody_is_signed_in(secure_client: TestCl
         "/timeline",
         "/api/index.json",
         "/api/table.json",
+        "/api/graph.json",
         "/healthz",
     ):
         assert secure_client.get(route).status_code == 200, route
@@ -8138,6 +8139,28 @@ def test_a_record_created_done_needs_the_date_it_ended(client: TestClient, repo_
 
     made = create(client, {**finished, "end_date": "2026-08-20"})
     assert made.status_code == 201, made.text
+
+
+def test_the_graph_json_is_the_elements_the_graph_page_embeds(client: TestClient):
+    """What the graph re-reads after somebody else's save, so it must be what a
+    reload would draw, by the function that drew it."""
+    page = client.get("/graph").text
+    found = re.search(r'<script id="elements" type="application/json">(.*?)</script>', page, re.S)
+    assert found, "the graph page carries no elements"
+    answer = client.get("/api/graph.json")
+    assert answer.status_code == 200
+    assert answer.json() == json.loads(found.group(1))
+    assert any(e["data"].get("id") == TASK for e in answer.json())
+
+
+def test_the_graph_json_answers_where_the_graph_is_unlisted(tmp_path: Path):
+    """Unlisted is not off (`reachable`): the Graph answers at its address in a
+    plan whose `views` leaves it out, so the page reached there must be able to
+    re-read itself. There is no plan in which the Graph is off to refuse in."""
+    repo = _plan_saying(tmp_path, "views: [table]\n")
+    with TestClient(create_app(repo, auth="dev", secret=SECRET)) as client:
+        assert client.get("/graph").status_code == 200
+        assert client.get("/api/graph.json").status_code == 200
 
 
 def test_a_row_carries_the_end_date_so_the_table_can_tell_what_it_still_needs(

@@ -14,11 +14,16 @@ from .rows import _row
 
 
 def news_between(before: Index, after: Index) -> dict:
-    """Per record id, the sorted row keys whose values differ, plus `body`.
+    """Per record id, the sorted row keys whose values differ, plus `body` and
+    `depends_on`.
 
     `body` is compared on every record, plan or not: an issue or a note has no
     row, so its fields reach its page through `changed` and only its body is
-    named here. A record entering or leaving the plan (a kind switched on or off)
+    named here. `depends_on` is named for the same reason from the other side:
+    the row has no list of dependencies, only `blocked_by`, a count of the
+    unfinished ones, so a dependency on a finished record moved no key at all,
+    and with a body edit beside it the record read as news about its body alone.
+    The graph draws that edge. A record entering or leaving the plan (a kind switched on or off)
     counts as coming or going, because a page that drew it cannot patch a row it
     never had.
     """
@@ -31,6 +36,9 @@ def news_between(before: Index, after: Index) -> dict:
     for record_id in before.records.keys() & after.records.keys():
         if before.records[record_id].body != after.records[record_id].body:
             moved[record_id] = sorted({*moved.get(record_id, []), "body"})
+        # As a set: an edge is one edge whichever order the file lists it in.
+        if set(before.blocked_by.get(record_id, [])) != set(after.blocked_by.get(record_id, [])):
+            moved[record_id] = sorted({*moved.get(record_id, []), "depends_on"})
     appeared = (after.records.keys() - before.records.keys()) | (
         after.plan.keys() - before.plan.keys()
     )

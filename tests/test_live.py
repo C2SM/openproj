@@ -1106,12 +1106,11 @@ def elements_of(page: str) -> list[dict]:
 
 
 def graph_answer(page: str, edit) -> dict:
-    """The graph's own elements after somebody else's save, and only them: the
-    driver overflows its stack parsing a whole page."""
+    """What `/api/graph.json` answers after somebody else's save: the page's own
+    elements, edited."""
     elements = elements_of(page)
     edit(elements)
-    script = f'<script id="elements" type="application/json">{json.dumps(elements)}</script>'
-    return {"text": script}
+    return {"json": elements}
 
 
 def node(elements: list[dict], record: str) -> dict:
@@ -1142,12 +1141,72 @@ def test_a_new_status_is_repainted_where_the_node_already_is(pages: dict[str, st
         here="/graph",
     )["value"]
     assert got["banner"] is False
-    assert got["asked"] == ["/graph"]
+    assert got["asked"] == ["/api/graph.json"]
     assert got["status"] == "in_progress"
     assert got["remarked"], "the node holds the new status and still draws the old marks"
     assert got["label"].endswith("Renamed box"), "a box's name was not redrawn"
     assert got["laid"] == 0, "a repaint laid the graph out again"
     assert got["shown"] == got["all"]
+
+
+def test_a_key_that_left_the_row_leaves_the_node(pages: dict[str, str]):
+    """`data()` merges, so without taking it off the node would go on carrying a
+    value no file holds, for the card and for `matches()` to read."""
+
+    def edit(elements):
+        node(elements, OTHER)["status"] = "in_progress"
+        del node(elements, OTHER)["tags"]
+
+    got = live(
+        headless(pages["graph"]),
+        f"const other = cy.getElementById({json.dumps(OTHER)});"
+        "const before = other.data('tags') !== undefined;"
+        + graph_news(**{OTHER: ["status", "tags"]})
+        # `removeData` leaves the key holding `undefined`, which is cytoscape's
+        # removal: `data('tags')` and the JSON of the row both lose it.
+        + "return {before, banner: !moved.hidden, after: other.data('tags') !== undefined,"
+        " id: other.data('id'), status: other.data('status')};",
+        replies=[graph_answer(pages["graph"], edit)],
+        here="/graph",
+    )["value"]
+    assert got["before"], "the node never carried the key, so nothing could leave"
+    assert got["banner"] is False
+    assert got["after"] is False, "a key the row no longer carries is still on the node"
+    assert (got["id"], got["status"]) == (OTHER, "in_progress")
+
+
+def test_a_card_on_a_repainted_node_is_put_away_and_one_on_another_stays(
+    pages: dict[str, str],
+):
+    def edit(elements):
+        node(elements, OTHER)["status"] = "in_progress"
+
+    # The card asks for the record's body as it opens, and only the first time,
+    # so its answer is given by address and not by turn.
+    shown = (
+        "const sent = fetch; fetch = (u, o) => u === '/api/graph.json' ? sent(u, o)"
+        " : Promise.resolve({ok: true, json: async () => ({html: '<p>body</p>'})});"
+        "const card = async record => { pinCard(cy.getElementById(record).data(), 10, 10);"
+        f" {graph_news(**{OTHER: ['status']})} return !CARD.hidden; }};"
+    )
+    got = live(
+        headless(pages["graph"]),
+        f"{shown} return {{on: await card({json.dumps(OTHER)}), banner: !moved.hidden}};",
+        replies=[graph_answer(pages["graph"], edit)],
+        here="/graph",
+    )["value"]
+    assert got == {"on": False, "banner": False}, "a card kept describing the old row"
+    got = live(
+        headless(pages["graph"]),
+        f"{shown} const before = (pinCard(cy.getElementById({json.dumps(DONE)}).data(), 10,"
+        " 10), !CARD.hidden); hideCardNow();"
+        f" return {{before, on: await card({json.dumps(DONE)}), banner: !moved.hidden}};",
+        replies=[graph_answer(pages["graph"], edit)],
+        here="/graph",
+    )["value"]
+    assert got["before"], "the card never came up in the driver, so nothing was asked"
+    assert got["banner"] is False
+    assert got["on"], "a card on a node nobody changed was put away"
 
 
 def test_a_new_parent_is_a_banner(pages: dict[str, str]):
@@ -1166,6 +1225,61 @@ def test_a_new_parent_is_a_banner(pages: dict[str, str]):
     assert got["parent"] == PITCH
 
 
+def test_a_new_dependency_is_a_banner_even_beside_a_body(pages: dict[str, str]):
+    """`news_between` names `depends_on` when the edges change, including onto a
+    finished record, which moves no row key, and with a body edit beside it."""
+    got = live(
+        headless(pages["graph"]),
+        f"{ASKED} {LAID}"
+        + graph_news(**{OTHER: ["body", "depends_on"]})
+        + "return {banner: !moved.hidden, asked, laid};",
+        here="/graph",
+    )["value"]
+    assert got == {"banner": True, "asked": [], "laid": 0}
+
+
+def test_a_plan_record_that_came_is_a_banner(pages: dict[str, str]):
+    def edit(elements):
+        elements.append({"data": {**node(elements, OTHER), "id": "task-zzzzzz"}})
+
+    news = change(came=["task-zzzzzz"])
+    got = live(
+        headless(pages["graph"]),
+        f"{ASKED} {LAID} frame({json.dumps(news)}); await settle();"
+        "return {banner: !moved.hidden, asked, laid, nodes: cy.nodes().length};",
+        replies=[graph_answer(pages["graph"], edit)],
+        here="/graph",
+    )["value"]
+    assert got["banner"], "a node arrived and the graph said nothing"
+    assert got["asked"] == ["/api/graph.json"]
+    assert got["laid"] == 0
+    assert got["nodes"] == len([e for e in elements_of(pages["graph"]) if "id" in e["data"]])
+
+
+def test_a_record_that_came_off_the_plan_is_nothing(pages: dict[str, str]):
+    news = change(came=["issue-zzzzzz"])
+    got = live(
+        headless(pages["graph"]),
+        f"{ASKED} frame({json.dumps(news)}); await settle();"
+        "return {banner: !moved.hidden, asked};",
+        replies=[graph_answer(pages["graph"], lambda elements: None)],
+        here="/graph",
+    )["value"]
+    assert got == {"banner": False, "asked": ["/api/graph.json"]}
+
+
+def test_a_node_that_went_is_a_banner_and_a_record_elsewhere_is_not(pages: dict[str, str]):
+    got = live(
+        headless(pages["graph"]),
+        f"{ASKED} frame({json.dumps(change(C, went=['issue-zzzzzz']))}); await settle();"
+        "const elsewhere = !moved.hidden;"
+        f"frame({json.dumps(change(D, went=[OTHER]))}); await settle();"
+        "return {elsewhere, banner: !moved.hidden, asked};",
+        here="/graph",
+    )["value"]
+    assert got == {"elsewhere": False, "banner": True, "asked": []}
+
+
 def test_a_status_that_takes_a_node_out_of_the_filter_is_a_banner(pages: dict[str, str]):
     def edit(elements):
         node(elements, OTHER)["status"] = "in_progress"
@@ -1182,30 +1296,29 @@ def test_a_status_that_takes_a_node_out_of_the_filter_is_a_banner(pages: dict[st
     )["value"]
     assert got["before"], "the filter does not show the node, so nothing leaves it"
     assert got["banner"], "a node left the filter and the graph said nothing"
-    assert got["asked"] == ["/graph?status=ready"]
+    assert got["asked"] == ["/api/graph.json"]
     assert got["status"] == "ready", "the graph took part of a frame it could not take whole"
     assert got["laid"] == 0
 
 
-def test_a_dependency_that_moves_no_row_key_is_still_a_banner(pages: dict[str, str]):
-    """A dependency on a finished record changes no key on any row: `blocked_by`
-    counts unfinished blockers, and nothing waits any longer than it did. The
-    file changed all the same, and the graph draws the edge."""
+def test_a_dependency_the_frame_did_not_name_is_still_a_banner(pages: dict[str, str]):
+    """The refresh compares the edges itself and does not trust the frame's keys
+    alone: news merged out of two frames, or a server older than `depends_on`."""
 
     def edit(elements):
         node(elements, OTHER)["depends_on"] = [DONE]
         elements.append({"data": {"source": DONE, "target": OTHER, "kind": "depends"}})
 
-    news = change(changed=[OTHER])
     got = live(
         headless(pages["graph"]),
-        f"{ASKED} {LAID} frame({json.dumps(news)}); await settle();"
-        f"return {{banner: !moved.hidden, asked, laid, edges: cy.edges().length}};",
+        f"{ASKED} {LAID}"
+        + graph_news(**{OTHER: ["status"]})
+        + "return {banner: !moved.hidden, asked, laid, edges: cy.edges().length};",
         replies=[graph_answer(pages["graph"], edit)],
         here="/graph",
     )["value"]
     assert got["banner"], "a new edge reached the graph and was not drawn or announced"
-    assert got["asked"] == ["/graph"]
+    assert got["asked"] == ["/api/graph.json"]
     assert got["laid"] == 0
     assert got["edges"] == 0
 
@@ -1237,8 +1350,7 @@ setTimeout(async () => {
   };
   await frames();
   const before = {where: where(), pixel: pixel()};
-  window.fetch = () => Promise.resolve(
-    {ok: true, text: () => Promise.resolve(%(answer)s)});
+  window.fetch = () => Promise.resolve({ok: true, json: () => Promise.resolve(%(answer)s)});
   onPlanNews({data: JSON.stringify(%(news)s)});
   await new Promise(resolve => setTimeout(resolve, 300));
   await frames();
@@ -1264,8 +1376,8 @@ def test_a_repaint_in_chrome_moves_no_box_and_changes_the_fill(
 
     script = _REPAINT_IN_CHROME % {
         "record": json.dumps(OTHER),
-        # Written `<\\/` in the script, or the answer's own `</script>` ends it.
-        "answer": json.dumps(graph_answer(pages["graph"], edit)["text"]).replace("</", "<\\/"),
+        # Written `<\\/` in the script, or a `</script>` in a title would end it.
+        "answer": json.dumps(graph_answer(pages["graph"], edit)["json"]).replace("</", "<\\/"),
         "news": json.dumps(change(changed=[OTHER], moved={OTHER: ["status"]})),
     }
     where = tmp_path / "graph.html"

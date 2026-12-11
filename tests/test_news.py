@@ -87,3 +87,27 @@ def test_the_same_index_twice_is_no_news():
     records, config = _seed()
     i = _index(records, config)
     assert news_between(i, i) == {"moved": {}, "came": [], "went": []}
+
+
+def test_a_dependency_on_a_finished_record_moves_depends_on():
+    """`blocked_by` on a row counts unfinished blockers, so a dependency on a done
+    record moves no row key at all, and a body edit in the same commit made the
+    record look like news about its body alone. The graph draws the edge."""
+    records, config = _seed()
+    before = _index(records, config)
+    done = next(r.id for r in records if r.id in before.plan and r.status == "done")
+    old = next(r for r in records if r.id == LEAF)
+    after = _index(
+        _edited(records, LEAF, depends_on=[*old.depends_on, done], body=old.body + "\nMore.\n"),
+        config,
+    )
+    assert news_between(before, after)["moved"] == {LEAF: ["body", "depends_on"]}
+
+
+def test_the_same_dependencies_in_another_order_are_no_news():
+    records, config = _seed()
+    before = _index(records, config)
+    others = [r.id for r in records if r.id in before.plan and r.id != LEAF][:2]
+    first = _index(_edited(records, LEAF, depends_on=others), config)
+    second = _index(_edited(records, LEAF, depends_on=others[::-1]), config)
+    assert news_between(first, second)["moved"] == {}
