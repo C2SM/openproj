@@ -1435,24 +1435,46 @@ def others(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
         return got
 
 
-def test_the_timeline_says_so_when_a_bar_moves(others: dict[str, str]):
+# What the timeline is asked about, keyed by what it is, with the answer it owes. BAR is a
+# record it draws and ELSEWHERE one it does not. `effort_weeks` was the key the first version
+# of this test moved, and no row has it: the keys are `_row`'s and the stored fields' names.
+TIMELINE_NEWS = {
+    "a drawn bar's size": ({"BAR": ["person_weeks", "end"]}, [], "loud"),
+    "a drawn bar's status": ({"BAR": ["status"]}, [], "loud"),
+    "a drawn bar's body": ({"BAR": ["body"]}, [], "none"),
+    "a drawn bar's comment": ({"BAR": ["comments"]}, [], "none"),
+    "a ticked box on a drawn bar": ({"BAR": ["body", "progress", "progress_text"]}, [], "loud"),
+    "a record off the chart gains a bar": ({"ELSEWHERE": ["start", "end", "status"]}, [], "loud"),
+    "a record off the chart, its body": ({"ELSEWHERE": ["body", "title"]}, [], "none"),
+    "a task created": ({}, ["task-zzzzzz"], "loud"),
+    "an issue created": ({}, ["issue-zzzzzz"], "none"),
+    "a note created": ({}, ["note-zzzzzz"], "none"),
+}
+
+
+@pytest.mark.parametrize("name", list(TIMELINE_NEWS))
+def test_the_timeline_says_so_when_what_it_draws_moves(others: dict[str, str], name: str):
+    moved, came, said = TIMELINE_NEWS[name]
     drawn_ids = re.findall(r'<rect[^>]*data-id="([^"]+)"', others["timeline"])
     assert drawn_ids, "the timeline drew no bars, so nothing was asked about"
-    bar = drawn_ids[0]
-    news = change(changed=[bar], moved={bar: ["effort_weeks"]})
+    named = {"BAR": drawn_ids[0], "ELSEWHERE": "task-zzzzzz"}
+    moved = {named[key]: keys for key, keys in moved.items()}
+    news = change(changed=sorted(moved), moved=moved, came=came)
+    got = live(others["timeline"], f"return planNews({json.dumps(news)}, LIVE);")["value"]
+    assert got == said
+
+
+def test_the_timeline_says_so_when_a_bar_moves(others: dict[str, str]):
+    drawn_ids = re.findall(r'<rect[^>]*data-id="([^"]+)"', others["timeline"])
+    news = change(changed=[drawn_ids[0]], moved={drawn_ids[0]: ["start", "end"]})
     got = live(
         others["timeline"],
-        "const answers = {"
-        f"  drawn: planNews({json.dumps(news)}, LIVE),"
-        "  elsewhere: planNews({commit: 'b', changed: ['nothing-here'],"
-        "    moved: {'nothing-here': ['status']}, came: [], went: []}, LIVE),"
-        "  unknown: planNews({unknown: true}, LIVE)};"
+        "const unknown = planNews({unknown: true}, LIVE);"
         f"frame({json.dumps(news)});"
         "await settle();"
-        "return {answers, banner: !moved.hidden};",
+        "return {unknown, banner: !moved.hidden};",
     )["value"]
-    assert got["answers"] == {"drawn": "loud", "elsewhere": "none", "unknown": "loud"}
-    assert got["banner"], "a bar the chart draws moved and nothing was said"
+    assert got == {"unknown": "loud", "banner": True}, "a bar the chart draws moved in silence"
 
 
 def test_help_never_says_the_plan_changed(others: dict[str, str]):
