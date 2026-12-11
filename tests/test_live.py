@@ -39,6 +39,10 @@ PRELUDE = (
 )
 
 
+# The one page the shell tests borrow as a page of no opinion: set by the `page` fixture.
+_BARE_PAGE: dict[str, str] = {}
+
+
 @pytest.fixture(scope="module")
 def page(tmp_path_factory: pytest.TempPathFactory) -> str:
     path = tmp_path_factory.mktemp("live") / "plan.git"
@@ -46,7 +50,8 @@ def page(tmp_path_factory: pytest.TempPathFactory) -> str:
     commit_directly(path, SEED, "seed the corpus")
     with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
         client.cookies.set(SESSION_COOKIE, sign_session(ANN, SECRET))
-        return client.get("/people").text
+        _BARE_PAGE["page"] = text = client.get("/people").text
+        return text
 
 
 @pytest.fixture(scope="module")
@@ -57,14 +62,20 @@ def drawn(page: str) -> str:
     return found.group(1)
 
 
-def live(page: str, body: str, own: bool = False, **options: object) -> dict:
+def live(
+    page: str, body: str, own: bool = False, bare: bool | None = None, **options: object
+) -> dict:
     """Run `body` inside an async function after the prelude and hand back its
     value, failing on any error the expression itself raised.
 
     `/people` registers for icons now, so the shell tests that use it as a page of no
     opinion start by clearing that registration, and say what they want with `live(...)`.
-    `own` keeps the page's own, for the tests that are about it."""
-    clear = "live(null);" if "peopleRefresh" in page and not own else ""
+    `own` keeps the page's own, for the tests that are about it. `bare` is the explicit
+    form of the same decision: pass `bare=False` on any other page to keep its own, and
+    `bare=True` to clear it; left alone it is True only for the `/people` fixture `page`."""
+    if bare is None:
+        bare = page is _BARE_PAGE.get("page") and not own
+    clear = "live(null);" if bare else ""
     answer = run_js(
         page,
         f"(async () => {{ {clear} {PRELUDE} await settle(); {body} }})()",
@@ -1467,6 +1478,16 @@ def test_the_create_form_never_says_the_plan_changed(others: dict[str, str]):
     found = re.search(r"if \(typeof live === 'function'\) live\((\{judge: \(\) => 'none'\})\);",
                       others["new"])
     assert found, "/new does not register a page that is never about the plan"
+    got = live(
+        others["people"],
+        f"live({found.group(1)});"
+        f"const news = {json.dumps(change(changed=['task-1'], moved={'task-1': ['status']}))};"
+        "frame(news); frame({unknown: true}); frame({commit: 'c', changed: []});"
+        "await settle();"
+        "return {banner: !moved.hidden, said: planNews(news, LIVE),"
+        "        icon: planNews({about: 'icon', moved: {}, came: [], went: []}, LIVE)};",
+    )["value"]
+    assert got == {"banner": False, "said": "none", "icon": "none"}
 
 
 def test_the_cycles_index_is_loud_only_for_a_cycle(others: dict[str, str]):
@@ -1525,6 +1546,20 @@ def test_people_with_an_unreadable_answer_get_the_banner(others: dict[str, str])
         others["people"],
         f"frame({json.dumps(news)}); await settle(); return !moved.hidden;",
         replies=[{"status": 500, "text": "no"}],
+        here="/people",
+        own=True,
+    )["value"]
+    assert got is True
+
+
+def test_people_given_a_page_that_is_not_theirs_get_the_banner(others: dict[str, str]):
+    """A session that ran out answers 200 with the sign-in page: no roster in it, and
+    swapping nothing in would have called the page up to date."""
+    news = {"commit": B, "changed": [], "moved": {}, "came": [], "went": [], "about": "icon"}
+    got = live(
+        others["people"],
+        f"frame({json.dumps(news)}); await settle(); return !moved.hidden;",
+        replies=[{"text": "<!doctype html><title>Sign in</title><p>Sign in to continue</p>"}],
         here="/people",
         own=True,
     )["value"]

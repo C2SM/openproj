@@ -3291,7 +3291,7 @@ def test_the_page_never_reports_its_own_write_to_itself(page: str, client: TestC
     # Announced even when refused, or one 409 holds every later event forever.
     assert re.search(r"\} finally \{.*?openproj:wrote", body, re.S)
 
-    assert "window.SHOWING = Object.keys(DATA.rows);" in body, (
+    assert "ids: () => Object.keys(DATA.rows)" in body, (
         "the table has no id in its URL, so it says what it is looking at"
     )
 

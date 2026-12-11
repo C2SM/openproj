@@ -569,6 +569,43 @@ NO_PLAN_NEWS: dict[str, str] = {
 }
 
 
+class _ScriptText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.scripts: list[str] = []
+        self._in = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self._in = True
+            self.scripts.append("")
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self._in = False
+
+    def handle_data(self, data):
+        if self._in:
+            self.scripts[-1] += data
+
+
+def registers_for_news(page: str) -> bool:
+    """Whether a `<script>` element of the page calls `live(` outside a comment.
+
+    Asked of the parsed scripts and not of the page text: the stylesheet and the
+    prose are inlined too, and the shell's own `function live(spec)` is why a bare
+    `live(` proves nothing — the registration is the guarded call every page makes.
+    """
+    parser = _ScriptText()
+    parser.feed(page)
+    for source in parser.scripts:
+        code = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+        code = re.sub(r"^\s*//.*$", "", code, flags=re.M)
+        if re.search(r"if \(typeof live === 'function'\)\s*\{?\s*live\(", code):
+            return True
+    return False
+
+
 def test_every_page_registers_for_plan_news(tmp_path: Path):
     """A page nobody decided about is loud for every frame, which is how a page
     that is never about the plan came to say "The plan changed" for every save.
@@ -598,10 +635,9 @@ def test_every_page_registers_for_plan_news(tmp_path: Path):
                     route.path_regex.match(where)
                 ):
                     if _is_page(route):
-                        text = client.get(url).text
-                        registered[route.path] = registered.get(route.path, True) and (
-                            "live({" in text
-                        )
+                        registered[route.path] = registered.get(
+                            route.path, True
+                        ) and registers_for_news(client.get(url).text)
                     break
     assert pages, "no HTML GET routes at all, so nothing was checked"
     unnamed = {route for route in pages if route not in registered}

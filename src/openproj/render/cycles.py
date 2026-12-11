@@ -2344,6 +2344,10 @@ async function peopleRefresh() {
                               {headers: {'accept': 'text/html'}});
     if (!answer.ok) return false;
     const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
+    // A 200 that is not this page — a sign-in page after the session ran out — has no
+    // roster, and swapping nothing in is not "up to date". A plan nobody is named in
+    // still has the table, so its emptiness is not mistaken for that.
+    if (!fresh.getElementById('roles')) return false;
     for (const group of GROUPS) {
       const there = [...fresh.querySelectorAll('tbody.person')]
         .find(one => one.dataset.login === group.dataset.login);
