@@ -833,9 +833,12 @@ def run_js(html: str, expression: str = "null", **options: object) -> dict:
     """
     if shutil.which("node") is None:  # pragma: no cover - depends on the machine
         pytest.skip("node is not installed, so the shipped JavaScript cannot be driven")
+    # One JSON document on stdin and nothing but the script on the command line:
+    # Linux refuses any single argv string over 128 KiB, and a reply that is a
+    # whole served page is past that.
     result = subprocess.run(
-        ["node", str(DRIVER), expression, json.dumps(options)],
-        input=html,
+        ["node", str(DRIVER)],
+        input=json.dumps({"html": html, "expression": expression, "options": options}),
         capture_output=True,
         text=True,
         timeout=120,

@@ -1221,8 +1221,12 @@ let input = '';
 process.stdin.setEncoding('utf-8');
 process.stdin.on('data', chunk => { input += chunk; });
 process.stdin.on('end', async () => {
-  const options = JSON.parse(process.argv[3] || '{}');
-  const answer = await run(input, process.argv[2] || 'null', options);
+  // Everything arrives on stdin, the expression and the options included. Linux
+  // caps one argv string at 128 KiB (`MAX_ARG_STRLEN`) and macOS does not, so a
+  // reply carrying a whole page went green on a laptop and answered `Argument
+  // list too long: 'node'` on CI.
+  const asked = JSON.parse(input);
+  const answer = await run(asked.html, asked.expression || 'null', asked.options || {});
   // Written and then left to drain. `process.exit` here truncates the answer on
   // a pipe, and the table's is a hundred kilobytes of markup.
   process.stdout.write(JSON.stringify(answer));
