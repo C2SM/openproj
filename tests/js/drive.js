@@ -21,7 +21,7 @@
 // answer from `fetch`, and a clock the test controls. Hence the options below.
 // Without them the driver behaves exactly as it always did.
 //
-// Usage: node drive.js '<expression>' '<options json>'  < page.html
+// Usage: node drive.js  < {"html": page, "expression": "...", "options": {...}}
 // Options: {page: true}      the page's markup is parsed, so document queries
 //                            answer from it instead of from a phantom;
 //          {replies: [...]}  {status, json} or {status, text} per fetch, in
@@ -480,6 +480,12 @@ class Element {
 
   insertAdjacentElement(_where, node) { node.parentNode = this.parentNode; return node; }
   insertAdjacentHTML(_where, html) { WRITTEN.push(String(html)); }
+  // A no-op, and a page that takes an element out is not asked about here: a
+  // removed element stays where it was. `redrawRecord`'s removal of the derived
+  // fact rows is asked of Chrome instead
+  // (`test_a_derived_row_the_plan_drops_leaves_the_page_in_chrome`). Made real,
+  // this changes what every page script that calls it leaves behind, under a
+  // suite that has only ever run against the no-op.
   remove() {}
   focus() {}
   blur() {}

@@ -1841,6 +1841,61 @@ def test_reading_redraws_a_new_status_without_a_banner(record_pages: dict[str, s
     assert got["body"], "the document was swapped as well as the facts"
 
 
+_DERIVED_IN_CHROME = """
+<script>
+addEventListener('load', () => setTimeout(() => {
+  const article = html => new DOMParser().parseFromString(html, 'text/html')
+    .querySelector('article.record[id]');
+  const here = document.querySelector('article.record[id]');
+  const derived = box => [...box.querySelectorAll('aside.facts dt.derived')]
+    .map(dt => dt.textContent.trim());
+  const shaping = article(%(shaping)s);
+  const again = article(%(again)s);
+  // Read before the redraws, which move the fresh rows out of these copies.
+  const wanted = [derived(shaping), derived(again)];
+  const before = derived(here);
+  const into = redrawRecord(here, shaping);
+  const shaped = derived(here);
+  const back = redrawRecord(here, again);
+  window.REPORT = {before, shaped, after: derived(here), into, back, wanted,
+    rows: [here.querySelectorAll('aside.facts dt').length,
+           here.querySelectorAll('aside.facts dd').length]};
+}, 300));
+</script>
+"""
+
+
+def test_a_derived_row_the_plan_drops_leaves_the_page_in_chrome(
+    record_pages: dict[str, str], tmp_path
+):
+    """`redrawRecord` takes the derived rows out and puts the fresh ones in, and the
+    taking out had never run against a DOM that removes: `tests/js/drive.js` answers
+    `remove()` by doing nothing. Asked of a browser, there and back again: a status
+    moved back to shaping brings rows of its own, and moving it on must take them
+    away rather than leave them stacked beside the ones that replace them."""
+    from browser import chrome, in_a_live_page
+
+    shaping, again = article_of(record_pages["shaping"], TASK), article_of(
+        record_pages["record"], TASK
+    )
+    script = _DERIVED_IN_CHROME % {
+        # Written `<\\/` in the script, or a `</script>` in a field would end it.
+        "shaping": json.dumps(shaping).replace("</", "<\\/"),
+        "again": json.dumps(again).replace("</", "<\\/"),
+    }
+    where = tmp_path / "record.html"
+    where.write_text(record_pages["record"].replace("</body>", script + "</body>"))
+    got, said = in_a_live_page(chrome(), where.as_uri(), "window.REPORT", tmp_path / "profile")
+    assert got, f"the page reported nothing: {said}"
+    assert got["into"] is True and got["back"] is True, "a redraw was refused"
+    assert got["wanted"][0] != got["wanted"][1], "shaping draws the same derived rows"
+    assert got["shaped"] == got["wanted"][0]
+    assert got["after"] == got["wanted"][1] == got["before"], (
+        f"the rows shaping brought were not taken away: {got['after']}"
+    )
+    assert got["rows"][0] == got["rows"][1], "a derived <dt> left without its <dd>, or the reverse"
+
+
 def test_reading_says_so_when_the_body_changed(record_pages: dict[str, str]):
     news = change(changed=[TASK], moved={TASK: ["body"]})
     got = live(
