@@ -7819,8 +7819,12 @@ def test_the_kind_control_actually_changes_the_kind_in_a_real_browser(
     assert json.loads(opened)["chip"] is False, "the chip and its picker are both up"
     # jcanton, 2026-12-11: the chip was 26px of the meta line's own font and the
     # picker 24, so pressing it moved everything under the heading.
-    lines = {json.loads(one)["line"] for one in (reading, editing, opened)}
-    assert len(lines) == 1, f"the meta line changes height as the chip opens: {lines}"
+    # To a quarter of a pixel: Chrome on Linux lays the select out at 21.125 and
+    # the chip at 21.140625, a 64th of a pixel that nobody sees.
+    lines = [json.loads(one)["line"] for one in (reading, editing, opened)]
+    assert max(lines) - min(lines) < 0.25, (
+        f"the meta line changes height as the chip opens: {lines}"
+    )
     # And clicking outside the picker without choosing used to leave it up until
     # the page left edit mode.
     put_back = json.loads(left)
