@@ -191,6 +191,20 @@ def test_the_judge_decides_alone(page: str):
     assert got == ["quiet", "none"]
 
 
+@pytest.mark.parametrize("answer", ["undefined", "'Quiet'", "'loudly'", "null", "true"])
+def test_a_judge_that_says_neither_quiet_nor_none_is_the_banner(page: str, answer: str):
+    """A judge that falls off its end, or answers a word the shell does not know, has
+    not said the page can take this news: silence there is a page gone stale."""
+    got = live(
+        page,
+        f"live(spec({{judge: () => {answer}}}));"
+        f"frame({json.dumps(change(changed=['task-1'], moved={'task-1': ['status']}))});"
+        "await settle();"
+        "return {banner: !moved.hidden, refreshed: spied.length};",
+    )["value"]
+    assert got == {"banner": True, "refreshed": 0}
+
+
 def test_an_upload_is_never_news(page: str):
     news = change(about="asset")
     got = live(

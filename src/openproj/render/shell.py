@@ -6082,8 +6082,11 @@ function hear(news, missed = false) {
   // that cannot say what it shows is a page that shows the banner.
   let said = 'loud';
   try { said = planNews(news, LIVE); } catch {}
-  if (said === 'loud') showMoved(news);
-  else if (said === 'quiet') quietly(news);
+  // Two answers are named and everything else is the banner: a judge that fell off
+  // its end (`undefined`) or answered 'Quiet' is a page that has not said it can
+  // take this, and silence there is a page gone stale without a word.
+  if (said === 'quiet') quietly(news);
+  else if (said !== 'none') showMoved(news);
 }
 
 // One refresh at a time. A page's refresh fetches and swaps, and three frames in
