@@ -2244,13 +2244,6 @@ function recordsShown() {
 
 const writingIn = () => document.querySelector('article.record.editing');
 
-// Whether a document on this page shows the drawing, by file name, the way
-// `refreshDrawing` finds it: the `src` carries the `?v=` of an earlier save.
-function embedsDrawing(id) {
-  return [...document.querySelectorAll('article.record img')].some(img =>
-    (img.getAttribute('src') || '').split(/[?#]/)[0].endsWith('/' + id + '.png'));
-}
-
 // **Writing, the banner is this record's file changing outside the room**, and
 // nothing else is news: jcanton ruled out a tick in a child moving the progress
 // panel, and dates and chips around the editor. Unknown news may be this file, so
@@ -2265,7 +2258,7 @@ function embedsDrawing(id) {
 // its file. Unknown news may be a body, so it is the banner. A comment alone is
 // nothing: `openproj:comments` redraws the panel already.
 function recordNews(news) {
-  if (news.about === 'drawing') return embedsDrawing(news.drawing) ? 'quiet' : 'none';
+  if (news.about === 'drawing') return showsDrawing(news.drawing) ? 'quiet' : 'none';
   if (news.about) return 'none';
   if (news.unknown || !news.moved) return 'loud';
   const changed = news.changed || [];
@@ -2395,8 +2388,7 @@ function redrawRecord(here, there) {
 // where it is looked at. A drawing is its picture asked for again, wherever it is.
 async function recordRefresh(news) {
   if (news.about === 'drawing') {
-    if (typeof refreshDrawing !== 'function') return false;
-    refreshDrawing('drawings/' + news.drawing + '.png');
+    refreshDrawing(news.drawing);
     return true;
   }
   const hold = () => {

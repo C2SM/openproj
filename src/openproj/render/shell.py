@@ -2901,6 +2901,69 @@ const ANNOUNCE = document.getElementById('announce');
 const esc = value => String(value ?? '').replace(/[&<>"]/g,
   c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 
+// Every picture on this page of the drawing `id`, and the one question of it the
+// pages ask: the record page and the slide view to judge a saved drawing,
+// `refreshDrawing` to re-stamp it, the deck to know whether to swap. Three copies
+// of it disagreed: one looked only inside a record's article, one matched the
+// directory and one only the file name.
+//
+// By the resolved path and not the attribute: `_image` writes `links.repo + path`,
+// so the page says `/drawings/…` where the news says the id, and a `?v=` from an
+// earlier save hangs off the end. An inlined picture (the deck, the slide
+// preview) has a `data:` address that names nothing, so its path is read off the
+// `data-src` `_image` leaves beside it.
+function drawingImages(id) {
+  const tail = '/drawings/' + id + '.png';
+  return [...document.querySelectorAll('img')].filter(img => {
+    const named = img.getAttribute('data-src') || img.getAttribute('src') || '';
+    try {
+      return new URL(named, location.href).pathname.endsWith(tail);
+    } catch {
+      return false;
+    }
+  });
+}
+const showsDrawing = id => drawingImages(id).length > 0;
+
+// Every picture on the page of the drawing `id`, asked for again.
+//
+// A re-save writes the same file and deliberately does not touch the body —
+// the path is stable, which is the whole point of it (`design/drawings.md`,
+// "Where the bytes live"). So nothing on the page has any reason to re-render:
+// the preview beside the writing re-renders when the TEXT changes, the text did
+// not change, and the `<img>` it drew earlier is still the same element holding
+// the bitmap it decoded the first time. `/drawings/` answers `cache-control:
+// no-cache` with an ETag and would serve the new bytes to anybody who asked.
+// The bug was never the bytes or the headers. Nobody asked.
+//
+// **The `?v=` is what makes this an ask rather than a hope.** Assigning an
+// identical `src` is a no-op, and even a freshly built element with the same
+// URL may be answered from the memory cache without a revalidation — which is
+// a thing browsers are allowed to differ on, and this had to work rather than
+// work here (`design/probes/` has the house rule; a measured zero beats a
+// reasoned one). A query string the server never reads cannot be answered from
+// anywhere but the network. It lives only until the pane next re-renders and
+// builds a clean `<img>`, by which time the fetch has already happened.
+//
+// Here and not beside the drawing editor, which it was: every page that can
+// show a drawing can be told one was saved, and a page without this was a page
+// that could only put the banner up for it. An inlined picture has no address to
+// ask again and is left to the page that inlined it, which draws it again.
+function refreshDrawing(id) {
+  const stamp = Date.now();
+  for (const img of drawingImages(id)) {
+    let at;
+    try {
+      at = new URL(img.getAttribute('src') || '', location.href);
+    } catch {
+      continue;
+    }
+    if (at.protocol === 'data:') continue;
+    at.search = 'v=' + stamp;
+    img.src = at.href;
+  }
+}
+
 // Every shortcut this page can have, from `render/keys.py`, which is the only
 // place a key or its words are written. See `design/keyboard-shortcuts.md`.
 const KEYS = {{ keys|tojson }};

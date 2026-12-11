@@ -1859,22 +1859,92 @@ def test_the_slide_view_redraws_a_drawing_its_slide_draws(record_pages: dict[str
     assert got["elsewhere"] == "none"
     assert got["asked"] == ["/api/slide/preview"], "the slide was not drawn again"
     assert got["drawn"] == inlined
-    assert got["restamped"] == ["drawings/draw-0a0b0c.png"]
+    assert got["restamped"] == ["draw-0a0b0c"]
     assert got["banner"] is False
 
 
-def test_the_slide_view_says_so_where_it_cannot_ask_again(record_pages: dict[str, str]):
-    """The document on the left links the drawing by address; with nothing on the
-    page to ask for it again, keeping the old picture in silence is the one wrong
-    answer."""
+def test_a_drawing_is_found_by_its_path_wherever_and_however_a_page_draws_it(
+    record_pages: dict[str, str],
+):
+    """`drawingImages` is the one answer to "does this page show drawing X", which three
+    copies answered three ways. A `?v=` from an earlier save and an inlined picture's
+    `data-src` are the same drawing; a name that only ends the same way is not."""
     got = live(
         record_pages["slide"],
-        "refreshDrawing = undefined;"
         "document.querySelector('.doc.read').innerHTML ="
-        " '<p><img src=\"/drawings/draw-0a0b0c.png?v=1\" alt=\"\"></p>';"
-        f"frame({{...{json.dumps(DRAWING_NEWS)}, drawing: 'draw-0a0b0c'}}); await settle();"
-        "return !moved.hidden;",
-        replies=[{"json": {"html": ""}}],
+        " '<p><img src=\"/drawings/draw-0a0b0c.png?v=1\" alt=\"\"></p>'"
+        " + '<p><img src=\"/drawings/xdraw-0a0b0c.png\" alt=\"\"></p>';"
+        "document.getElementById('preview').innerHTML ="
+        " '<img src=\"data:image/png;base64,AAAA\" data-src=\"/drawings/draw-111111.png\">';"
+        "const before = document.querySelector('.doc.read img').getAttribute('src');"
+        "refreshDrawing('draw-0a0b0c');"
+        "return {linked: drawingImages('draw-0a0b0c').length,"
+        " inlined: showsDrawing('draw-111111'), absent: showsDrawing('raw-0a0b0c'),"
+        " before, after: document.querySelector('.doc.read img').getAttribute('src'),"
+        " data: document.querySelector('#preview img').getAttribute('src')};",
         here=f"/detail/{TASK}",
     )["value"]
-    assert got is True
+    assert got["linked"] == 1, "the ?v= of an earlier save hid the drawing, or a lookalike matched"
+    assert got["inlined"] is True, "an inlined picture's own path was not read"
+    assert got["absent"] is False
+    assert got["after"] != got["before"] and "/drawings/draw-0a0b0c.png?v=" in got["after"]
+    assert got["data"] == "data:image/png;base64,AAAA", "an inlined picture was re-addressed"
+
+
+# What the deck is asked about, as `{name: news}`, and what it must answer. Each of the
+# first three was 'none' while the deck registered `quiet: '*'` over its slides' ids, and
+# each is a deck that went stale in front of the room: a slide edited (`slide` is no row
+# key), the cycle's own goal or order, and work bet into the cycle (it has no slide yet).
+DECK_NEWS = {
+    "a slide edited": ({"changed": ["RECORD"], "moved": {"RECORD": ["slide"]}}, "quiet"),
+    "a slide edited, told only in changed": ({"changed": ["RECORD"], "moved": {}}, "quiet"),
+    "the cycle's goal": ({"changed": ["cycle-37"], "moved": {}}, "quiet"),
+    "work bet in": ({"changed": ["task-zzzzzz"], "moved": {"task-zzzzzz": ["cycle"]}}, "quiet"),
+    "work filed under a bet": (
+        {"changed": ["task-zzzzzz"], "moved": {"task-zzzzzz": ["parent"]}},
+        "quiet",
+    ),
+    "a bet renamed": ({"changed": ["UNDER"], "moved": {"UNDER": ["title"]}}, "quiet"),
+    "another cycle": ({"changed": ["cycle-36"], "moved": {}}, "none"),
+    "a record elsewhere": (
+        {"changed": ["issue-zzzzzz"], "moved": {"issue-zzzzzz": ["body"]}},
+        "none",
+    ),
+    "everything": ({"changed": [], "unknown": True}, "quiet"),
+}
+
+
+@pytest.mark.parametrize("name", list(DECK_NEWS))
+def test_the_deck_hears_what_it_draws(pages: dict[str, str], name: str):
+    news, said = DECK_NEWS[name]
+    got = live(
+        pages["deck"],
+        # The fixture's one slide is its own bet; what a slide under a bet carries is
+        # `test_a_slide_names_the_bet_it_is_under`'s (test_deck.py).
+        "const slide = document.querySelector('#sheets .slide[data-at]');"
+        "slide.dataset.under = 'pitch-zzzzzz';"
+        "const swap = text => text.split('RECORD').join(slide.dataset.id)"
+        ".split('UNDER').join(slide.dataset.under);"
+        f"const news = JSON.parse(swap({json.dumps(json.dumps(news))}));"
+        "return {said: planNews({commit: " + json.dumps(B) + ", came: [], went: [], ...news},"
+        " LIVE), slide: slide.dataset.id, under: slide.dataset.under};",
+        here="/deck/37",
+    )["value"]
+    assert got["slide"] and got["under"], "no slide on the deck is under a bet"
+    assert got["said"] == said
+
+
+def test_the_deck_redraws_a_drawing_it_inlines(pages: dict[str, str]):
+    """The deck inlines every picture as `data:`, so only the path `_image` leaves in
+    `data-src` says which drawing it is; without it a re-saved drawing stayed stale."""
+    news = {"commit": B, "changed": [], "came": [], "went": [], "about": "drawing"}
+    got = live(
+        pages["deck"],
+        "document.querySelector('#sheets .slide').innerHTML +="
+        " '<img src=\"data:image/png;base64,AAAA\" data-src=\"/drawings/draw-0a0b0c.png\">';"
+        f"const news = {json.dumps(news)};"
+        "return {shown: planNews({...news, drawing: 'draw-0a0b0c'}, LIVE),"
+        " elsewhere: planNews({...news, drawing: 'draw-ffffff'}, LIVE)};",
+        here="/deck/37",
+    )["value"]
+    assert got == {"shown": "quiet", "elsewhere": "none"}

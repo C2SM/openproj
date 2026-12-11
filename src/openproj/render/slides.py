@@ -554,14 +554,12 @@ const BASE = document.getElementById('base');
 // A drawing is news where either pane draws it, and the two draw it differently.
 // The document on the left links `/drawings/<id>.png`, which `refreshDrawing`
 // asks for again. The slide on the right is drawn by the server with every
-// picture inlined as `data:` (`_inlined_assets`), so no address on the page names
-// it: it is found in the text the slide is drawn from, and redrawn by `draw`.
-const drawingPath = id => 'drawings/' + id + '.png';
-const linksDrawing = id => [...document.querySelectorAll('img')].some(img =>
-  (img.getAttribute('src') || '').split(/[?#]/)[0].endsWith('/' + drawingPath(id)));
+// picture inlined as `data:` (`_inlined_assets`) and redrawn by `draw`; it is
+// also found in the text being written, which names a drawing before the preview
+// has been drawn with it.
 if (typeof live === 'function') live({ids: () => [ID], judge: news => {
   if (news.about === 'drawing') {
-    return linksDrawing(news.drawing) || text().includes(drawingPath(news.drawing))
+    return showsDrawing(news.drawing) || text().includes('drawings/' + news.drawing + '.png')
       ? 'quiet' : 'none';
   }
   if (news.about) return 'none';
@@ -572,8 +570,7 @@ if (typeof live === 'function') live({ids: () => [ID], judge: news => {
 }, refresh: async news => {
   if (news.about !== 'drawing') return false;
   await draw();
-  if (typeof refreshDrawing === 'function') refreshDrawing(drawingPath(news.drawing));
-  else if (linksDrawing(news.drawing)) return false;
+  refreshDrawing(news.drawing);
   return true;
 }});
 // The document as it was when this page was rendered, and the ONE thing Reset

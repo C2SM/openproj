@@ -294,6 +294,11 @@ class Element {
   get id() { return this.attributes.id || ''; }
   set id(value) { this.attributes.id = String(value); }
 
+  // Reflected, as a browser does: `refreshDrawing` re-stamps a picture by setting
+  // `.src`, and a test reads what the page now asks for off the attribute.
+  get src() { return this.attributes.src || ''; }
+  set src(value) { this.attributes.src = String(value); }
+
   get innerHTML() { return this._html; }
   set innerHTML(value) {
     this._html = String(value);
