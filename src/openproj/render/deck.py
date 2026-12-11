@@ -1191,15 +1191,17 @@ addEventListener('fullscreenchange', () => {
 // now fourth rather than on what they were talking about.
 let refreshing = false;
 
+// True when the sheets were swapped, false when they could not be: the shell takes anything
+// else as a failed redraw and puts up its banner.
 async function refresh() {
-  if (refreshing) return;
+  if (refreshing) return false;
   refreshing = true;
   try {
     const answer = await fetch(location.pathname, {headers: {'accept': 'text/html'}});
-    if (!answer.ok) return;
+    if (!answer.ok) return false;
     const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
     const box = fresh.getElementById('sheets');
-    if (!box) return;
+    if (!box) return false;
     const key = shown()[at]?.dataset.key;
     SHEETS.replaceChildren(...box.children);
     railed();
@@ -1212,35 +1214,24 @@ async function refresh() {
       const found = on.findIndex(slide => slide.dataset.key === key);
       show(found >= 0 ? found : at);
     }
+    return true;
   } finally {
     refreshing = false;
   }
 }
 
-// Two signals, and the poll is the backbone rather than the comfort. Cloud Run
-// recycles the event stream every 300s with no replay, so an event proves a
-// change and its absence proves nothing; `/api/health` reports the plan's head
-// and is what notices a stream that has quietly gone away. Same argument, and
-// the same numbers, as the pile banner in the shell.
-let head = null;
-const POLL_MS = 60000;
-
-async function asked() {
-  try {
-    const health = await (await fetch('/api/health')).json();
-    if (head !== null && health.head !== head) await refresh();
-    head = health.head;
-  } catch { /* offline for a moment is not news on this page */ }
-}
-
-addEventListener('openproj:landed', () => { asked(); });
-// The shell's EventSource dispatches nothing for an ordinary plan change, so
-// this page listens for the change the shell's own banner reacts to by watching
-// the head instead. Cheap: one small JSON body a minute, and the deck is the
-// heaviest page here — re-fetching it on a timer that knows nothing has changed
-// would be megabytes of data-URI screenshots for nothing.
-setInterval(asked, POLL_MS);
-asked();
+// The shell hears every change — its stream, and a poll that catches what a recycled stream
+// dropped — and asks this page to swap. It was a private health poll here until the shell's
+// own learned to say what moved: a timer that knows nothing has changed would re-fetch the
+// heaviest page in the app, megabytes of data-URI screenshots, for nothing, which is why the
+// question is asked of `/api/news` first. Quiet for every key, since a swap redraws every
+// slide whatever field moved.
+if (typeof live === 'function') live({
+  ids: () => [...new Set([...document.querySelectorAll('#sheets [data-id]')]
+    .map(slide => slide.dataset.id))],
+  quiet: '*',
+  refresh,
+});
 
 // --- Zooming the sheets ---------------------------------------------------
 //

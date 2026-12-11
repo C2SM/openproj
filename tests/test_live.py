@@ -622,3 +622,119 @@ def test_a_lost_frame_for_a_comment_that_changed_a_record_is_asked_for(page: str
     )
     assert [call["url"] for call in answer["news"]] == [f"/api/news?since={drawn}"]
     assert answer["value"] == {"banner": True, "head": D}
+
+
+# The pages that register for themselves. Each is its own page and its own
+# fixture, because what is under test is what the page's script does with news,
+# not the shell.
+@pytest.fixture(scope="module")
+def pages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    from test_deck import BET, BET_FILE
+
+    path = tmp_path_factory.mktemp("live-pages") / "plan.git"
+    pygit2.init_repository(str(path), bare=True, initial_head="main")
+    commit_directly(path, SEED | {BET: BET_FILE}, "seed the corpus")
+    with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
+        client.cookies.set(SESSION_COOKIE, sign_session(ANN, SECRET))
+        return {
+            "table": client.get("/table").text,
+            "cycle": client.get("/cycle/37").text,
+            "deck": client.get("/deck/37").text,
+        }
+
+
+TABLE_ANSWER = {"json": {"rows": {}, "problems": []}}
+# Counts what a page asks for from here on, which `calls` only says once it is over.
+ASKED = (
+    "const asked = []; const was = fetch;"
+    " fetch = (u, o) => { asked.push(u); return was(u, o); };"
+)
+
+
+def test_the_table_redraws_somebody_elses_save_without_a_banner(pages: dict[str, str]):
+    got = live(
+        pages["table"],
+        "const record = Object.keys(DATA.rows)[0];"
+        f"{ASKED} frame({{commit: {json.dumps(B)}, changed: [record],"
+        " moved: {[record]: ['status']}, came: [], went: []});"
+        "await settle();"
+        "return {banner: !moved.hidden, asked};",
+        replies=[TABLE_ANSWER],
+    )
+    assert got["value"] == {"banner": False, "asked": ["/api/table.json"]}
+
+
+def test_the_table_waits_for_an_open_cell_and_then_redraws(pages: dict[str, str]):
+    got = live(
+        pages["table"],
+        "const record = Object.keys(DATA.rows)[0];"
+        f"{ASKED}"
+        "let open = true;"
+        "const find = tbody.querySelector.bind(tbody);"
+        "tbody.querySelector = s => (open && /td input/.test(s)) ? {} : find(s);"
+        f"frame({{commit: {json.dumps(B)}, changed: [record],"
+        " moved: {[record]: ['status']}, came: [], went: []});"
+        "await settle();"
+        "const during = asked.slice();"
+        "open = false; draw(); await settle();"
+        "return {during, after: asked, banner: !moved.hidden};",
+        replies=[TABLE_ANSWER],
+    )
+    assert got["value"] == {"during": [], "after": ["/api/table.json"], "banner": False}
+
+
+def bets_of(page: str) -> str:
+    """Just the betting table, as a fresh page would carry it: the driver's parser
+    recurses on a whole cycle page deeper than node's stack allows."""
+    table = re.search(r'<table[^>]*id="bets".*?</table>', page, re.S)
+    assert table, "the cycle page has no betting table"
+    return f'<input id="base" value="{"f" * 40}">{table.group(0)}'
+
+
+def test_the_betting_table_redraws_without_a_banner(pages: dict[str, str]):
+    got = live(
+        pages["cycle"],
+        "const record = betRows()[0].dataset.id;"
+        f"{ASKED} frame({{commit: {json.dumps(B)}, changed: [record],"
+        " moved: {[record]: ['status']}, came: [], went: []});"
+        "await settle();"
+        "return {banner: !moved.hidden, asked, rows: betRows().length};",
+        replies=[{"text": bets_of(pages["cycle"])}],
+        here="/cycle/37",
+    )
+    assert got["value"]["banner"] is False
+    assert got["value"]["asked"] == ["/cycle/37"]
+
+
+def test_the_cycles_own_setup_changing_is_a_banner(pages: dict[str, str]):
+    got = live(
+        pages["cycle"],
+        f"{ASKED} frame({{commit: {json.dumps(B)}, changed: ['cycle-37'],"
+        " moved: {'cycle-37': ['build_weeks']}, came: [], went: []});"
+        "await settle();"
+        "return {banner: !moved.hidden, asked};",
+    )
+    assert got["value"] == {"banner": True, "asked": []}
+
+
+def test_the_deck_redraws_without_a_banner(pages: dict[str, str]):
+    got = live(
+        pages["deck"],
+        "const record = [...document.querySelectorAll('#sheets [data-id]')]"
+        ".map(s => s.dataset.id).find(id => id !== 'title' && id !== 'empty');"
+        f"{ASKED} frame({{commit: {json.dumps(B)}, changed: [record],"
+        " moved: {[record]: ['status']}, came: [], went: []});"
+        "await settle();"
+        "return {banner: !moved.hidden, asked, record};",
+        replies=[{"text": pages["deck"]}],
+        here="/deck/37",
+    )
+    assert got["value"]["record"], "the deck showed no record"
+    assert got["value"]["banner"] is False
+    assert got["value"]["asked"] == ["/deck/37"]
+
+
+def test_the_betting_table_and_the_deck_keep_no_timer_of_their_own(pages: dict[str, str]):
+    for name in ("cycle", "deck"):
+        for gone in (r"\bbetPoll\b", r"\bPOLL_MS\b", r"\basked\(\)"):
+            assert not re.search(gone, pages[name]), f"{name} still carries {gone}"

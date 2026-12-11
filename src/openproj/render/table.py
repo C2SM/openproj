@@ -1397,6 +1397,12 @@ function draw() {
   // a sort just collapsed. It is also the whole of "this does not persist" — a
   // redraw is where the state goes, and there is nowhere else it is kept.
   syncExpanders();
+  // News heard while a cell was open waits for this: a cell closes by redrawing.
+  // A failure there is the banner, as it would have been had the shell run it.
+  if (newsWaiting && !cellOpen()) {
+    const late = () => showMoved({commit: heardHead || ''});
+    redrawFromNews().then(ok => { if (!ok) late(); }, late);
+  }
 }
 // The control bar changed the query string; what that means to a table is a
 // redraw, and to the graph beside it a different set of nodes.
@@ -3573,10 +3579,6 @@ async function refreshRows() {
   DATA.rows = fresh.rows;
   regroup(fresh.problems || []);
   summarise();
-  // The shell's banner compares somebody else's commit against what this page is
-  // showing. A row created here and left out of that list is a change to a row in
-  // front of you that reads as news about somewhere else.
-  window.SHOWING = Object.keys(DATA.rows);
   settleMarks(fresh, asked);
   return true;
 }
@@ -3895,11 +3897,25 @@ document.getElementById('blockers').addEventListener('click', event => {
   event.preventDefault();
   update('predicate', 'has_blocker');
 });
-// The banner in the shell has no id in its URL to compare against on this page,
-// because the table shows every record rather than one. So the table says what
-// it is looking at, and "somebody changed the thing in front of you" stays
-// distinguishable from "somebody changed something".
-window.SHOWING = Object.keys(DATA.rows);
+// The shell asks which records this page shows, and `DATA.rows` is asked fresh each time:
+// a row created here and left out of that list would be a change to a row in front of you
+// that reads as news about somewhere else. Everything quiet, because the table draws every
+// field and a redraw from `/api/table.json` is the same read a save here already ends in.
+//
+// Never over an open cell editor, for the landing poll's reason above: the redraw replaces the
+// whole tbody and the editor holds a value that exists nowhere else yet. The news is answered
+// `true` now and kept, and `draw` — which is what closing a cell ends in — runs it.
+let newsWaiting = false;
+function cellOpen() { return !!tbody.querySelector('td input, td select'); }
+async function redrawFromNews() {
+  if (cellOpen()) { newsWaiting = true; return true; }
+  newsWaiting = false;
+  if (!await refreshRows()) return false;
+  draw();
+  return true;
+}
+if (typeof live === 'function')
+  live({ids: () => Object.keys(DATA.rows), quiet: '*', refresh: redrawFromNews});
 // Column widths, dragged and remembered. The defaults are whatever the browser
 // works out from the content, and are only frozen once somebody drags: measuring
 // them all at that moment is what keeps the other columns where they were.

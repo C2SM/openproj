@@ -353,6 +353,10 @@ class Element {
     return this._descendants().filter(el => selectorMatches(el, selector));
   }
 
+  // The table's own views, which the cycle page's betting table reads through.
+  get tBodies() { return this._descendants().filter(el => el.tagName === 'TBODY'); }
+  get rows() { return this._descendants().filter(el => el.tagName === 'TR'); }
+
   closest(selector) {
     checkSelector(selector);
     let at = this;

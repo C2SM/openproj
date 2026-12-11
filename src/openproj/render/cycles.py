@@ -461,12 +461,6 @@ const NAME = {{ cycle_name(c.number, capital=True)|tojson }};
 // Working weeks between the two meetings, holidays taken out — the server's
 // answer, shipped rather than recomputed. See the input listener below.
 const BUILD_WEEKS = {{ c.build_weeks }};
-// What is on this page, so the shell's banner can tell a write that lands here
-// from one that lands somewhere else. The cycle record and every record that can
-// be bet into it: those are the ids the server announces.
-window.SHOWING = ['cycle-' + NUMBER].concat(
-  [...document.querySelectorAll('#bets tbody tr')].map(tr => tr.dataset.id));
-
 // Through the shell's live region, which is what puts it in `#state` as well.
 // A receipt that is only drawn is a save nobody is told landed.
 function say(message) { announce(message); }
@@ -692,7 +686,6 @@ let WROTE = 0;
 // The refresh's own state, declared here and not beside it: `flush` calls
 // `betRefresh` after a clash, and a script stopped anywhere between the two would
 // otherwise turn that call into a ReferenceError on a `let` not yet reached.
-let betHead = null;
 let betSwapping = false;
 const BET_POLL_MS = 30000;
 const BET_CURRENT = 'The betting table is up to date with the plan';
@@ -1474,7 +1467,6 @@ async function betRefresh() {
       for (const input of row.querySelectorAll('[data-suggest]')) attachSuggest(input);
       wireBets(row);
     }
-    window.SHOWING = ['cycle-' + NUMBER].concat(betRows().map(row => row.dataset.id));
     const sorted = BETS.querySelector('th[aria-sort="ascending"], th[aria-sort="descending"]');
     if (sorted) {
       betSort(Number(sorted.dataset.sort), sorted.getAttribute('aria-sort') === 'descending');
@@ -1488,7 +1480,6 @@ async function betRefresh() {
     // a row that did not save, which is the line somebody needs to read.
     const now = (document.getElementById('state') || {}).textContent || '';
     if (!now.trim() || now.trim() === BET_CURRENT) say(BET_CURRENT);
-    betHead = base;
     return true;
   } catch {
     // Offline for a moment, or an answer that would not parse: the rows stay as
@@ -1500,20 +1491,26 @@ async function betRefresh() {
   }
 }
 
-async function betPoll() {
-  try {
-    const health = await (await fetch('/api/health')).json();
-    if (betHead === null) { betHead = health.head; return; }
-    if (health.head !== betHead) await betRefresh();
-  } catch { /* a moment offline is not news at a betting table */ }
-}
-
-// A poll and not the event stream, for the reason the deck's own refresh writes
-// down: Cloud Run recycles the stream every 300s with no replay, so an event
-// proves a change and its absence proves nothing. Thirty seconds, because this
-// is a meeting and a minute is a long time to argue about a stale row.
-setInterval(betPoll, BET_POLL_MS);
-betPoll();
+// The shell hears what changed and asks this page to redraw: the cycle record and every
+// record that can be bet into it are the ids the server announces. The cycle's own setup
+// is drawn once into fields people are typing in and has no redraw here, so a change to
+// `cycle-N` is the banner; a row moving is quiet. `pollMs` keeps the meeting's cadence
+// over the shell's poll, which replaced a private 30 s health poll this page kept: a minute
+// is a long time to argue about a stale row. The shell's poll is also what hears a
+// stream Cloud Run has recycled.
+if (typeof live === 'function') live({
+  ids: () => ['cycle-' + NUMBER].concat(betRows().map(row => row.dataset.id)),
+  judge: news => {
+    // Everything changed, so the cycle's own setup did too.
+    if (news.unknown || !news.moved) return 'loud';
+    if ((news.changed || []).includes('cycle-' + NUMBER)) return 'loud';
+    const shown = new Set(betRows().map(row => row.dataset.id));
+    const moved = Object.keys(news.moved || {}).some(id => shown.has(id));
+    return moved || (news.came || []).length || (news.went || []).length ? 'quiet' : 'none';
+  },
+  refresh: betRefresh,
+  pollMs: BET_POLL_MS,
+});
 
 for (const head of BETS.querySelectorAll('th[data-sort]')) {
   head.querySelector('.sorter').onclick = () => {
