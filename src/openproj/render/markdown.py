@@ -1111,7 +1111,39 @@ def _comment_marks(state: StateCore) -> None:
                 continue
             piece = queue.pop(0)
             children.extend(_marked(child, to_body(piece.start), marks))
-        token.children = children
+        token.children = _bridged(children)
+
+
+def _bridged(children: list[Token]) -> list[Token]:
+    """Join two marks of one thread that a line break in the source splits.
+
+    Only text is marked, and a wrapped line's newline is a `softbreak` token of
+    its own, so a quote running across one was two marks with the space the
+    newline renders as left bare between them: a gap in the highlight at every
+    place the body happens to wrap.
+    """
+    out: list[Token] = []
+    opened = ""
+    at = 0
+    while at < len(children):
+        child = children[at]
+        nxt = children[at + 1] if at + 1 < len(children) else None
+        if (
+            child.type in ("softbreak", "hardbreak")
+            and out
+            and out[-1].content == "</mark>"
+            and nxt is not None
+            and nxt.type == "html_inline"
+            and nxt.content == opened
+        ):
+            out[-1] = child
+            at += 2
+            continue
+        if child.type == "html_inline" and child.content.startswith("<mark "):
+            opened = child.content
+        out.append(child)
+        at += 1
+    return out
 
 
 def _mark(thread: str, closing: bool, level: int) -> Token:

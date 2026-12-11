@@ -498,6 +498,16 @@ def test_a_mark_across_bold_is_split_into_valid_markup():
     assert 'data-thread="t1234567"' in html
 
 
+def test_a_mark_across_a_wrapped_line_is_one_mark():
+    # The newline is a token of its own, and was left outside both halves: a
+    # gap in the highlight wherever the body happened to wrap.
+    body = "Metrics are computed\nin float64, as the other metrics are.\n"
+    html = str(_markdown(body, STATIC, marks=[(0, len(body) - 1, "t1234567")]))
+    parser = Nesting()
+    parser.feed(html)
+    assert parser.stack == [] and parser.marks == 1
+
+
 def test_a_mark_below_an_html_comment_lands_on_its_words():
     body = "<!-- a\nb -->\nThe real text.\n"
     start = body.index("real")
