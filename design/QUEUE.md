@@ -262,6 +262,16 @@ and each says why it is still here.
   `cycle:` — that is the one thing `docs/data-model.md` forbids — it is a second
   record of the later bet.
 
+- **A reload still lands at the top of most pages.** Plan news
+  (`design/plan-news.md`) keeps the reader's line when the record page's banner
+  reloads it, and nowhere else. Cmd-R on the record page in reading mode lands
+  at the top, because the `pagehide` that calls `keepView` on a reload does so
+  only while writing. The table, the records lists, `/detail`,
+  the cycle page and the cycles index scroll inside a box the browser does not
+  restore, so their banner and a reload both send the reader to the top. The
+  graph forgets its pan and zoom. The timeline opens on today by design. Read
+  off the code, not measured in a browser.
+
 - **The review deck**, awaiting jcanton's feedback after a proper read.
 
 - **The editor.** Handed to a session of its own on 2026-08-19; the decisions,
