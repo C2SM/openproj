@@ -372,6 +372,16 @@ function draftForm(label, value, submitWords, onSubmit, extra) {
   box.rows = Math.min(12, Math.max(3, value.split('\n').length + 1));
   box.autocomplete = 'off';
   box.value = value;
+  // Rows count newlines, and a comment is one long line wrapped in a narrow
+  // panel: an edit opened on three rows of a paragraph. Measured once it is on
+  // the page, and grown as it is typed into, never shrunk under a drag.
+  const fit = () => {
+    if (!box.isConnected || box.scrollHeight <= box.clientHeight) return;
+    box.style.height = 'auto';
+    box.style.height = box.offsetHeight - box.clientHeight + box.scrollHeight + 'px';
+  };
+  box.addEventListener('input', fit);
+  requestAnimationFrame(fit);
   const row = document.createElement('p');
   row.className = 'cm-row';
   const go = document.createElement('button');
@@ -682,9 +692,43 @@ function unsearch() {
 
 // --- the panel's own controls --------------------------------------------------
 
+// What scrolls `element`: the nearest box that overflows, else the page.
+function scrollerOf(element) {
+  for (let box = element.parentElement; box; box = box.parentElement) {
+    const overflow = getComputedStyle(box).overflowY;
+    if ((overflow === 'auto' || overflow === 'scroll') && box.scrollHeight > box.clientHeight) {
+      return box;
+    }
+  }
+  return document.scrollingElement;
+}
+
+// `element` scrolled to stand at the height `y` on screen, so a card and the
+// words it quotes sit side by side whichever of the two was pressed. Kept inside
+// its scroller, and as near as the scroller reaches at either end.
+function levelAt(element, y) {
+  const scroller = scrollerOf(element);
+  const box = scroller === document.scrollingElement
+    ? {top: 0, bottom: innerHeight} : scroller.getBoundingClientRect();
+  const {top, height} = element.getBoundingClientRect();
+  const at = Math.min(Math.max(y, box.top), Math.max(box.top, box.bottom - height));
+  scroller.scrollBy(0, top - at);
+}
+
 function flash(element) {
   element.classList.add('cm-lit');
   setTimeout(() => element.classList.remove('cm-lit'), 1400);
+}
+
+// Every piece of a quote: one stops at the first `code` or **bold** in it. The
+// first and last close the box at its ends.
+function flashWords(thread) {
+  const marks = [...shownDocument().querySelectorAll(`mark.cm[data-thread="${thread}"]`)];
+  marks.forEach((mark, n) => {
+    mark.classList.toggle('cm-lit-first', n === 0);
+    mark.classList.toggle('cm-lit-last', n === marks.length - 1);
+    flash(mark);
+  });
 }
 
 ARTICLE.addEventListener('click', async event => {
@@ -695,7 +739,11 @@ ARTICLE.addEventListener('click', async event => {
     // Pressing the words is asking for that thread, by name: a search that
     // hid it gives way rather than leave the press with nothing to show.
     if (card && card.hidden) unsearch();
-    if (card) { card.scrollIntoView({block: 'nearest'}); card.focus(); flash(card); }
+    if (card) {
+      levelAt(card, mark.getBoundingClientRect().top);
+      card.focus({preventScroll: true});
+      flash(card);
+    }
     return;
   }
   const button = event.target.closest('#comments button');
@@ -720,12 +768,13 @@ ARTICLE.addEventListener('click', async event => {
     const doc = shownDocument();
     const first = doc.querySelector(`mark.cm[data-thread="${thread}"]`);
     const block = first && first.closest('[data-startline]');
+    const y = card.getBoundingClientRect().top;
     if (first && doc !== reading() && block && window.showDraftLine) {
-      window.showDraftLine(Number(block.dataset.startline), card.dataset.quote);
-      flash(first);
+      window.showDraftLine(Number(block.dataset.startline), card.dataset.quote, y);
+      flashWords(thread);
     } else if (first) {
-      first.scrollIntoView({block: 'center'});
-      flash(first);
+      levelAt(first, y);
+      flashWords(thread);
     }
   } else if (button.classList.contains('cm-reply')) {
     card.querySelectorAll('.cm-draft').forEach(old => old.remove());
@@ -863,7 +912,16 @@ article.record.view-edit .cm-togglerow { visibility: hidden; }
 .cm-toggle .cm-n { font-variant-numeric: tabular-nums; }
 mark.cm { background: var(--comment-mark); color: inherit; padding: 0;
           border-bottom: 2px solid var(--accent); cursor: pointer; }
-mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A box over the whole quote, its bottom the underline. Shadows and not an
+   outline, which would close every piece and draw a wall at each `code`. */
+mark.cm.cm-lit { box-shadow: 0 -2px var(--accent); }
+mark.cm.cm-lit.cm-lit-first { box-shadow: 0 -2px var(--accent), -2px 0 var(--accent),
+                                          -2px -2px var(--accent); }
+mark.cm.cm-lit.cm-lit-last { box-shadow: 0 -2px var(--accent), 2px 0 var(--accent),
+                                         2px -2px var(--accent); }
+mark.cm.cm-lit.cm-lit-first.cm-lit-last {
+  box-shadow: 0 -2px var(--accent), -2px 0 var(--accent), -2px -2px var(--accent),
+              2px 0 var(--accent), 2px -2px var(--accent); }
 /* The editor's band on a commented line: Ace draws a `fullLine` marker as a div
    with this class, under the text. */
 .ace_editor .cm-line { position: absolute; background: var(--comment-mark); }
@@ -895,12 +953,15 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cm-form { display: grid; gap: .3rem; margin: 0 0 .9rem; }
 /* `border-box`, or the border and padding go on top of the 100% and the box
    stands out past the cards and its own button. */
-.cm-form textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
+.cm-form textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical;
+                   max-height: 60vh; }
 .cm-form .cm-row { display: flex; gap: .4rem; }
 .cm-thread { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .7rem;
              margin: 0 0 .7rem; background: var(--bg); }
 .cm-thread:focus-visible { outline: 2px solid var(--focus); }
-.cm-thread.cm-lit { border-color: var(--accent); }
+/* As thick as a mark's underline, and drawn outside the border so the card
+   does not move. */
+.cm-thread.cm-lit { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .cm-thread[data-state="outdated"] { border-style: dashed; }
 .cm-quote { margin: 0 0 .4rem; padding-left: .6rem; color: var(--muted);
             border-left: 3px solid var(--accent); }
@@ -951,9 +1012,23 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
    window's width, so the document keeps its measure whether the panel is open or
    not. Not in the split view, which is the window's width already, and not on
    the whole page, whose (0,4,1) hides every pane but the document.
-   (0,4,1) against the base `.panes` (0,1,0) and the split's (0,3,1). */
+   (0,4,1) against the base `.panes` (0,1,0) and the split's (0,3,1).
+
+   **And only where there is room for the whole column**, jcanton, 2026-12-11.
+   Grown to the window instead, `.panes` handed the document the difference: below
+   the three-column query the panel took the facts' place and the document got
+   wider, and just above it the three columns split a box narrower than they
+   need and the document got narrower. Either way opening the panel reflowed
+   the whole text under the reader. So the grow is all or nothing: the clamp is
+   the column when the room `.panes` sits in (`100%`) holds the measure and the
+   column, and 0 when it does not, the 1000 making the step one pixel wide. Not
+   grown, `.panes` is the width it has shut, and the panel takes the facts' place
+   in it. A query cannot say this, because the box whose width it decides is
+   the container it would ask. */
 article.record.with-comments:not(.view-both) .panes {
-  width: calc(var(--measure) + var(--side) + var(--seam));
+  width: calc(var(--measure) + clamp(0px,
+    (100% - var(--measure) - var(--side) - var(--seam) + 1px) * 1000,
+    var(--side) + var(--seam)));
 }
 /* Three columns when they fit: document, comments, facts. 76rem leaves the
    document 31rem, about what it has beside the facts alone at the measure. The
@@ -974,31 +1049,37 @@ article.record.with-comments:not(.view-both) .panes {
   .panes:has(> .comments:not([hidden])) > .facts { grid-column: 3; }
   .panes:has(> .comments:not([hidden])) > :is(.main, .facts) { grid-row: 1 / -1; }
 }
-/* Narrower, the facts go on top of the document as they do without the panel,
-   and the panel is a column of its own beside both, the whole height. Written
-   with the record and the class weight, (0,6,1), because the editor's own
-   "both span every row" is (0,4,1) and this has to undo it. */
+/* **Narrower, the panel takes the facts' place.** jcanton, 2026-12-11. It
+   was a third column beside the facts stacked over the document, which ran the
+   panel up beside the fields although every comment is about the body, and left
+   the fields one pair a line in a third of the height. A band of fields across
+   the top over both was tried the same day and refused: it cost too much of the
+   height, and it moved between the reading view and the split, which are
+   different widths. So the document keeps its column and the panel has the
+   facts' slot, the whole height, while it is open; shutting it brings the
+   fields back. The facts are not drawn rather than squeezed, and their controls
+   are still in the form, so a Save still sends them.
+
+   With the record and the class weight, (0,6,1), because the editor's own
+   "both span every row" is (0,4,1) and the stacked facts' placement has to be
+   undone too. */
 @container (44rem <= width < 76rem) {
   article.record.with-comments .panes:has(> .comments:not([hidden])) > .facts {
-    grid-column: 1; grid-row: 1; border-left: 0; padding-left: 0;
-    overflow: auto; min-height: 0;
+    display: none;
   }
   article.record.with-comments .panes:has(> .comments:not([hidden])) > .main {
-    grid-column: 1; grid-row: 2; overflow: auto; min-height: 0;
+    grid-column: 1; grid-row: 1 / -1; overflow: auto; min-height: 0;
   }
   .panes > .comments:not([hidden]) {
     grid-column: 2; grid-row: 1 / -1; overflow: auto; min-height: 0;
     border-left: 1px solid var(--line); border-radius: 0; padding: .9rem var(--seam);
   }
 }
-/* The rows that layout needs, for the reading view: the editor has had them
-   since 2026-09-25. On the viewport and not the container, because a container
-   cannot answer a query about itself, and 50rem and not 44 so that wherever
-   this applies the container is wide enough for the placement above; between
-   the two the column is as tall as its content and scrolls with the page. */
-@media (min-width: 50rem) {
-  article.record.with-comments:not(.editing) .panes {
-    grid-template-rows: fit-content(30%) minmax(0, 1fr);
-  }
-}
+/* **Open, the reading view is the height of the frame**, as the editor always
+   is. Reading, `.pagefill` is as tall as what is in it up to the frame, and the
+   two columns left here are scrollports that contribute little: the document
+   and the panel stopped where the panel's own cards ended, 60px short of the
+   footer. The facts used to hide that, being taller than the frame themselves.
+   A definite height lets the one auto row stretch to it. */
+.pagefill:has(> article.record.with-comments) { height: var(--room); }
 """

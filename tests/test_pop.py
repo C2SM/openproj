@@ -3512,6 +3512,69 @@ def test_a_status_that_demands_fields_does_not_move_the_card(index: Index, tmp_p
     )
 
 
+_FILLING_DOES_NOT_MOVE = """
+// The new child with the most fields, so every kind of control is in the case:
+// a text box, a list, a number, a date, a checkbox and the two pickers.
+let best = null;
+for (const row of Object.values(DATA.rows))
+  for (const kind of POP_SCHEMA.child_kinds[row.kind] || []) {
+    const count = (POP_SCHEMA.fields[kind] || []).length;
+    if (!best || count > best.count) best = {parent: row, kind, count};
+  }
+if (!best) return {error: 'no row on this table may hold anything'};
+const {parent, kind} = best;
+const row = menuRows().find(tr => tr.dataset.id === parent.id);
+if (!row) return {error: 'no row is drawn for ' + parent.id};
+// Near the right gutter, where the card opens on the pointer's left: a card that
+// grew there grew over the page, and one that no longer fitted flipped sides.
+rightOn(row, innerWidth - 200, 300);
+itemIn('new-child').click();
+itemIn('new-child-' + kind).click();
+const tenth = value => Math.round(value * 10) / 10;
+const where = () => {
+  const box = POP.getBoundingClientRect(), save = saveIn().getBoundingClientRect();
+  return [tenth(box.left), tenth(box.top), tenth(box.width), tenth(box.height),
+          tenth(save.left - box.left), tenth(save.top - box.top)];
+};
+const enter = name => boxIn(name).dispatchEvent(
+  new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+const seen = {'title open': where()};
+boxIn('title').value = 'A child';
+enter('title');
+seen['title taken'] = where();
+for (const name of opensInForm()) {
+  openField(name);
+  seen[name + ' open'] = where();
+  giveUp(name);
+}
+// A title given up empty is an empty line, which drew 0px tall.
+openField('title').value = '';
+enter('title');
+seen['title empty'] = where();
+return {kind, seen};
+"""
+
+
+def test_filling_in_the_card_never_moves_it(index: Index, tmp_path: Path):
+    """jcanton, 2026-12-11, of a new child opened in the graph: "it jumps and
+    hides boxes when creating a new child".
+
+    A control is wider than the word it replaces, and the card was as wide as its
+    contents and re-placed against the pointer on every press, so opening one
+    field grew it over the page or flipped it to the pointer's other side. A
+    control was also taller than its line, and an empty title was no line at all.
+    """
+    got = _at_a_form(index, tmp_path / "still.html", _FILLING_DOES_NOT_MOVE)
+
+    assert not got.get("error"), got
+    first = got["seen"]["title open"]
+    moved = {step: at for step, at in got["seen"].items() if at != first}
+    assert not moved, (
+        f"filling in a new {got['kind']} moved the card or its buttons from "
+        f"[left, top, width, height, save left, save top] {first}: {moved}"
+    )
+
+
 _CREATING = """
 const parent = rowWhere(one => (POP_SCHEMA.child_kinds[one.kind] || []).length);
 if (!parent) return {error: 'no row on this table may hold anything'};

@@ -996,12 +996,13 @@ function relevel() {
 }
 
 // A card's quote pressed in Write and preview: the caret put on the quote in
-// the draft and its line centred in the box, and the preview levelled with it.
+// the draft and its line at the card's height `y` on screen (centred without
+// one), and the preview levelled with it.
 // The caret because it is what `follow` holds the two panes level by; a pane
 // scrolled on its own would be answered level with a caret somewhere else.
 // Looked for from the line the preview found it on, so an earlier copy of the
 // same words is not the one shown.
-window.showDraftLine = (line, quote) => {
+window.showDraftLine = (line, quote, y) => {
   const text = SURFACE.text();
   let from = 0;
   for (let n = 1; n < line; n++) {
@@ -1013,7 +1014,9 @@ window.showDraftLine = (line, quote) => {
   if (at !== -1) from = at;
   SURFACE.setCaret(from);
   const point = sourceMap()[text.slice(0, from).split('\n').length - 1];
-  if (point) SURFACE.scrollTo(Math.max(0, point.top - SURFACE.el.clientHeight / 2));
+  const height = y === undefined ? SURFACE.el.clientHeight / 2
+    : clamped(y - SURFACE.el.getBoundingClientRect().top);
+  if (point) SURFACE.scrollTo(Math.max(0, point.top - height));
   follow();
 };
 
