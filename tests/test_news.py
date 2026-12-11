@@ -111,3 +111,31 @@ def test_the_same_dependencies_in_another_order_are_no_news():
     first = _index(_edited(records, LEAF, depends_on=others), config)
     second = _index(_edited(records, LEAF, depends_on=others[::-1]), config)
     assert news_between(first, second)["moved"] == {}
+
+
+def test_a_slide_edit_is_named_although_no_row_draws_it():
+    """The deck draws `slide`, and the row has no such key: a deck asked about
+    row keys alone heard a slide edit as nothing, while it was being presented."""
+    from openproj.model import Slide
+
+    records, config = _seed()
+    news = news_between(
+        _index(records, config),
+        _index(_edited(records, LEAF, slide=Slide(body="What we showed.\n")), config),
+    )
+    assert news["moved"] == {LEAF: ["slide"]}
+
+
+def test_a_cycle_saved_is_in_what_changed():
+    """A tab that missed the frame for `PUT /api/cycle` is told through `/api/news`,
+    and the cycle and the deck pages go by `cycle-N` in `changed`."""
+    from openproj.render import changed_between
+
+    records, config = _seed()
+    number = sorted(config.plans)[0]
+    goal = config.plans[number].model_copy(update={"goal": "Something else entirely."})
+    other = config.model_copy(update={"plans": {**config.plans, number: goal}})
+    assert changed_between(_index(records, config), _index(records, other)) == [
+        f"cycle-{number}"
+    ]
+    assert changed_between(_index(records, config), _index(records, config)) == []

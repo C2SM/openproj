@@ -5322,17 +5322,8 @@ def create_app(
         commit, now, _ = plan_now()
         drawn = today or date.today()
         was = _build_index_at(since, drawn)[1]
-        told = render.news_between(was, now)
-        # `changed` as a frame has it: the records whose file differs, which the
-        # reading view and the issue and note pages go by, plus those that came
-        # or went.
-        differ = [
-            one
-            for one in was.records.keys() & now.records.keys()
-            if was.records[one] != now.records[one]
-        ]
-        changed = sorted({*differ, *told["came"], *told["went"]})
-        return JSONResponse({"commit": commit, "changed": changed, **told})
+        changed = render.changed_between(was, now)
+        return JSONResponse({"commit": commit, "changed": changed, **render.news_between(was, now)})
 
     @app.get("/static/{name}")
     def vendored(name: str) -> Response:
