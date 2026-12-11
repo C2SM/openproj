@@ -1140,7 +1140,18 @@ _RECORD_ON_A_PHONE = (
   /* The way back is a line of text on its own, and on a phone a line of 13px
      text is a 15px target. Padded rather than enlarged: the box grows and the
      words stay the size of the breadcrumb they are. */
-  .back a.origin { display: inline-block; padding: .4rem 0; }
+  .back a.origin, article.record .editbar a.origin {
+    display: inline-block; padding: .4rem 0;
+  }
+  /* No comments column opens on a phone, so no switch for one (jcanton,
+     2026-12-10). */
+  .cm-togglerow { display: none; }
+  /* The commit bar's reserved box is a whole second row on a phone: it wraps
+     under the controls and holds a band of blank page there for a session
+     that, on a phone, opens full page and draws its own bar. (0,4,1) with the
+     `.toolrow`, over the reservation's (0,3,1): this block is inlined BEFORE
+     that rule, so it has to win on weight. */
+  article.record .toolrow > .editbar + .commitbar[hidden] { display: none; }
   /* What a phone does not offer, by jcanton's call on 2026-10-08: the slide
      editor is three panes that want a desk, and side by side is two slivers
      (`WRITE_PHONE` turns it into Write if it is asked for anyway). */
@@ -1503,12 +1514,22 @@ article.record h1 { font-size: 1.5rem; margin: .2rem 0; }
 .meta { color: var(--muted); margin-top: 0; display: flex; flex-wrap: wrap;
         gap: .4rem; align-items: baseline; }
 .meta code { font-family: var(--font-mono); font-size: 12px; }
-/* The line above the title. It carries the one fact that has to be read before
-   the name — on the detail page the kind, on the create form the picker that
-   decides it — and it is tucked tight against the heading so the two read as one
-   header rather than as a paragraph with a heading under it. */
-.eyebrow { margin: 0 0 .15rem; color: var(--muted); }
+/* The kind (the chip, or on the create form the picker that decides it)
+   leads the meta line. It was a line of its own above the title until
+   2026-12-10. A flex box centred on the line, and not text on the baseline
+   the rest of it shares: the chip and its picker are one height but put
+   their text at different heights inside it, and on a baseline, beside the
+   14px strut of the line they sat in, the meta line was 23.5px under the chip
+   and 23.1 under the picker. As flex items neither has a strut to sit on. */
+.kindslot { color: var(--muted); align-self: center; display: flex; align-items: center; }
+.kindslot > .becomeswrap:not([hidden]) { display: flex; }
 .back { margin: 0 0 .5rem; font-size: 12px; }
+/* The way back leads the row of controls for anybody who has one, at the size
+   it had on its own line, and a clear gap before the first control so the two
+   do not read as one group. */
+article.record .editbar a.origin { font-size: 12px; margin-right: .6rem; }
+/* Comments at the row's far end, wherever the commit bar beside it ends. */
+.toolrow > .cm-togglerow { margin: 0 0 0 auto; }
 /* The empty band between the switcher's row and the commit bar — jcanton,
    2026-08-24: "there is also an empty vertical space between the editor
    switching views buttons and the ... save/cancel bar, please remove that".
@@ -2006,39 +2027,30 @@ input.field, select.field, textarea.field, .datewrap, .refsays {
 input.field[type=checkbox] { width: auto; }
 input.title-field { font-size: 1.4rem; font-weight: 600; margin-bottom: .6rem; }
 /* In the heading's slot the box takes the READ title's metrics, so pressing
-   Write changes what the name is drawn in and never where a line of it sits —
-   measured before this pair: the `<h1>` grew 36px to 44px and pushed the meta
+   Write changes what the name is drawn in and never where a line of it sits.
+   Measured before this rule, the `<h1>` grew 36px to 44px and pushed the meta
    line, the facts column and the document down with it. Font inherited from
-   the `<h1>` (the same glyphs the `.read` span sets), and the padding and
-   border worn OUTSIDE the line box: the negative margins are sized to cancel
-   them exactly, .25rem+1px vertically and .4rem+1px horizontally, which also
-   keeps the first glyph on the x the read title starts at. `flow-root` is
-   load-bearing beside it — without it the negative top margin collapses
-   through the `<h1>` and lifts the heading 5px, the move this pair exists to
+   the `<h1>`, the same glyphs the `.read` span sets. `flow-root` is
+   load-bearing beside it: without it the negative top margin collapses
+   through the `<h1>` and lifts the heading, the move this rule exists to
    remove. The create form keeps the plain rule above: its box sits under the
    words "New record" on a line of its own, with no read title to hold still.
    (0,2,3) over both (0,1,1) field rules, so the slot wins on weight. */
 .record.editing h1 { display: flow-root; }
-/* **The overhang is on the left only, and that is the horizontal scrollbar.**
-   jcanton, 2026-09-16: "switching from preview to edit or side-by-side modes
-   makes a horizontal scroll bar appear, possibly because the text box has line
-   numbers and is wider than computed". It is not the line numbers — it is this
-   box, and it was 7.4px past the right edge of the article in both editing
-   views. Measured by hiding one element at a time inside the filling box: with
-   the title input gone the overflow is 0, with anything else gone it is still 7.
-
-   The rule wanted one thing: the first glyph of the title on the x the read
-   title starts at. The padding and border sit outside the line box to buy that,
-   so the box has to grow and shift LEFT by `.4rem + 1px`. It grew by twice that
-   and shifted by once, which put the same overhang on the right — where it
-   bought nothing, because what a reader lines the right edge up against is
-   nothing at all. It never showed while the article sat inside the body's
-   1.25rem right padding; `.pagefill` clips at the content edge, so the day the
-   page stopped scrolling the page started scrolling sideways. */
+/* An underline and not a box. The box wore its padding and border outside the
+   line, so the glyphs stayed put, and that put it .4rem+1px left of the column,
+   where `.pagefill` clipped its left edge, and .25rem+1px below the line, into
+   the kind chip once the chip moved up to the meta line (jcanton, 2026-12-11:
+   "a slight overlap between the kind chip and the title box lines", "the title
+   box left margin is outside the page"). No side padding and no side border
+   means nothing to hang outside the column, and the top padding is cancelled by
+   the top margin, so the underline is the only thing past the line box, by its
+   own 1px. The full width is also what the width rule wanted: the old box grew
+   past the right edge too, which was the horizontal scrollbar of 2026-09-16. */
 article.record h1 input.title-field {
   font-size: inherit; font-weight: inherit;
-  width: calc(100% + .4rem + 1px);
-  margin: calc(-.25rem - 1px) 0 calc(-.25rem - 1px) calc(-.4rem - 1px);
+  width: 100%; margin: -.25rem 0 -1px; padding: .25rem 0 0;
+  border-width: 0 0 1px; border-radius: 0; background: transparent;
 }
 /* No height and no grip. The box is sized by the column it is in — see
    `article.record.editing .bodywrap` — and `resize: vertical` was a handle whose
@@ -2242,10 +2254,14 @@ textarea.body-field { resize: none; }
    everything the browser gives a button is taken back off it here, and the chip
    rules above dress it exactly as the `<span>` a rendered file draws.
 
-   `font: inherit` and not a font stack: the chip's own size and weight come from
-   `.chip`, and a button that restates them is a second place to change one. */
+   No font here at all. This rule said `font: inherit`, meaning to take back the
+   button's 13px and leave the size to `.chip`, but at (0,1,1) it outranked
+   `.chip`'s (0,1,0) and the chip took the meta line's 14px sans instead: 26px
+   tall where every other chip is 21, and taller than the picker that replaces
+   it, so the line jumped when it was pressed (jcanton, 2026-12-11). `.chip`
+   already outranks the shell's `button` rule, so saying nothing is what lets
+   it win. */
 button.kindchip {
-  font: inherit; letter-spacing: inherit; text-transform: inherit;
   cursor: default; -webkit-appearance: none; appearance: none;
   /* **3px, which is the app's corner and not the chip's 2px.** Every control on
      every page shares one rectangle — `test_every_control_on_every_page_is_drawn
@@ -2267,10 +2283,22 @@ button.kindchip {
                                   text-underline-offset: 2px; }
 .record.editing button.kindchip:hover { border-color: var(--accent); }
 button.kindchip[hidden] { display: none; }
-/* The picker that replaces it. Sized to the chip it stands in for rather than to
-   its own longest option, so opening it does not shove the heading sideways. */
+/* The picker that replaces it, in the chip's type and at the chip's height, so
+   opening it moves nothing on the line. The shell's `button, select` rule gives
+   it .2rem of padding and a 1.4 line, 24px against the chip's 21, and the
+   chip's typeface as well as its size, because the meta line aligns on
+   baselines and Inter's sits lower than the mono one: at the same height the
+   line still grew by a pixel. The height is written out because a select
+   sizes its line from the font and not from `line-height`, which left it a
+   pixel short: `.chip`'s 1.45 line, .1rem of padding each side and the
+   border. */
 .becomeswrap[hidden] { display: none; }
-.becomeswrap select.becomes { font: inherit; font-size: 11px; }
+.becomeswrap select.becomes {
+  font-family: var(--font-mono); font-size: 11px; line-height: 1.45;
+  text-transform: uppercase; letter-spacing: .04em;
+  padding-top: .1rem; padding-bottom: .1rem;
+  box-sizing: border-box; height: calc(11px * 1.45 + .2rem + 2px);
+}
 
 /* The promotion bar. Hidden while the record is being edited: promoting carries
    the STORED body across, so offering it over a textarea somebody is halfway

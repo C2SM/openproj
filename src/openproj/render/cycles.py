@@ -52,10 +52,10 @@ _CYCLE = """
     out, not a row of controls, and it was the only one of the three sized
     differently.
 
-    The eyebrow the other two carry is missing here on purpose. It says what the
-    thing is, and this heading is "Cycle 37": the kind is already its first word,
-    so a CYCLE chip above it would be the restatement the id column's kind chip
-    was. -#}
+    The kind chip the other two carry on their meta line is missing here on
+    purpose. It says what the thing is, and this heading is "Cycle 37": the kind
+    is already its first word, so a CYCLE chip beside it would be the
+    restatement the id column's kind chip was. -#}
 {#- Asked, the way the deck link below is: the per-cycle pages go with Cycles,
     so this is never drawn blank in practice, and a link whose href is empty is
     a link back to the page it is on. -#}
