@@ -1862,6 +1862,8 @@ return {
   mark: true, before, caret, caretTop, editorHeight: SURFACE.el.clientHeight,
   markSeen: inPane.top >= box.top && inPane.bottom <= box.bottom,
   lit: mark.classList.contains('cm-lit'),
+  markTop: inPane.top,
+  cardTop: document.getElementById('thread-t0000003').getBoundingClientRect().top,
 };
 """
 
@@ -1882,6 +1884,9 @@ def test_a_quote_pressed_in_write_and_preview_shows_the_words_on_both_sides(revi
     assert got["caret"] == draft.index("two ranks"), got
     assert 0 <= got["caretTop"] < got["editorHeight"], got
     assert got["markSeen"] and got["lit"], got
+    # Beside the card that was pressed, not centred in the pane: within a line,
+    # since the panes are levelled by the caret's line and the mark sits inside it.
+    assert abs(got["markTop"] - got["cardTop"]) < 30, got
 
 
 

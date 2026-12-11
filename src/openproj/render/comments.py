@@ -692,6 +692,29 @@ function unsearch() {
 
 // --- the panel's own controls --------------------------------------------------
 
+// What scrolls `element`: the nearest box that overflows, else the page.
+function scrollerOf(element) {
+  for (let box = element.parentElement; box; box = box.parentElement) {
+    const overflow = getComputedStyle(box).overflowY;
+    if ((overflow === 'auto' || overflow === 'scroll') && box.scrollHeight > box.clientHeight) {
+      return box;
+    }
+  }
+  return document.scrollingElement;
+}
+
+// `element` scrolled to stand at the height `y` on screen, so a card and the
+// words it quotes sit side by side whichever of the two was pressed. Kept inside
+// its scroller, and as near as the scroller reaches at either end.
+function levelAt(element, y) {
+  const scroller = scrollerOf(element);
+  const box = scroller === document.scrollingElement
+    ? {top: 0, bottom: innerHeight} : scroller.getBoundingClientRect();
+  const {top, height} = element.getBoundingClientRect();
+  const at = Math.min(Math.max(y, box.top), Math.max(box.top, box.bottom - height));
+  scroller.scrollBy(0, top - at);
+}
+
 function flash(element) {
   element.classList.add('cm-lit');
   setTimeout(() => element.classList.remove('cm-lit'), 1400);
@@ -705,7 +728,11 @@ ARTICLE.addEventListener('click', async event => {
     // Pressing the words is asking for that thread, by name: a search that
     // hid it gives way rather than leave the press with nothing to show.
     if (card && card.hidden) unsearch();
-    if (card) { card.scrollIntoView({block: 'nearest'}); card.focus(); flash(card); }
+    if (card) {
+      levelAt(card, mark.getBoundingClientRect().top);
+      card.focus({preventScroll: true});
+      flash(card);
+    }
     return;
   }
   const button = event.target.closest('#comments button');
@@ -730,11 +757,12 @@ ARTICLE.addEventListener('click', async event => {
     const doc = shownDocument();
     const first = doc.querySelector(`mark.cm[data-thread="${thread}"]`);
     const block = first && first.closest('[data-startline]');
+    const y = card.getBoundingClientRect().top;
     if (first && doc !== reading() && block && window.showDraftLine) {
-      window.showDraftLine(Number(block.dataset.startline), card.dataset.quote);
+      window.showDraftLine(Number(block.dataset.startline), card.dataset.quote, y);
       flash(first);
     } else if (first) {
-      first.scrollIntoView({block: 'center'});
+      levelAt(first, y);
       flash(first);
     }
   } else if (button.classList.contains('cm-reply')) {
@@ -911,7 +939,9 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cm-thread { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .7rem;
              margin: 0 0 .7rem; background: var(--bg); }
 .cm-thread:focus-visible { outline: 2px solid var(--focus); }
-.cm-thread.cm-lit { border-color: var(--accent); }
+/* As thick as a mark's underline, and drawn outside the border so the card
+   does not move. */
+.cm-thread.cm-lit { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .cm-thread[data-state="outdated"] { border-style: dashed; }
 .cm-quote { margin: 0 0 .4rem; padding-left: .6rem; color: var(--muted);
             border-left: 3px solid var(--accent); }
