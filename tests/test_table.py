@@ -3298,10 +3298,11 @@ def test_the_page_never_reports_its_own_write_to_itself(page: str, client: TestC
     shell = script(client.get(f"/detail/{TASK}").text)
     assert "if (!missed && movedOurs.has(news.commit)) return;" in shell
     assert "if (movedWriting) { movedHeld.push([news, missed]); return; }" in shell
-    # The shell's *reader*, which passed while nothing on the detail page ever set
-    # it. The writer is asserted where it lives, in test_web. A fallback now, for
-    # a page that has not registered with `live`; tests/test_live.py drives it.
-    assert "return window.SHOWING || (here ? [here] : []);" in shell
+    # The shell's *reader*. What a page shows is what it registered with `live`;
+    # the id in the URL is the fallback for a page that registered nothing, and
+    # tests/test_live.py drives it.
+    assert "if (spec && spec.ids) return spec.ids() || [];" in shell
+    assert "return here ? [here] : [];" in shell
 
 
 def test_a_write_refreshes_the_count_and_the_markers_in_place(page: str):

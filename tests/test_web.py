@@ -766,10 +766,11 @@ def test_the_detail_page_says_which_record_it_is_looking_at(client: TestClient):
     write to nothing and the banner said "The plan changed" about the very page
     in front of you."""
     one = client.get(f"/detail/{TASK}").text
-    assert f'window.SHOWING = ["{TASK}"];' in one
+    assert f'const RECORDS_HERE = ["{TASK}"];' in one
+    assert "live({ids: recordsShown, judge: recordNews, refresh: recordRefresh});" in one
 
     every = client.get("/detail").text
-    showing = json.loads(re.search(r"window\.SHOWING = (\[.*?\]);", every).group(1))
+    showing = json.loads(re.search(r"const RECORDS_HERE = (\[.*?\]);", every).group(1))
     assert set(showing) == {PROJECT, PITCH, TASK, OTHER, DONE}
 
 

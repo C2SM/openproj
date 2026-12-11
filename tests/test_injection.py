@@ -560,13 +560,7 @@ def test_every_html_get_route_is_in_the_census(tmp_path: Path):
 # Pages that carry no plan-news registration, and why. A page that registers nothing is
 # loud for every frame (the shell's default), so an entry here is a decision that the page is
 # either not served with the shell's stream or is about to be given its own registration.
-NO_PLAN_NEWS: dict[str, str] = {
-    # Task 8 of plan news registers the record page. Until then it is the one page that is
-    # still told what it shows through `window.SHOWING`, which is why the shell keeps that
-    # fallback; delete both together.
-    "/detail": "the whole plan on one page, read-only: the record page's template",
-    "/detail/{record_id}": "the record page, registered by the room and not yet by `live(`",
-}
+NO_PLAN_NEWS: dict[str, str] = {}
 
 
 class _ScriptText(HTMLParser):

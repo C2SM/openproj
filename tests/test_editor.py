@@ -969,7 +969,7 @@ def test_a_write_from_the_cycle_page_is_not_reported_back_as_somebody_else_s(
         "cycle"
     )
     assert page.count("dispatchEvent(new CustomEvent('openproj:wrote'") == 6
-    assert "window.SHOWING = ['cycle-' + NUMBER]" in page, (
+    assert "ids: () => ['cycle-' + NUMBER]" in page, (
         "so a write that lands here reads as landing here"
     )
 
@@ -4895,9 +4895,10 @@ _SAVING_FROM_A_VIEW = """
     editing: document.querySelector('article.record').classList.contains('editing'),
     counter: document.getElementById('unsaved').textContent,
   };
+  const word = forThisTab.get('openproj:resumed');
   // And out of the session, which is when the read view under it is looked at.
   chooseView('view');
-  return {kept, left: __reloads()};
+  return {kept, word, left: __reloads()};
 })()
 """
 
@@ -4956,7 +4957,7 @@ def test_a_save_stays_where_it_was_made(client: TestClient):
         "editing": True,
         "counter": "Nothing changed yet",
     }, f"the save did not land where it was made: {saving['value']['kept']}"
-    assert "openproj:resumed" not in saving["tabbed"], (
+    assert saving["value"]["word"] is None, (
         "a save that does not reload left a word for a reload in the tab, so the "
         "next page this tab opens will open as an editor"
     )
@@ -4964,6 +4965,9 @@ def test_a_save_stays_where_it_was_made(client: TestClient):
         "leaving the session after a save did not reload, so the read view under "
         "it is the body as it was before the save"
     )
+    # The reload that leaving asked for comes back on the read view, whatever the
+    # page would otherwise open in.
+    assert saving["tabbed"].get("openproj:resumed") == "view", saving["tabbed"]
 
 
 # Saved, then typed some more, then left.
@@ -8003,6 +8007,115 @@ def test_the_banners_reload_lands_back_in_the_view_it_was_pressed_from(
     assert got["resumed"] == got["was"], (
         f"the reload kept {got['resumed']!r} of a session in {got['was']!r} — "
         "pressing it lands back on the reading view"
+    )
+
+
+# Sixty sections, each a heading and a paragraph that wraps, so the reading pane
+# scrolls a long way and a reload that lands at the top is plainly not where it was.
+_SECTIONED_BODY = "\n\n".join(
+    f"## Section {at}\n\n" + " ".join(["A sentence that says something about it."] * 12)
+    for at in range(1, 61)
+)
+
+# The nearest box above the heading that really scrolls, asked of the page the way a
+# reader's wheel would find it — the test does not borrow the page's own answer.
+_SCROLLER_OF = r"""
+const scrollerOf = element => {
+  for (let box = element.parentElement; box; box = box.parentElement) {
+    if (box.scrollHeight > box.clientHeight
+        && /auto|scroll/.test(getComputedStyle(box).overflowY)) return box;
+  }
+  return document.scrollingElement;
+};
+const heading = [...document.querySelectorAll('.doc.read h2')]
+  .find(one => one.textContent.trim() === 'Section 40');
+const pane = scrollerOf(heading);
+const offset = () => heading.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+"""
+
+_READING_RELOAD = _SCROLLER_OF + r"""
+showView('view');
+await new Promise(r => setTimeout(r, 200));
+pane.scrollTop += offset();
+await new Promise(r => setTimeout(r, 200));
+const moved = document.getElementById('moved');
+window.__es.onmessage({data: JSON.stringify({commit: 'a'.repeat(40), changed: [ID],
+  moved: {[ID]: ['body']}, came: [], went: []})});
+addEventListener('click', event => event.preventDefault(), true);
+document.getElementById('movedgo').click();
+return {view: VIEW, hidden: moved.hidden, scrolled: pane.scrollTop, offset: offset(),
+        resumed: sessionStorage.getItem('openproj:resumed'),
+        at: sessionStorage.getItem('openproj:resumed-at')};
+"""
+
+_READING_LANDED = _SCROLLER_OF + r"""
+await new Promise(r => setTimeout(r, 600));
+return {view: VIEW, scrolled: pane.scrollTop, offset: offset(),
+        line: parseFloat(getComputedStyle(heading.nextElementSibling).lineHeight)};
+"""
+
+
+def test_the_banners_reload_keeps_the_reading_view_where_it_was(
+    client: TestClient, tmp_path: Path
+):
+    """jcanton, 2026-12-11: reloading in reading mode sent the reader to the top.
+    The reading view scrolls inside a pane, which a browser does not put back, and
+    `keepView` returned early outside a session — so the banner's reload, the one
+    the page asks a reader to press when a body they are reading changes, lost
+    their place in it.
+
+    Two loads, because a reload in here is the harness losing its answer: the
+    first presses the link and reads what it left in the tab, the second starts
+    with exactly that and says where the heading is.
+    """
+    page = client.get(f"/detail/{TASK}{PLAIN}").text
+    page = re.sub(
+        r'(<div class="doc read syntax">).*?(</div>)',
+        lambda found: found.group(1) + str(preview_html(_SECTIONED_BODY)) + found.group(2),
+        page,
+        count=1,
+        flags=re.DOTALL,
+    )
+    page = re.sub(
+        r'(<textarea name="body"[^>]*>).*?(</textarea>)',
+        lambda found: found.group(1) + _SECTIONED_BODY + found.group(2),
+        page,
+        count=1,
+        flags=re.DOTALL,
+    )
+    pressed = measured_in(
+        chrome(),
+        _before_the_page_runs(page, _NO_STREAM),
+        tmp_path / "reading.html",
+        1400,
+        _READING_RELOAD.replace("ID", json.dumps(TASK)),
+        query=PLAIN,
+        patience=2400,
+    )
+    assert pressed["view"] == "view", pressed
+    assert pressed["hidden"] is False, "a changed body under the reader put up no banner"
+    assert pressed["scrolled"] > 1000 and abs(pressed["offset"]) < 2, (
+        f"the heading was never scrolled to the top of the pane, so this asked nothing: {pressed}"
+    )
+
+    seed = "".join(
+        f"sessionStorage.setItem({json.dumps(key)}, {json.dumps(pressed[name])});"
+        for key, name in (("openproj:resumed", "resumed"), ("openproj:resumed-at", "at"))
+        if pressed[name] is not None
+    )
+    landed = measured_in(
+        chrome(),
+        _before_the_page_runs(page, _NO_STREAM + seed),
+        tmp_path / "reloaded.html",
+        1400,
+        _READING_LANDED,
+        query=PLAIN,
+        patience=2400,
+    )
+    assert landed["view"] == "view", landed
+    assert abs(landed["offset"]) <= landed["line"], (
+        f"the reload put the heading {landed['offset']:.0f}px from the top of the pane, "
+        f"more than a line ({landed['line']:.0f}px): {pressed} then {landed}"
     )
 
 

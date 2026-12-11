@@ -451,6 +451,28 @@ class Element {
     return copy;
   }
 
+  // The record page's quiet refresh swaps what it reads out of a fetched copy of
+  // itself, element for element, and leaves every element it does not name where
+  // it is with its listeners. Missing, and the swap stopped on its first line.
+  // `remove` below stays a no-op: pages call it on paths these tests already
+  // drive, and making it real is a change worth its own evidence.
+  replaceWith(...nodes) {
+    const parent = this.parentNode;
+    const at = parent ? parent.children.indexOf(this) : -1;
+    if (at === -1) return;
+    const kids = nodes.filter(node => typeof node !== 'string');
+    for (const node of kids) {
+      const was = node.parentNode;
+      if (was && node !== this) {
+        const from = was.children.indexOf(node);
+        if (from !== -1) was.children.splice(from, 1);
+      }
+      node.parentNode = parent;
+    }
+    parent.children.splice(parent.children.indexOf(this), 1, ...kids);
+    this.parentNode = null;
+  }
+
   insertAdjacentElement(_where, node) { node.parentNode = this.parentNode; return node; }
   insertAdjacentHTML(_where, html) { WRITTEN.push(String(html)); }
   remove() {}

@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_injection import run_js
 from test_store import commit_directly
-from test_web import ANN, DONE, OTHER, PITCH, SECRET, SEED, SESSION_COOKIE
+from test_web import ANN, DONE, OTHER, PITCH, SECRET, SEED, SESSION_COOKIE, TASK
 
 from openproj.auth import sign_session
 from openproj.web import create_app
@@ -457,13 +457,13 @@ def test_a_catch_up_the_server_cannot_answer_is_everything(page: str):
     assert answer["value"] == {"banner": True, "calls": 0}
 
 
-def test_without_a_registration_the_page_falls_back_to_showing(page: str):
+def test_without_a_registration_the_page_falls_back_to_the_id_in_its_address(page: str):
     got = live(
         page,
-        "window.SHOWING = ['task-1'];"
         f"frame({json.dumps(change(changed=['task-1']))});"
         "await settle();"
         "return moved.innerHTML;",
+        here="/detail/task-1",
     )["value"]
     assert "This was just changed by somebody else." in got
 
@@ -1564,3 +1564,213 @@ def test_people_given_a_page_that_is_not_theirs_get_the_banner(others: dict[str,
         own=True,
     )["value"]
     assert got is True
+
+
+# The record page: one record's own, signed in, and the same record after somebody
+# else moved its status, which is what its quiet refresh fetches. `/detail` is the
+# same template holding every record.
+@pytest.fixture(scope="module")
+def record_pages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    path = tmp_path_factory.mktemp("live-record") / "plan.git"
+    pygit2.init_repository(str(path), bare=True, initial_head="main")
+    commit_directly(path, SEED, "seed the corpus")
+    task = next(name for name in SEED if name.endswith(f"/{TASK}.md"))
+    with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
+        client.cookies.set(SESSION_COOKIE, sign_session(ANN, SECRET))
+        # The plain box: Ace does not run in the driver, and the editor is not what
+        # these are about.
+        pages = {
+            "record": client.get(f"/detail/{TASK}?editor=plain").text,
+            "every": client.get("/detail").text,
+            "slide": client.get(f"/detail/{TASK}?view=slide&editor=plain").text,
+        }
+        moved_on = SEED[task].replace("status: in_progress", "status: shaping")
+        assert moved_on != SEED[task]
+        commit_directly(path, SEED | {task: moved_on}, "somebody else moves it back to shaping")
+        pages["shaping"] = client.get(f"/detail/{TASK}?editor=plain").text
+        return pages
+
+
+def article_of(page: str, record: str) -> str:
+    """One record's article and nothing else, as the answer to a refresh: the driver
+    overflows its stack parsing a whole record page, Ace and all."""
+    found = re.search(rf'<article id="{record}".*?</article>', page, re.S)
+    assert found, f"the page draws no article for {record}"
+    return f"<!doctype html><html><body><main>{found.group(0)}</main></body></html>"
+
+
+HILL = "(document.querySelector('#facts .read .hill') || {getAttribute: () => null})"
+
+
+def test_editing_ignores_a_save_to_another_record(record_pages: dict[str, str]):
+    news = change(changed=[OTHER], moved={OTHER: ["status", "body"], TASK: ["rollup"]})
+    got = live(
+        record_pages["record"],
+        f"{ASKED} chooseView('edit');"
+        f"frame({json.dumps(news)}); await settle();"
+        "return {view: VIEW, banner: !moved.hidden, asked};",
+        here=f"/detail/{TASK}?editor=plain",
+    )["value"]
+    assert got["view"] == "edit", "the page never opened a session, so this asked nothing"
+    assert got["banner"] is False, "somebody else's save to another record was the banner"
+    assert got["asked"] == [], "the page fetched itself while somebody was writing in it"
+
+
+def test_editing_hears_its_own_record_changed(record_pages: dict[str, str]):
+    news = change(changed=[TASK], moved={TASK: ["status"]})
+    got = live(
+        record_pages["record"],
+        f"chooseView('both'); frame({json.dumps(news)}); await settle();"
+        "return {view: VIEW, banner: !moved.hidden, said: moved.textContent || moved.innerHTML};",
+        here=f"/detail/{TASK}?editor=plain",
+    )["value"]
+    assert got["view"] == "both"
+    assert got["banner"] is True, "this record changed under the editor and nothing said so"
+    assert "This was just changed by somebody else." in got["said"]
+
+
+def test_editing_hears_a_comment_on_its_own_record_as_nothing(record_pages: dict[str, str]):
+    """The comments panel redraws itself on `openproj:comments`; the banner over a
+    thread somebody else opened would be noise about a document nobody changed."""
+    news = change(moved={TASK: ["comments"]})
+    got = live(
+        record_pages["record"],
+        f"chooseView('edit'); return {{writing: planNews({json.dumps(news)}, LIVE),"
+        f" reading: (chooseView('view'), planNews({json.dumps(news)}, LIVE))}};",
+        here=f"/detail/{TASK}?editor=plain",
+    )["value"]
+    assert got == {"writing": "none", "reading": "none"}
+
+
+def test_reading_redraws_a_new_status_without_a_banner(record_pages: dict[str, str]):
+    news = change(changed=[TASK], moved={TASK: ["status"]})
+    got = live(
+        record_pages["record"],
+        f"{ASKED} chooseView('view');"
+        f"const before = {HILL}.getAttribute('aria-label');"
+        f"frame({json.dumps(news)}); await settle();"
+        f"return {{view: VIEW, before, now: {HILL}.getAttribute('aria-label'),"
+        " banner: !moved.hidden, asked,"
+        " body: document.querySelector('.doc.read') === LANDING};",
+        replies=[{"text": article_of(record_pages["shaping"], TASK)}],
+        here=f"/detail/{TASK}?editor=plain",
+    )["value"]
+    assert got["view"] == "view"
+    assert got["asked"] == [f"/detail/{TASK}?editor=plain"], "the page did not fetch itself"
+    assert got["banner"] is False, "a new status on the record being read was the banner"
+    assert got["before"].startswith("In progress"), got["before"]
+    assert got["now"].startswith("Shaping"), f"the status was not redrawn: {got['now']}"
+    assert got["body"], "the document was swapped as well as the facts"
+
+
+def test_reading_says_so_when_the_body_changed(record_pages: dict[str, str]):
+    news = change(changed=[TASK], moved={TASK: ["body"]})
+    got = live(
+        record_pages["record"],
+        f"{ASKED} chooseView('view'); frame({json.dumps(news)}); await settle();"
+        "return {banner: !moved.hidden, said: moved.textContent || moved.innerHTML, asked};",
+        here=f"/detail/{TASK}?editor=plain",
+    )["value"]
+    assert got["banner"] is True, "the document being read changed and nothing said so"
+    assert "This was just changed by somebody else." in got["said"]
+    assert got["asked"] == [], "a body change was redrawn quietly as well as announced"
+
+
+def test_reading_redraws_a_neighbour_named_in_a_chip(record_pages: dict[str, str]):
+    """The parent is drawn on this page by its title, so a rename of it is news here
+    and quiet; a record the page draws nowhere is not."""
+    renamed = change(changed=[PITCH], moved={PITCH: ["title"]})
+    elsewhere = change(changed=[OTHER], moved={OTHER: ["title"]})
+    got = live(
+        record_pages["record"],
+        "chooseView('view');"
+        f"return {{parent: planNews({json.dumps(renamed)}, LIVE),"
+        f" other: planNews({json.dumps(elsewhere)}, LIVE), shown: LIVE.ids()}};",
+        here=f"/detail/{TASK}?editor=plain",
+    )["value"]
+    assert PITCH in got["shown"], got["shown"]
+    assert got["parent"] == "quiet"
+    assert got["other"] == "none"
+
+
+def test_a_change_heard_while_writing_is_redrawn_on_leaving(record_pages: dict[str, str]):
+    """Writing, the facts beside the box are not news. They are still the reading view
+    the session ends on, so what was held is redrawn on the way out rather than left."""
+    news = change(changed=[PITCH], moved={PITCH: ["title"]})
+    got = live(
+        record_pages["record"],
+        f"{ASKED} chooseView('edit'); frame({json.dumps(news)}); await settle();"
+        "const writing = asked.length; chooseView('view'); await settle();"
+        "return {writing, asked, banner: !moved.hidden};",
+        replies=[{"text": article_of(record_pages["record"], TASK)}],
+        here=f"/detail/{TASK}?editor=plain",
+    )["value"]
+    assert got["writing"] == 0, "the page fetched itself while somebody was writing in it"
+    assert got["asked"] == [f"/detail/{TASK}?editor=plain"], "leaving left the facts behind"
+    assert got["banner"] is False
+
+
+def test_writing_after_a_quiet_redraw_of_this_record_says_the_form_is_behind(
+    record_pages: dict[str, str],
+):
+    """The redraw swaps what is read, not the controls the fields are edited in, which
+    hold the record as it was loaded. Opening them is when that matters."""
+    news = change(changed=[TASK], moved={TASK: ["status"]})
+    got = live(
+        record_pages["record"],
+        f"chooseView('view'); frame({json.dumps(news)}); await settle();"
+        "const quiet = moved.hidden; chooseView('edit'); await settle();"
+        "return {quiet, banner: !moved.hidden, said: moved.textContent || moved.innerHTML};",
+        replies=[{"text": article_of(record_pages["shaping"], TASK)}],
+        here=f"/detail/{TASK}?editor=plain",
+    )["value"]
+    assert got["quiet"] is True, "the read view's redraw was the banner"
+    assert got["banner"] is True, "the form opened on fields older than the page above it"
+    assert "This was just changed by somebody else." in got["said"]
+
+
+def test_a_drawing_is_news_where_the_body_embeds_it(record_pages: dict[str, str]):
+    news = {"commit": B, "changed": [], "came": [], "went": [], "about": "drawing"}
+    got = live(
+        record_pages["record"],
+        "chooseView('view');"
+        "LANDING.innerHTML = '<p><img src=\"/drawings/draw-0a0b0c.png?v=1\" alt=\"\"></p>';"
+        f"const news = {json.dumps(news)};"
+        "return {embedded: planNews({...news, drawing: 'draw-0a0b0c'}, LIVE),"
+        " elsewhere: planNews({...news, drawing: 'draw-ffffff'}, LIVE)};",
+        here=f"/detail/{TASK}?editor=plain",
+    )["value"]
+    assert got == {"embedded": "quiet", "elsewhere": "none"}
+
+
+def test_every_record_on_one_page_registers(record_pages: dict[str, str]):
+    """`/detail` is the record page's template holding the whole plan, read-only. Each
+    record on it is a body it shows, so a body change anywhere is the banner, and a
+    change of fields is redrawn from the page itself."""
+    body = change(changed=[OTHER], moved={OTHER: ["body"]})
+    field = change(changed=[OTHER], moved={OTHER: ["status"]})
+    comment = change(moved={OTHER: ["comments"]})
+    got = live(
+        record_pages["every"],
+        f"return {{body: planNews({json.dumps(body)}, LIVE),"
+        f" field: planNews({json.dumps(field)}, LIVE),"
+        f" comment: planNews({json.dumps(comment)}, LIVE)}};",
+        here="/detail",
+    )["value"]
+    assert got == {"body": "loud", "field": "quiet", "comment": "none"}
+
+
+def test_the_slide_view_hears_its_own_record_and_nothing_else(record_pages: dict[str, str]):
+    """The slide editor is the record's address with `?view=slide`, drawn by its own
+    renderer and with no redraw: its own record is the banner, another record is not."""
+    other = change(changed=[OTHER], moved={OTHER: ["status", "body"]})
+    own = change(moved={TASK: ["rollup"]})
+    got = live(
+        record_pages["slide"],
+        f"frame({json.dumps(other)}); await settle(); const quiet = moved.hidden;"
+        f"frame({json.dumps(own)}); await settle();"
+        "return {quiet, banner: !moved.hidden,"
+        f" comment: planNews({json.dumps(change(moved={TASK: ['comments']}))}, LIVE)}};",
+        here=f"/detail/{TASK}",
+    )["value"]
+    assert got == {"quiet": True, "banner": True, "comment": "none"}

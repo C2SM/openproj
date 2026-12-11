@@ -5949,14 +5949,14 @@ addEventListener('openproj:ours', event => {
 // take it down again.
 let movedShowing = null;
 
-// The records this page shows: what it registered, and until a page registers,
-// what it said in `window.SHOWING` or, failing that, the id in its URL. The
-// table shows all of them and has nothing in its URL, so it says so — and said
-// nothing, every write anywhere read as unrelated to what was on screen.
+// The records this page shows: what it registered, and on a page that registered
+// none, the id in its URL. Every page that shows records says which in `ids`:
+// the table has nothing in its URL, and `/detail` and the static export say
+// "detail" there, so a write to any record on them read as a write to nothing.
 function liveIds(spec) {
   if (spec && spec.ids) return spec.ids() || [];
   const here = location.pathname.split('/').pop();
-  return window.SHOWING || (here ? [here] : []);
+  return here ? [here] : [];
 }
 
 // What one piece of news is to a page: 'loud', 'quiet' or 'none'. Pure, so a
