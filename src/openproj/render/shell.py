@@ -6157,13 +6157,36 @@ let heardHead = drawnFrom;
 let headGuessed = false;
 // The commits whose news this page has heard whole: the one it was drawn from,
 // and each a catch-up reached. A frame is dropped as already heard for one of
-// these and for nothing else.
+// these and for nothing else. Only the latest few are kept: a frame arrives a
+// second or so after its commit, so an older entry is one nothing will ask about.
 const heardWhole = new Set(drawnFrom ? [drawnFrom] : []);
+function heardAll(commit) {
+  heardWhole.add(commit);
+  for (const old of heardWhole) {
+    if (heardWhole.size <= 50) break;
+    heardWhole.delete(old);
+  }
+}
+// Each comment commit heard, by its parent. A comment-only commit has no untyped
+// frame, so the next frame is made on top of a commit the head never moved to;
+// it is not a gap if its parent leads back to the head through comments alone.
+// Without this, commenting and then saving put the banner up over your own
+// save: the save's frame looked like a gap, and the catch-up it asked for, which
+// is never dropped as ours, held your own change. Comments still stay out of
+// `heardWhole`, so the untyped frame for a comment's own commit is still heard.
+const commentParents = new Map();
+function onTopOf(parent, last) {
+  let at = parent;
+  for (let steps = 0; at !== last && commentParents.has(at) && steps < 50; steps++) {
+    at = commentParents.get(at);
+  }
+  return at === last;
+}
 
 // What the server says moved since `since`, heard in place of whatever noticed
 // the gap. `head` names the news if the server could not.
 async function catchUp(since, head) {
-  heardWhole.add(head);
+  heardAll(head);
   let news = {unknown: true};
   try {
     const response = await fetch('/api/news?since=' + encodeURIComponent(since));
@@ -6171,7 +6194,7 @@ async function catchUp(since, head) {
   } catch {}
   if (!news || typeof news !== 'object') news = {unknown: true};
   if (!news.commit) news = {...news, commit: head};
-  heardWhole.add(news.commit);
+  heardAll(news.commit);
   // The answer can reach past the head that asked, and is heard up to where it
   // reaches — unless a frame has moved the head on meanwhile.
   if (heardHead === head) heardHead = news.commit;
@@ -6205,7 +6228,7 @@ function heardFrame(frame) {
   // every later frame look like a gap.
   heardHead = frame.commit;
   headGuessed = false;
-  if (last && typeof frame.parent === 'string' && frame.parent !== last) {
+  if (last && typeof frame.parent === 'string' && !onTopOf(frame.parent, last)) {
     catchUp(last, frame.commit);
     return;
   }
@@ -6225,11 +6248,16 @@ function onPlanNews(event) {
   }
   // A review comment landed — {t: 'comments', record, commit}. The record page's
   // panel refreshes itself through the event. It is also news about that record,
-  // for a page that draws review counts. Its commit is not heard as a head: see
-  // `heardHead`. The next frame on top of it is a gap and asks what it missed,
-  // which is one request for a comment and never a lost change.
+  // for a page that draws review counts. Its commit is not heard as a head (see
+  // `heardHead`); it is remembered by its parent, so the next frame, made on top
+  // of it, is not a gap (see `commentParents`). A comments frame that never
+  // arrives leaves that frame a gap, which asks the server and errs noisy.
   if (message.t === 'comments') {
     dispatchEvent(new CustomEvent('openproj:comments', {detail: message}));
+    if (typeof message.parent === 'string') {
+      commentParents.set(message.commit, message.parent);
+      if (commentParents.size > 50) commentParents.delete(commentParents.keys().next().value);
+    }
     hear({commit: message.commit, changed: [], moved: {[message.record]: ['comments']},
           came: [], went: []});
   }

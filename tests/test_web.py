@@ -3128,6 +3128,25 @@ def test_a_frame_names_the_commit_it_was_made_on(live_server: str):
     assert frame["parent"] == before
 
 
+def test_a_comments_frame_names_the_commit_it_was_made_on(live_server: str):
+    """A comment-only commit has no untyped frame, so the next save's frame is
+    made on a commit the tab heard only as a comment; its parent is how the tab
+    knows that is not a gap."""
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    with httpx.Client(base_url=live_server, cookies=cookies, timeout=15) as reader:
+        before = head(reader)
+    [frame] = _frames(
+        live_server,
+        cookies,
+        1,
+        lambda writer: writer.post(
+            f"/api/comments/{TASK}", json={"base_commit": before, "body": "Looks right."}
+        ),
+    )
+    assert frame["t"] == "comments"
+    assert frame["parent"] == before
+
+
 def test_two_quick_saves_are_announced_in_the_order_they_landed(live_server: str):
     cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
     landed: list[str] = []

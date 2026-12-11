@@ -25,6 +25,7 @@ A = "a" * 40
 B = "b" * 40
 C = "c" * 40
 D = "d" * 40
+Y = "e" * 40
 QUIET_DAY = {"ok": True, "unpushed": 0, "oldest_unpushed_age": None, "parked": 0, "detail": None}
 
 # Expression prelude: let the page's promises run, and put a frame on the stream
@@ -246,7 +247,8 @@ def test_a_change_in_a_commit_with_a_comment_is_still_heard(page: str, drawn: st
     answer = live(
         page,
         "live(spec({quiet: ['comments'], loud: ['body']}));"
-        f"frame({{t: 'comments', record: 'task-1', commit: {json.dumps(B)}}});"
+        f"frame({{t: 'comments', record: 'task-1', commit: {json.dumps(B)},"
+        f"        parent: {json.dumps(drawn)}}});"
         "await settle();"
         f"frame({json.dumps(change(B, parent=drawn, moved={'task-1': ['body']}))});"
         "await settle();"
@@ -256,26 +258,32 @@ def test_a_change_in_a_commit_with_a_comment_is_still_heard(page: str, drawn: st
     assert answer["news"] == []
 
 
-def test_a_save_before_a_comment_is_heard_although_its_frame_comes_second(page: str, drawn: str):
+@pytest.mark.parametrize("parented", [True, False], ids=["with-parent", "without-parent"])
+def test_a_save_before_a_comment_is_heard_although_its_frame_comes_second(
+    page: str, drawn: str, parented: bool
+):
     """Save X, then comment C on top of it within the diff's time: C's frame
-    arrives first, then X's. X is on the head heard, and the next commit, on top
-    of C, asks what it missed since X."""
+    arrives first, then X's. X is on the head heard. The next commit, on top of
+    C, is heard as itself when C's frame said what it was made on, and asks what
+    it missed since X when it did not."""
+    parent = f", parent: {json.dumps(B)}" if parented else ""
     missed = change(D, moved={"task-1": ["title"]})
     answer = live(
         page,
         "live(spec({quiet: ['comments', 'status', 'title']}));"
-        f"frame({{t: 'comments', record: 'task-2', commit: {json.dumps(C)}}});"
+        f"frame({{t: 'comments', record: 'task-2', commit: {json.dumps(C)}{parent}}});"
         "await settle();"
         f"frame({json.dumps(change(B, parent=drawn, moved={'task-1': ['status']}))});"
         "await settle();"
-        f"frame({json.dumps(change(D, parent=C, moved={}))});"
+        f"frame({json.dumps(change(D, parent=C, moved={'task-1': ['title']}))});"
         "await settle();"
         "return {heard: spied.map(news => news.moved), banner: !moved.hidden};",
         replies=[{"json": missed}],
     )
     got = answer["value"]
     assert got["heard"][0] == {"task-1": ["status"]}, "the save before the comment was lost"
-    assert [call["url"] for call in answer["news"]] == [f"/api/news?since={B}"], answer["news"]
+    asked = [] if parented else [f"/api/news?since={B}"]
+    assert [call["url"] for call in answer["news"]] == asked, answer["news"]
     assert got["heard"][1] == {"task-1": ["title"]}
     assert not got["banner"]
 
@@ -555,3 +563,43 @@ def test_a_drawing_waiting_behind_a_refresh_keeps_its_id(page: str):
         "return spied.map(news => news.drawing || news.commit);",
     )["value"]
     assert got == ["1", "drawing-a", "3", "drawing-b"]
+
+
+def test_commenting_and_then_saving_is_not_news_to_the_tab_that_did_both(page: str, drawn: str):
+    """The save is made on the comment's commit, which the head never moved to.
+    Taken as a gap, the catch-up it asked for held this tab's own change and was
+    never dropped as ours, so the banner went up over the tab's own save."""
+    answer = live(
+        page,
+        "live(spec({loud: '*'}));"
+        "dispatchEvent(new Event('openproj:writing'));"
+        f"frame({{t: 'comments', record: 'task-1', commit: {json.dumps(C)},"
+        f"        parent: {json.dumps(drawn)}}});"
+        f"dispatchEvent(new CustomEvent('openproj:wrote', {{detail: {json.dumps(C)}}}));"
+        "await settle();"
+        "dispatchEvent(new Event('openproj:writing'));"
+        f"frame({json.dumps(change(Y, parent=C, changed=['task-1'], moved={'task-1': ['body']}))});"
+        f"dispatchEvent(new CustomEvent('openproj:wrote', {{detail: {json.dumps(Y)}}}));"
+        "await settle();"
+        "return {banner: !moved.hidden, head: heardHead};",
+        replies=[{"json": change(Y, changed=["task-1"], moved={"task-1": ["body"]})}],
+    )
+    assert answer["news"] == [], "a save on top of this tab's own comment looked like a gap"
+    assert answer["value"] == {"banner": False, "head": Y}
+
+
+def test_somebody_elses_save_on_a_comment_is_heard_as_itself(page: str, drawn: str):
+    answer = live(
+        page,
+        "live(spec({quiet: ['status', 'comments']}));"
+        f"frame({{t: 'comments', record: 'task-2', commit: {json.dumps(C)},"
+        f"        parent: {json.dumps(drawn)}}});"
+        f"frame({{t: 'comments', record: 'task-2', commit: {json.dumps(D)},"
+        f"        parent: {json.dumps(C)}}});"
+        "await settle();"
+        f"frame({json.dumps(change(Y, parent=D, moved={'task-1': ['status']}))});"
+        "await settle();"
+        "return spied.map(news => news.moved);",
+    )
+    assert answer["news"] == []
+    assert answer["value"] == [{"task-1": ["status"]}]

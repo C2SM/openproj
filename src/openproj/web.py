@@ -2324,11 +2324,28 @@ def create_app(
               named. The shell rebroadcasts it as an `openproj:landed` DOM
               event for the table's row marks and the editor's save state.
 
+          {"t": "comments", "record": id, "commit": sha, "parent": sha}
+                                              — a thread was written, sent at
+              once (`broadcast_comments`) and so usually ahead of the untyped
+              frame for the same commit or an earlier one.
+
         Any further kind must carry its own `"t"`: an untyped frame IS the
         plan-changed frame as far as every listener is concerned.
         """
         for queue in list(watchers):
             queue.put_nowait(frame)
+
+    def broadcast_comments(record_id: str, commit: str) -> None:
+        """Say a thread on `record_id` was written in `commit`.
+
+        With the commit's parent, because a comment-only commit has no untyped
+        frame, and the next frame is made on top of it: a tab that knows only
+        the frames it has heard would take that as commits nobody announced, and
+        ask the server about a span holding its own next save.
+        """
+        broadcast(
+            {"t": "comments", "record": record_id, "commit": commit, "parent": store.parent(commit)}
+        )
 
     # An event stream is a request that never ends, and uvicorn waits for in-flight
     # requests BEFORE it runs lifespan shutdown — so a flag set there arrives after
@@ -3975,7 +3992,7 @@ def create_app(
         if written.commit:
             # Typed, so another tab refreshes its panel instead of telling its
             # reader the record changed under them — unless it did (accept).
-            broadcast({"t": "comments", "record": record_id, "commit": written.commit})
+            broadcast_comments(record_id, written.commit)
         return _result(written, base)
 
     def _signed(message: str, logins: Iterable[str]) -> str:
@@ -4366,7 +4383,7 @@ def create_app(
             )
         if written.commit:
             if resolved is not None:
-                broadcast({"t": "comments", "record": record_id, "commit": written.commit})
+                broadcast_comments(record_id, written.commit)
             await announce(written.commit, [record_id])
         return _result(written, base)
 
@@ -6014,7 +6031,7 @@ def create_app(
                 },
             )
             if len(files) > 1:
-                broadcast({"t": "comments", "record": room.record_id, "commit": written.commit})
+                broadcast_comments(room.record_id, written.commit)
             await announce(written.commit, [room.record_id])
         except WRITE_FAILURES as error:
             # Everything a write is documented to fail with, said in its own
