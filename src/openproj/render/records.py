@@ -79,11 +79,11 @@ let RECORDS = null;
 try {
   RECORDS = JSON.parse(document.getElementById('landing').textContent);
 } catch (error) { RECORDS = null; }
-const RECORDS_LOADED = RECORDS !== null;
+let RECORDS_LOADED = RECORDS !== null;
 if (!RECORDS_LOADED) RECORDS = {rows: {}};
 
-const recordItems = [...document.querySelectorAll('#records tbody tr[data-id]')];
-const recordsEmpty = document.getElementById('records-empty');
+let recordItems = [...document.querySelectorAll('#records tbody tr[data-id]')];
+let recordsEmpty = document.getElementById('records-empty');
 
 // The sentences the server also draws, handed over rather than retyped: the
 // empty-view pair was already rendered into the row above when the view was
@@ -209,6 +209,82 @@ for (const th of RECORD_TABLE && RECORD_TABLE.tHead ? RECORD_TABLE.tHead.rows[0]
 }
 // One remembered layout per list: /issues and /notes draw other columns.
 gripColumns(RECORD_TABLE, 'openproj:shares' + location.pathname);
+
+// Somebody else's save redraws the rows in place, and this list is the page where
+// watching it arrive is the point — sorted by "edited", the record that just moved
+// comes to the top — which is why it is not a banner. The reader's sort and search
+// are what the redraw keeps; only the rows, the payload the search reads and the
+// stamps the sort reads are the server's.
+//
+// And it never moves a row under the pointer or the caret: a click that lands on a
+// link a redraw has just replaced goes to the wrong record. The hold is the whole
+// table, not a row, because a row that arrives or goes shifts every row below it.
+let recordsPointer = false;
+let recordsFocus = false;
+let recordsWaiting = false;
+let recordsSwapping = false;
+const recordsHeld = () => recordsPointer || recordsFocus;
+RECORD_TABLE.addEventListener('pointerenter', () => { recordsPointer = true; });
+RECORD_TABLE.addEventListener('pointerleave', () => { recordsPointer = false; recordsLeft(); });
+RECORD_TABLE.addEventListener('focusin', () => { recordsFocus = true; });
+RECORD_TABLE.addEventListener('focusout', event => {
+  // Focus moving from one link to the next inside the table is not leaving it.
+  const to = event.relatedTarget;
+  recordsFocus = !!(to && RECORD_TABLE.contains(to));
+  recordsLeft();
+});
+
+// The shell was told `true` when the news was kept, so a failure here has nobody
+// left to ask and the page would stay stale in silence: it is the banner instead.
+function recordsLeft() {
+  if (!recordsWaiting || recordsHeld()) return;
+  const late = () => showMoved({commit: heardHead || ''});
+  recordsRefresh().then(ok => { if (!ok) late(); }, late);
+}
+
+// True when the rows were brought up to date or will be as soon as what is in the
+// way is done, false when they could not be, which is the shell's banner.
+async function recordsRefresh() {
+  if (recordsHeld() || recordsSwapping) { recordsWaiting = true; return true; }
+  recordsSwapping = true;
+  recordsWaiting = false;
+  try {
+    const answer = await fetch(location.pathname + location.search,
+                              {headers: {'accept': 'text/html'}});
+    if (!answer.ok) return false;
+    const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
+    const rows = fresh.querySelector('#records tbody');
+    const landing = fresh.getElementById('landing');
+    if (!rows || !landing) return false;
+    const payload = JSON.parse(landing.textContent);
+    // The pointer or the caret may have arrived while the page was in flight.
+    if (recordsHeld()) { recordsWaiting = true; return true; }
+    RECORDS = payload;
+    RECORDS_LOADED = true;
+    const body = RECORD_TABLE.tBodies[0];
+    body.replaceChildren(...rows.children);
+    recordItems = [...body.querySelectorAll('tr[data-id]')];
+    recordsEmpty = body.querySelector('#records-empty');
+    const sorted = RECORD_TABLE.querySelector(
+      'th[aria-sort="ascending"], th[aria-sort="descending"]');
+    if (sorted) recordsSort(sorted, sorted.getAttribute('aria-sort') === 'descending');
+    recordsApply();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    recordsSwapping = false;
+    if (recordsWaiting) recordsLeft();
+  }
+}
+
+// A new record is a row, so `came` is as quiet as a change; a record that went is a
+// row that goes. The export has no `live`, and none of this is reachable in it.
+if (typeof live === 'function') live({
+  ids: () => recordItems.map(item => item.dataset.id),
+  quiet: '*',
+  refresh: recordsRefresh,
+});
 </script>
 """
 

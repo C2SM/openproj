@@ -356,6 +356,7 @@ class Element {
   // The table's own views, which the cycle page's betting table reads through.
   get tBodies() { return this._descendants().filter(el => el.tagName === 'TBODY'); }
   get rows() { return this._descendants().filter(el => el.tagName === 'TR'); }
+  get cells() { return this.children.filter(el => el.tagName === 'TD' || el.tagName === 'TH'); }
 
   closest(selector) {
     checkSelector(selector);
@@ -953,7 +954,19 @@ async function run(html, expression, options) {
     // parser would read a `</div>` inside a template literal as markup.
     DOMParser: class {
       parseFromString(text) {
-        return makeDocument(new Map(), String(text).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' '));
+        // A JSON payload is on the fetched page as far as a script is concerned,
+        // the way `run` treats the page's own: lifted out and still answerable
+        // by id, because the landing list reads its rows and stamps from one.
+        const inlined = new Map();
+        const markup = String(text).replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi,
+          (all, attributes, source) => {
+            const id = (/\bid\s*=\s*["']([^"']+)["']/.exec(attributes) || [])[1];
+            if (id && /type\s*=\s*["']application\/json["']/i.test(attributes)) {
+              inlined.set(id, source);
+            }
+            return ' ';
+          });
+        return makeDocument(inlined, markup);
       }
     },
     EventSource: class {

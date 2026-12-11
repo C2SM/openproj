@@ -640,6 +640,7 @@ def pages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
             "table": client.get("/table").text,
             "cycle": client.get("/cycle/37").text,
             "deck": client.get("/deck/37").text,
+            "records": client.get("/").text,
         }
 
 
@@ -869,3 +870,122 @@ def test_a_save_that_finishes_runs_the_refresh_it_was_holding(pages: dict[str, s
     assert got["value"]["asked"] == ["/api/cycle/37", "/cycle/37"]
     assert got["value"]["banner"] is False
     assert "task-zzzzzz" in got["value"]["ids"]
+
+
+def records_answer(page: str, extra: str = "note-new") -> tuple[dict, str]:
+    """What the server would answer for the records list after somebody added a
+    record: only the table and its payload, because the driver overflows its stack
+    parsing a whole page. The new record is stamped later than every other, which is
+    what a save a moment ago is."""
+    body = re.search(r"<tbody>.*?</tbody>", page, re.S)
+    landing = re.search(r'<script id="landing"[^>]*>(.*?)</script>', page, re.S)
+    assert body and landing, "the records page carries no table or payload"
+    payload = json.loads(landing.group(1))
+    first = sorted(payload["rows"])[0]
+    payload["rows"][extra] = {
+        **payload["rows"][first],
+        "id": extra,
+        "title": "Fresh note",
+        "search": "freshnote",
+        "name": "freshnote",
+    }
+    payload["edited"][extra] = max(payload["edited"].values()) + 100
+    row = (
+        f'<tr data-id="{extra}"><td data-col="kind">note</td>'
+        '<td data-col="title"><a href="/detail/x">Fresh note</a></td>'
+        '<td data-col="who">ann</td><td data-col="tags">—</td>'
+        '<td data-col="edited">just now</td></tr>'
+    )
+    # Last, where the server's own order does not put it: the sort has to be what
+    # brings it to the top.
+    table = body.group(0).replace('<tr class="nothing"', row + '<tr class="nothing"', 1)
+    html = (
+        f'<table id="records"><thead></thead>{table}</table>'
+        f'<script id="landing" type="application/json">{json.dumps(payload)}</script>'
+    )
+    return {"text": html}, extra
+
+
+NEWS = (
+    f"frame({{commit: {json.dumps(B)}, changed: [], moved: {{}}, came: ['note-new'], went: []}});"
+)
+SEEN = (
+    "const seen = () => [...document.querySelectorAll('#records tbody tr[data-id]')]"
+    ".filter(tr => !tr.hidden).map(tr => tr.dataset.id);"
+)
+
+
+def test_the_records_list_takes_a_new_record_without_a_banner(pages: dict[str, str]):
+    reply, new = records_answer(pages["records"])
+    got = live(
+        pages["records"],
+        f"{ASKED} {SEEN} {NEWS} await settle();"
+        "return {banner: !moved.hidden, asked, rows: seen()};",
+        replies=[reply],
+    )
+    assert got["value"]["banner"] is False
+    assert got["value"]["asked"] == ["/"]
+    assert new in got["value"]["rows"]
+
+
+def test_the_records_list_keeps_its_search_and_sort_across_a_redraw(pages: dict[str, str]):
+    reply, new = records_answer(pages["records"])
+    got = live(
+        pages["records"],
+        f"{ASKED} {SEEN}"
+        "const edited = RECORD_TABLE.querySelector('th[data-col=\"edited\"]');"
+        "edited.dataset.sort = 'edited';"
+        "edited.setAttribute('aria-sort', 'descending');"
+        "recordsSort(edited, true);"
+        "params.set('q', 'aroma'); recordsApply();"
+        "const before = seen();"
+        f"{NEWS} await settle();"
+        "return {before, after: seen(), banner: !moved.hidden,"
+        " sort: edited.getAttribute('aria-sort'),"
+        " order: [...document.querySelectorAll('#records tbody tr[data-id]')]"
+        "   .map(tr => tr.dataset.id)};",
+        replies=[reply],
+    )
+    value = got["value"]
+    assert value["banner"] is False
+    # The new note does not mention the aroma port, so the search still hides it.
+    assert value["after"] == value["before"] != []
+    assert value["sort"] == "descending"
+    # Newest edit first: the stamp came in with the payload, not just the row.
+    assert value["order"][0] == new
+
+
+def test_the_records_list_waits_while_the_pointer_is_in_it(pages: dict[str, str]):
+    reply, new = records_answer(pages["records"])
+    got = live(
+        pages["records"],
+        f"{ASKED} {SEEN}"
+        "RECORD_TABLE.dispatchEvent(new Event('pointerenter'));"
+        f"{NEWS} await settle();"
+        "const during = asked.slice(), held = seen();"
+        "RECORD_TABLE.dispatchEvent(new Event('pointerleave')); await settle();"
+        "return {during, held, after: asked, rows: seen(), banner: !moved.hidden};",
+        replies=[reply],
+    )
+    value = got["value"]
+    assert value["during"] == []
+    assert new not in value["held"]
+    assert value["after"] == ["/"]
+    assert new in value["rows"]
+    assert value["banner"] is False
+
+
+def test_the_records_list_waits_while_focus_is_in_it_and_banners_a_failed_late_run(
+    pages: dict[str, str],
+):
+    got = live(
+        pages["records"],
+        f"{ASKED}"
+        "RECORD_TABLE.dispatchEvent(new Event('focusin'));"
+        f"{NEWS} await settle();"
+        "const during = asked.slice(), banner = !moved.hidden;"
+        "RECORD_TABLE.dispatchEvent(new Event('focusout')); await settle();"
+        "return {during, banner, after: asked, late: !moved.hidden};",
+        replies=[{"status": 500, "text": "no"}],
+    )
+    assert got["value"] == {"during": [], "banner": False, "after": ["/"], "late": True}
