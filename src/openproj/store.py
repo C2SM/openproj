@@ -1078,6 +1078,18 @@ class Store:
             return False
         return found is not None and found.type_str == "commit"
 
+    def parent(self, commit: str) -> str | None:
+        """The first parent, or None for a root commit or a sha this repository lacks.
+
+        The first and not any other: a merge the store makes has the local line as
+        its first parent, and "what did this commit move" is a question about that
+        line.
+        """
+        if not self.has(commit):
+            return None
+        parents = self._repo.get(commit).parent_ids
+        return str(parents[0]) if parents else None
+
     def _tree(self, commit: str):
         return self._repo.get(commit).tree
 

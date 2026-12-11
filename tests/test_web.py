@@ -3077,6 +3077,87 @@ def test_a_write_is_broadcast_to_everybody_watching(live_server: str):
     assert event["changed"] == [TASK]
 
 
+def _frames(base_url: str, cookies: dict, count: int, act) -> list[dict]:
+    """Open the stream, run `act` with a writer once it is open, and return the
+    first `count` plan-changed frames."""
+    seen: queue.Queue = queue.Queue()
+    with (
+        httpx.Client(base_url=base_url, cookies=cookies, timeout=15) as watcher,
+        httpx.Client(base_url=base_url, cookies=cookies, timeout=15) as writer,
+    ):
+
+        def listen() -> None:
+            with watcher.stream("GET", "/api/events") as response:
+                seen.put(response.headers["content-type"])
+                got = 0
+                for line in response.iter_lines():
+                    if line.startswith("data:"):
+                        seen.put(json.loads(line.partition(":")[2]))
+                        got += 1
+                        if got == count:
+                            return
+
+        thread = threading.Thread(target=listen, daemon=True)
+        thread.start()
+        assert seen.get(timeout=15).startswith("text/event-stream")
+        act(writer)
+        frames = [seen.get(timeout=15) for _ in range(count)]
+        thread.join(timeout=15)
+    return frames
+
+
+def test_a_frame_names_what_the_save_moved(live_server: str):
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    [frame] = _frames(
+        live_server, cookies, 1, lambda writer: save(writer, TASK, {"priority": "high"})
+    )
+    assert frame["changed"] == [TASK]
+    assert frame["moved"] == {TASK: ["priority"]}
+    assert frame["came"] == [] and frame["went"] == []
+
+
+def test_two_quick_saves_are_announced_in_the_order_they_landed(live_server: str):
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    landed: list[str] = []
+
+    def act(writer: httpx.Client) -> None:
+        landed.append(save(writer, TASK, {"priority": "high"}).json()["commit"])
+        landed.append(save(writer, TASK, {"priority": "low"}).json()["commit"])
+
+    frames = _frames(live_server, cookies, 2, act)
+    assert [one["commit"] for one in frames] == landed
+    assert [one["moved"] for one in frames] == [{TASK: ["priority"]}] * 2
+
+
+def test_the_news_since_a_commit_is_what_moved_after_it(client: httpx.Client):
+    before = head(client)
+    commit = save(client, TASK, {"priority": "high"}).json()["commit"]
+    answer = client.get("/api/news", params={"since": before}).json()
+    assert answer["commit"] == commit
+    assert answer["moved"] == {TASK: ["priority"]}
+    assert answer["changed"] == [TASK]
+    assert client.get("/api/news", params={"since": commit}).json()["moved"] == {}
+
+
+def test_news_since_a_commit_nobody_has_is_unknown(client: httpx.Client):
+    for since in ("0" * 40, "x", ""):
+        assert client.get("/api/news", params={"since": since}).json() == {"unknown": True}
+
+
+def test_an_upload_says_what_it_was(live_server: str):
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    [frame] = _frames(
+        live_server,
+        cookies,
+        1,
+        lambda writer: writer.post(
+            "/api/asset", content=PNG, headers={"content-type": "image/png"}
+        ),
+    )
+    assert frame["about"] == "asset"
+    assert frame["changed"] == []
+
+
 def test_a_quiet_days_landing_is_announced_in_its_own_kind_of_frame(tmp_path: Path):
     """The pusher's confirmation is a second KIND of frame, not a second plan
     change: it carries the discriminator the plan-changed frame deliberately
@@ -3138,9 +3219,14 @@ def test_a_quiet_days_landing_is_announced_in_its_own_kind_of_frame(tmp_path: Pa
         listener.join(timeout=15)
 
     by_kind = {("t" in frame): frame for frame in frames}
-    # The plan-changed frame is untouched — bare, no discriminator — so nothing
-    # already listening to it moves.
-    assert by_kind[False] == {"commit": commit, "changed": [TASK]}
+    # The plan-changed frame keeps `commit` and `changed` and has no
+    # discriminator, so nothing already listening to it moves; the news keys ride
+    # beside them.
+    assert {k: by_kind[False][k] for k in ("commit", "changed")} == {
+        "commit": commit,
+        "changed": [TASK],
+    }
+    assert "t" not in by_kind[False]
     # The landed frame, whole. The quiet day sends the empty map and list
     # rather than omitting them, because the shape is the protocol.
     assert by_kind[True] == {"t": "landed", "landed": commit, "remapped": {}, "parked": []}

@@ -2205,6 +2205,8 @@ def create_app(
         app.state.pusher = pusher
         pusher.start()
         yield
+        if (task := news.get("task")) is not None:
+            task.cancel()
         pusher.close()
         store.close()
         if tailscale is not None:
@@ -2299,9 +2301,17 @@ def create_app(
 
         The stream carries two kinds of frame, told apart by `"t"`:
 
-          {"commit": sha, "changed": [ids]}   — a write landed in the LOCAL
-              repository. Bare, no discriminator, and staying that way: it is
-              the shape every already-shipped page recognises a plan change by.
+          {"commit": sha, "changed": [ids], "moved": {id: [keys]},
+           "came": [ids], "went": [ids], "about"?: ..., "drawing"?: id}
+                                              — a write landed in the LOCAL
+              repository. No discriminator, and staying that way: it is the
+              shape every already-shipped page recognises a plan change by.
+              `moved`, `came` and `went` are what the commit changed as the
+              pages draw it (`render.news_between`); they arrive a moment after
+              the write's response, and a frame WITHOUT them means the diff could
+              not be computed, which a listener must read as "everything moved".
+              `about` names a write that touches no record: "asset", "icon", or
+              "drawing" with its id.
 
           {"t": "landed", "landed": sha, "remapped": {old: new},
            "parked": [[sha, branch]]}         — the pusher confirmed the REMOTE
@@ -2702,10 +2712,52 @@ def create_app(
         """
         return SESSION_COOKIE if secure_for(request) else SESSION_COOKIE_INSECURE
 
-    async def announce(commit: str, changed: list[str]) -> None:
-        # The plan-changed frame, deliberately bare — see `broadcast` for the
-        # stream's two kinds and why this one never grows a discriminator.
-        broadcast({"commit": commit, "changed": changed})
+    # Announcements wait here for ONE worker, because the diff needs an index at
+    # each end (about 0.5 s apiece at 518 records) and the write that made it has
+    # already answered. One worker and not a task per announcement: two saves a
+    # moment apart must reach every listener in the order they landed, and
+    # concurrent tasks finish in whatever order the parsing does.
+    #
+    # The queue and its task are made together, on first use, because a queue
+    # binds to the loop that first waits on it and a test client opens a new loop
+    # per `with`. The lifespan cancels the task on the way out.
+    news: dict = {}
+
+    def _news_frame(commit: str, changed: list[str], about: dict, before) -> tuple[dict, object]:
+        """The frame for one commit, and the index it was drawn from (the next
+        commit's `before` when it follows this one). Runs on a worker thread."""
+        drawn = today or date.today()
+        frame = {"commit": commit, "changed": changed, **about}
+        parent = store.parent(commit)
+        try:
+            if parent is None:
+                return frame, None
+            if before is not None and before[0] == parent and before[1] == drawn:
+                was = before[2]
+            else:
+                was = _build_index_at(parent, drawn)[1]
+            now = _build_index_at(commit, drawn)[1]
+            return {**frame, **render.news_between(was, now)}, (commit, drawn, now)
+        except Exception:
+            # Never the stream's problem: a frame without `moved` is the frame
+            # every page already answers by treating everything as moved.
+            logging.getLogger(__name__).exception("could not diff %s against its parent", commit)
+            return frame, None
+
+    async def _news_worker(queue: asyncio.Queue) -> None:
+        before = None
+        while not closing.is_set():
+            commit, changed, about = await queue.get()
+            frame, before = await asyncio.to_thread(_news_frame, commit, changed, about, before)
+            broadcast(frame)
+
+    async def announce(commit: str, changed: list[str], about: dict | None = None) -> None:
+        task = news.get("task")
+        if task is None or task.done() or news["loop"] is not asyncio.get_running_loop():
+            news["queue"] = asyncio.Queue()
+            news["loop"] = asyncio.get_running_loop()
+            news["task"] = asyncio.create_task(_news_worker(news["queue"]))
+        news["queue"].put_nowait((commit, changed, about or {}))
 
     # -- pages --------------------------------------------------------------
 
@@ -5177,7 +5229,7 @@ def create_app(
             # No ids: nothing on any page is named `people/<login>.md`, so every
             # reader is told the plan moved rather than being told something they
             # are looking at did.
-            await announce(written.commit, [])
+            await announce(written.commit, [], {"about": "icon"})
         return _result(written, base)
 
     @app.post("/api/asset")
@@ -5207,8 +5259,34 @@ def create_app(
         # upload that only announced popped "The plan changed." over its own paste.
         commit = store.head()
         if fresh:
-            await announce(commit, [])
+            await announce(commit, [], {"about": "asset"})
         return JSONResponse({"path": path, "url": f"/{path}", "fresh": fresh, "commit": commit})
+
+    @app.get("/api/news")
+    def news_since(since: str = "") -> JSONResponse:
+        """What moved between a commit a tab last heard of and the head.
+
+        The stream is not replayed and a hidden tab stops listening, so this is
+        how the page learns what it missed. It takes a sha in the plan's own
+        repository and nothing else, so it is no proxy; anything it cannot
+        resolve is `unknown`, which the page reads as "everything moved".
+        """
+        if not re.fullmatch(r"[0-9a-f]{40}", since) or not store.has(since):
+            return JSONResponse({"unknown": True})
+        commit, now, _ = plan_now()
+        drawn = today or date.today()
+        was = _build_index_at(since, drawn)[1]
+        told = render.news_between(was, now)
+        # `changed` as a frame has it: the records whose file differs, which the
+        # reading view and the issue and note pages go by, plus those that came
+        # or went.
+        differ = [
+            one
+            for one in was.records.keys() & now.records.keys()
+            if was.records[one] != now.records[one]
+        ]
+        changed = sorted({*differ, *told["came"], *told["went"]})
+        return JSONResponse({"commit": commit, "changed": changed, **told})
 
     @app.get("/static/{name}")
     def vendored(name: str) -> Response:
@@ -5324,7 +5402,7 @@ def create_app(
             )
             if written.outcome == "committed":
                 commit = store.head()
-                await announce(commit, [])
+                await announce(commit, [], {"about": "drawing", "drawing": drawing_id})
                 return JSONResponse(
                     {"id": drawing_id, "path": path, "etag": blob, "commit": commit}
                 )
@@ -5352,7 +5430,7 @@ def create_app(
         if written.outcome == "conflict":
             return _result(written, base)
         commit = store.head()
-        await announce(commit, [])
+        await announce(commit, [], {"about": "drawing", "drawing": drawing_id})
         return JSONResponse({"id": drawing_id, "path": path, "etag": blob, "commit": commit})
 
     @app.post("/api/record")
