@@ -2404,18 +2404,29 @@ async function recordRefresh(news) {
     return true;
   };
   if (writingIn()) return hold();
-  const answer = await fetch(location.pathname + location.search,
-                             {headers: {'accept': 'text/html'}});
-  if (!answer.ok) return false;
-  const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
-  // A session opened while this was in the air, and swapping now is fine for what
-  // is read — but the session's own rule is what decides, so it waits like the rest.
+  let text = null;
+  try {
+    const answer = await fetch(location.pathname + location.search,
+                               {headers: {'accept': 'text/html'}});
+    if (answer.ok) text = await answer.text();
+  } catch { /* asked below, after whether anybody is writing now */ }
+  // A session opened while this was in the air, and the session's own rule is what
+  // decides: the news waits like the rest, and a failed fetch is no banner over
+  // somebody writing in a record it was not about.
   if (writingIn()) return hold();
+  if (text === null) return false;
+  const fresh = new DOMParser().parseFromString(text, 'text/html');
   const articles = [...document.querySelectorAll('article.record[id]')];
   // A sign-in page, or a page that no longer draws one of these records: nothing
-  // here is the same shape as what is on screen.
+  // here is the same shape as what is on screen. And a page that draws one MORE —
+  // a record created anywhere, on `/detail` — has a document this one cannot take
+  // in quietly; passing it over would leave the new record off the page in silence.
   const pairs = articles.map(article => [article, fresh.getElementById(article.id)]);
   if (!pairs.length || pairs.some(([, there]) => !there)) return false;
+  const drawn = new Set(articles.map(article => article.id));
+  if ([...fresh.querySelectorAll('article.record[id]')].some(one => !drawn.has(one.id))) {
+    return false;
+  }
   for (const [here, there] of pairs) if (!redrawRecord(here, there)) return false;
   const changed = news.unknown ? RECORDS_HERE : news.changed || [];
   if (document.getElementById('edit') && RECORDS_HERE.some(id => changed.includes(id))) {
@@ -2430,7 +2441,12 @@ if (typeof live === 'function') {
     // Into a session on a form older than the page above it: the controls hold
     // the record as it was loaded, and the session's rule is that this record
     // changing is the banner.
-    if (event.detail && FORM_BEHIND) showMoved(FORM_BEHIND);
+    // Said once: the banner stays up until the reload it offers, and the next
+    // session would only say it again.
+    if (event.detail && FORM_BEHIND) {
+      showMoved(FORM_BEHIND);
+      FORM_BEHIND = null;
+    }
     if (event.detail || !READ_HELD) return;
     const held = READ_HELD;
     READ_HELD = null;

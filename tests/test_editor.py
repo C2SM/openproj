@@ -4970,6 +4970,38 @@ def test_a_save_stays_where_it_was_made(client: TestClient):
     assert saving["tabbed"].get("openproj:resumed") == "view", saving["tabbed"]
 
 
+# A session scrolled to line 157 and left after a save. The map and the scroll are
+# given rather than measured: the driver lays nothing out, and what is asked is
+# which line `freshen` hands across, not how a surface measures one.
+_LEFT_SCROLLED = """
+(() => {
+  chooseView('edit');
+  sourceMap = () => [{line: 1, top: 0}, {line: 241, top: 2400}];
+  SURFACE.scrolled = () => 1560;
+  STALE = true;
+  chooseView('view');
+  return {reloads: __reloads()};
+})()
+"""
+
+
+def test_leaving_after_a_save_lands_the_reading_view_on_the_line_the_session_was_on(
+    client: TestClient,
+):
+    """Leaving reloads to redraw the read view (`freshen`), and that reload came back
+    at the top of the document. It hands across the line the editor was scrolled to,
+    which `test_the_banners_reload_keeps_the_reading_view_where_it_was` lands on."""
+    from test_injection import run_js
+
+    left = run_js(client.get(f"/detail/{TASK}{PLAIN}").text, _LEFT_SCROLLED, page=True)
+    assert not left["errors"], left["errors"]
+    assert left["value"]["reloads"] == 1, "leaving after a save did not redraw the read view"
+    assert left["tabbed"].get("openproj:resumed") == "view", left["tabbed"]
+    assert left["tabbed"].get("openproj:resumed-at") == "157", (
+        f"the reload does not know the line the session was on: {left['tabbed']}"
+    )
+
+
 # Saved, then typed some more, then left.
 _LEFT_WITH_MORE_TYPED = """
 (async () => {

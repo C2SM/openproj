@@ -1720,13 +1720,15 @@ def test_writing_after_a_quiet_redraw_of_this_record_says_the_form_is_behind(
         record_pages["record"],
         f"chooseView('view'); frame({json.dumps(news)}); await settle();"
         "const quiet = moved.hidden; chooseView('edit'); await settle();"
-        "return {quiet, banner: !moved.hidden, said: moved.textContent || moved.innerHTML};",
+        "return {quiet, banner: !moved.hidden, said: moved.textContent || moved.innerHTML,"
+        " spent: FORM_BEHIND === null};",
         replies=[{"text": article_of(record_pages["shaping"], TASK)}],
         here=f"/detail/{TASK}?editor=plain",
     )["value"]
     assert got["quiet"] is True, "the read view's redraw was the banner"
     assert got["banner"] is True, "the form opened on fields older than the page above it"
     assert "This was just changed by somebody else." in got["said"]
+    assert got["spent"] is True, "the news that raised the banner is kept to raise it again"
 
 
 def test_a_drawing_is_news_where_the_body_embeds_it(record_pages: dict[str, str]):
@@ -1774,3 +1776,82 @@ def test_the_slide_view_hears_its_own_record_and_nothing_else(record_pages: dict
         here=f"/detail/{TASK}",
     )["value"]
     assert got == {"quiet": True, "banner": True, "comment": "none"}
+
+
+def every_article(page: str, extra: str = "") -> str:
+    """`/detail` answered as its articles alone, plus `extra`: the driver overflows its
+    stack on the whole page, and the articles are all the refresh reads."""
+    found = re.findall(r'<article id="[^"]+".*?</article>', page, re.S)
+    assert len(found) > 1, "the page holds one record or none, so this asks nothing"
+    return f"<!doctype html><html><body><main>{''.join(found)}{extra}</main></body></html>"
+
+
+NEW_ARTICLE = (
+    '<article id="task-c0new0" class="record"><h1><span class="read">Fresh</span></h1>'
+    '<p class="meta"><code>task-c0new0</code></p><div class="panes"><aside class="facts">'
+    '<details class="factsfold" open><summary>1 field</summary><dl><dt>Status</dt>'
+    '<dd><span class="read">shaping</span></dd></dl></details></aside><div class="main">'
+    '<div class="doc read syntax"><p data-startline="1">New.</p></div></div></div></article>'
+)
+
+
+@pytest.mark.parametrize("came", [False, True], ids=["same records", "one more"])
+def test_a_record_created_while_every_record_is_on_the_page_is_the_banner(
+    record_pages: dict[str, str], came: bool
+):
+    """`/detail` draws a document per record and redraws the ones it already has. A
+    record that came is one more document, which only a reload draws: taken as a
+    quiet redraw, the page went on without it and said nothing."""
+    news = change(changed=["task-c0new0"], came=["task-c0new0"])
+    got = live(
+        record_pages["every"],
+        f"{ASKED} frame({json.dumps(news)}); await settle();"
+        "return {said: planNews(" + json.dumps(news) + ", LIVE), asked, banner: !moved.hidden};",
+        replies=[{"text": every_article(record_pages["every"], NEW_ARTICLE if came else "")}],
+        here="/detail",
+    )["value"]
+    assert got["said"] == "quiet"
+    assert got["asked"] == ["/detail"], "the page never fetched itself, so this drove nothing"
+    assert got["banner"] is came, (
+        "a record created elsewhere was passed over in silence" if came
+        else "a redraw of the records already on the page put up the banner"
+    )
+
+
+def test_a_failed_fetch_after_a_session_opened_is_held_not_announced(
+    record_pages: dict[str, str],
+):
+    """The redraw was asked for while reading; by the time it answers, somebody is
+    writing, and the session's rule is that only this record's file is news."""
+    news = change(changed=[PITCH], moved={PITCH: ["title"]})
+    got = live(
+        record_pages["record"],
+        f"chooseView('view'); frame({json.dumps(news)}); chooseView('edit'); await settle();"
+        "return {view: VIEW, banner: !moved.hidden, held: READ_HELD !== null};",
+        replies=[{"status": 500, "text": "no"}],
+        here=f"/detail/{TASK}?editor=plain",
+    )["value"]
+    assert got == {"view": "edit", "banner": False, "held": True}
+
+
+def test_the_slide_view_asks_again_for_a_drawing_it_shows(record_pages: dict[str, str]):
+    news = {"commit": B, "changed": [], "came": [], "went": [], "about": "drawing"}
+    got = live(
+        record_pages["slide"],
+        "const asked = []; refreshDrawing = path => asked.push(path);"
+        "document.getElementById('preview').innerHTML ="
+        " '<img src=\"/drawings/draw-0a0b0c.png?v=1\" alt=\"\">';"
+        f"const news = {json.dumps(news)};"
+        "frame({...news, drawing: 'draw-0a0b0c'}); await settle();"
+        "const elsewhere = planNews({...news, drawing: 'draw-ffffff'}, LIVE);"
+        "refreshDrawing = undefined;"
+        "return {asked, banner: !moved.hidden, elsewhere,"
+        " unable: planNews({...news, drawing: 'draw-0a0b0c'}, LIVE)};",
+        here=f"/detail/{TASK}",
+    )["value"]
+    assert got == {
+        "asked": ["drawings/draw-0a0b0c.png"],
+        "banner": False,
+        "elsewhere": "none",
+        "unable": "loud",
+    }

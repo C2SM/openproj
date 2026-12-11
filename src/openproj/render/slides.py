@@ -549,13 +549,25 @@ const BASE = document.getElementById('base');
 // document on the left once at load and the slide from what is being chosen, and
 // it has no redraw of its own. So news about this record is the banner, whether
 // its file moved or only what is derived from it, and nothing else in the plan
-// is news here. A comment alone is not: `openproj:comments` is the panel's.
+// is news here. A comment alone is not: `openproj:comments` is the panel's. A
+// drawing either pane shows is asked for again, by `refreshDrawing` where the
+// page carries it and by the banner where it does not.
+const showsDrawing = id => [...document.querySelectorAll('img')].some(img =>
+  (img.getAttribute('src') || '').split(/[?#]/)[0].endsWith('/' + id + '.png'));
 if (typeof live === 'function') live({ids: () => [ID], judge: news => {
+  if (news.about === 'drawing') {
+    if (!showsDrawing(news.drawing)) return 'none';
+    return typeof refreshDrawing === 'function' ? 'quiet' : 'loud';
+  }
   if (news.about) return 'none';
   if (news.unknown || !news.moved) return 'loud';
   const keys = news.moved[ID] || [];
   return (news.changed || []).includes(ID) || keys.some(key => key !== 'comments')
     ? 'loud' : 'none';
+}, refresh: async news => {
+  if (news.about !== 'drawing' || typeof refreshDrawing !== 'function') return false;
+  refreshDrawing('drawings/' + news.drawing + '.png');
+  return true;
 }});
 // The document as it was when this page was rendered, and the ONE thing Reset
 // restores from. Never `defaultValue`: a browser restoring a form on a back
