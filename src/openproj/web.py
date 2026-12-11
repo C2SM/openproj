@@ -5438,7 +5438,11 @@ def create_app(
                 store.put_drawing, path, data, None, user.login, f"draw {path}"
             )
             if written.outcome == "committed":
-                commit = store.head()
+                # The commit the write made, and never `store.head()` read after it:
+                # a save landing in between hands this drawing's news the other
+                # save's sha, whose frame then reads as a gap, and the catch-up it
+                # asks for carries no drawing to re-stamp.
+                commit = written.commit
                 await announce(commit, [], {"about": "drawing", "drawing": drawing_id})
                 return JSONResponse(
                     {"id": drawing_id, "path": path, "etag": blob, "commit": commit}
@@ -5466,8 +5470,11 @@ def create_app(
         # instead of the sentence this route means to show.
         if written.outcome == "conflict":
             return _result(written, base)
-        commit = store.head()
-        await announce(commit, [], {"about": "drawing", "drawing": drawing_id})
+        # The commit the write made (see `draw` above). A drawing saved unchanged
+        # made none, and `put_drawing` answers the head it found: that is no news.
+        commit = written.commit
+        if blob != base:
+            await announce(commit, [], {"about": "drawing", "drawing": drawing_id})
         return JSONResponse({"id": drawing_id, "path": path, "etag": blob, "commit": commit})
 
     @app.post("/api/record")

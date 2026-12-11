@@ -4338,6 +4338,40 @@ def test_a_drawing_save_lands_and_serves_the_new_bytes(client: TestClient, repo_
     assert served.headers["etag"] == f'"{saved.json()["etag"]}"'
 
 
+@pytest.mark.parametrize("again", [False, True], ids=["drawn", "redrawn"])
+def test_a_drawing_names_the_commit_it_made_and_not_the_head_after_it(
+    client: TestClient, repo_path: Path, monkeypatch: pytest.MonkeyPatch, again: bool
+):
+    """The routes read `store.head()` after the write, so a save landing in between
+    gave the drawing's news the other save's sha: a tab read that frame as a gap,
+    and the catch-up it asked for carried no drawing to re-stamp."""
+    from openproj.store import Store
+
+    made = client.post("/api/drawing", content=PNG, headers={"content-type": "image/png"}).json()
+    real = Store.put_drawing
+
+    def raced(self, *args, **kwargs):
+        written = real(self, *args, **kwargs)
+        commit_directly(repo_path, SEED, "somebody else's save, a moment later")
+        return written
+
+    monkeypatch.setattr(Store, "put_drawing", raced)
+    if again:
+        answer = client.put(
+            f"/api/drawing/{made['id']}",
+            content=PNG + b"more strokes",
+            headers={"content-type": "image/png", "if-match": f'"{made["etag"]}"'},
+        ).json()
+    else:
+        answer = client.post(
+            "/api/drawing", content=PNG, headers={"content-type": "image/png"}
+        ).json()
+
+    assert answer["commit"] != git_head(repo_path), "the drawing was named by the head after it"
+    drawn = [one.name for one in commit_at(repo_path, answer["commit"]).tree["drawings"]]
+    assert f"{answer['id']}.png" in drawn, "the commit named is not the one holding the drawing"
+
+
 # A reference in prose, the same reference already inside a link, and one inside
 # a code span. The middle one is the defect: the substitution ran over
 # markdown-it's finished HTML with no idea what it was inside, so the reference
