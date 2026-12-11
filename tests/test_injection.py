@@ -557,6 +557,66 @@ def test_every_html_get_route_is_in_the_census(tmp_path: Path):
         assert not stale, f"CENSUS_BLIND names routes that no longer exist: {sorted(stale)}"
 
 
+# Pages that carry no plan-news registration, and why. A page that registers nothing is
+# loud for every frame (the shell's default), so an entry here is a decision that the page is
+# either not served with the shell's stream or is about to be given its own registration.
+NO_PLAN_NEWS: dict[str, str] = {
+    # Task 8 of plan news registers the record page. Until then it is the one page that is
+    # still told what it shows through `window.SHOWING`, which is why the shell keeps that
+    # fallback; delete both together.
+    "/detail": "the whole plan on one page, read-only: the record page's template",
+    "/detail/{record_id}": "the record page, registered by the room and not yet by `live(`",
+}
+
+
+def test_every_page_registers_for_plan_news(tmp_path: Path):
+    """A page nobody decided about is loud for every frame, which is how a page
+    that is never about the plan came to say "The plan changed" for every save.
+
+    Held against `app.routes` the way the census above is: each HTML GET route is
+    opened at its census URL and must call `live(` in what it serves, or be named
+    in `NO_PLAN_NEWS` with the reason. `/login` and the static export draw no
+    shell stream, so neither is a route here at all.
+    """
+    from fastapi.routing import APIRoute
+
+    path = tmp_path / "news-census.git"
+    pygit2.init_repository(str(path), bare=True, initial_head="main")
+    commit_directly(path, corpus(BENIGN), "seed a plan for the plan-news census")
+    app = create_app(path, auth="dev", secret="a-signing-secret-for-tests")
+    with TestClient(app) as client:
+        pages = {
+            route.path
+            for route in app.routes
+            if isinstance(route, APIRoute) and "GET" in route.methods and _is_page(route)
+        }
+        registered: dict[str, bool] = {}
+        for url in census_routes((*ids(BENIGN), *inbox_ids(BENIGN))).values():
+            where = url.partition("?")[0]
+            for route in app.routes:
+                if isinstance(route, APIRoute) and "GET" in route.methods and (
+                    route.path_regex.match(where)
+                ):
+                    if _is_page(route):
+                        text = client.get(url).text
+                        registered[route.path] = registered.get(route.path, True) and (
+                            "live({" in text
+                        )
+                    break
+    assert pages, "no HTML GET routes at all, so nothing was checked"
+    unnamed = {route for route in pages if route not in registered}
+    assert not unnamed, f"page routes the census never opened: {sorted(unnamed)}"
+    silent = {route for route, said in registered.items() if not said} - set(NO_PLAN_NEWS)
+    assert not silent, (
+        "pages that never call live(...), so every frame is the banner there — register a "
+        f"judge, or name the page in NO_PLAN_NEWS with the reason: {sorted(silent)}"
+    )
+    stale = set(NO_PLAN_NEWS) - pages
+    assert not stale, f"NO_PLAN_NEWS names routes that no longer exist: {sorted(stale)}"
+    covered = {route for route in NO_PLAN_NEWS if registered.get(route)}
+    assert not covered, f"NO_PLAN_NEWS exempts pages that do register: {sorted(covered)}"
+
+
 def test_every_page_route_is_gated_or_always_on(tmp_path: Path):
     """The gate table, held against `app.routes` the way the census above is.
 

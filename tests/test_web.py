@@ -3303,7 +3303,7 @@ def test_the_banner_ignores_the_landed_frame_and_hands_it_to_the_page(client: Te
 
     landed = {"t": "landed", "landed": "a" * 40, "remapped": {}, "parked": []}
     answer = run_js(
-        client.get("/table").text,
+        client.get("/timeline").text,
         "(() => {"
         "  let heard = null;"
         "  addEventListener('openproj:landed', event => { heard = event.detail; });"
@@ -3317,6 +3317,8 @@ def test_the_banner_ignores_the_landed_frame_and_hands_it_to_the_page(client: Te
 
     assert not [e for e in answer["errors"] if e.startswith("expression:")], answer["errors"]
     assert answer["value"]["quiet"] is True, "the landed frame popped the banner"
+    # The timeline, whose answer to any change is loud: the table redraws quietly now and
+    # would not show the banner, which is the table's test to make and not this one's.
     assert answer["value"]["afterAChange"] is False, "a real change must still pop it"
     assert answer["value"]["heard"] == landed
 
@@ -6579,7 +6581,7 @@ def test_the_shells_banner_gets_loud_when_the_pile_stops_draining(client: TestCl
     from test_injection import run_js
 
     answer = run_js(
-        client.get("/table").text,
+        client.get("/timeline").text,
         "(() => {"
         "  const look = () => ({hidden: pile.hidden, said: pile.textContent});"
         "  const readings = {};"

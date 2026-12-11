@@ -2050,6 +2050,16 @@ document.getElementById('yes').onclick = async () => {
 };
 </script>
 {% endif %}
+<script>
+// The index lists cycles and what each holds, so a change to a cycle record is the banner. A
+// record moving inside one is not drawn here and says nothing. A frame nobody could read, or
+// one that did not name what changed, is everything: defaults fail noisy.
+if (typeof live === 'function') live({judge: news => {
+  if (news.about) return 'none';
+  if (news.unknown || !news.changed) return 'loud';
+  return news.changed.some(id => id.startsWith('cycle-')) ? 'loud' : 'none';
+}});
+</script>
 {#- Only the create form has a date box, and it is inside the `{% if editable %}`
     above; the gate is at `calendar=`, where the reason is. -#}
 {{ calendar }}
@@ -2320,6 +2330,54 @@ addEventListener('openproj:filter', apply);
 const CLEAR = document.getElementById('clear-filters');
 if (CLEAR) CLEAR.onclick = clearFilters;
 apply();
+
+// Somebody changed their icon: the only news this page draws that is not a banner's worth, so
+// only the marks are replaced. The rows, the filter and the open picker are left alone, which
+// is why this is not the whole table swapped from a fetch of the page.
+function markOf(line) {
+  return [...line.children].find(
+    child => child.classList.contains('avatar') || child.classList.contains('pickwrap'));
+}
+async function peopleRefresh() {
+  try {
+    const answer = await fetch(location.pathname + location.search,
+                              {headers: {'accept': 'text/html'}});
+    if (!answer.ok) return false;
+    const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
+    for (const group of GROUPS) {
+      const there = [...fresh.querySelectorAll('tbody.person')]
+        .find(one => one.dataset.login === group.dataset.login);
+      if (!there) continue;
+      const line = group.querySelector('.groupline');
+      const was = markOf(line), now = markOf(there.querySelector('.groupline'));
+      if (was && was.classList.contains('pickwrap') && now && now.classList.contains('pickwrap')) {
+        // Your own mark is a button with a listbox beside it. It is repainted in place so a
+        // picker you have open stays open.
+        const button = was.querySelector('.avatar'), next = now.querySelector('.avatar');
+        button.replaceChildren(...next.children);
+        button.classList.toggle('unset', next.classList.contains('unset'));
+        for (const option of now.querySelectorAll('[role="option"]')) {
+          const mine = was.querySelector('#' + option.id);
+          if (mine) mine.setAttribute('aria-selected', option.getAttribute('aria-selected'));
+        }
+      } else if (was && now) {
+        was.replaceWith(now);
+      } else if (now) {
+        line.prepend(now);
+      } else if (was) {
+        was.remove();
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+// Nothing but an icon is news here: a person's rows are drawn from records, and the shell's
+// banner is for a page that is wrong, which an old icon is not.
+if (typeof live === 'function') {
+  live({judge: news => news.about === 'icon' ? 'quiet' : 'none', refresh: peopleRefresh});
+}
 </script>
 {#- Only where there is a server to write to. A static export carries no picker,
     so shipping the script that drives one would put a `fetch` for a route that

@@ -875,6 +875,13 @@ function applyFilter() {
 addEventListener('openproj:filter', applyFilter);
 document.getElementById('clear-filters').onclick = clearFilters;
 applyFilter();
+
+// The bars are placed from dates and efforts the server computed, and a record that moves one
+// moves every bar after it, so there is no redrawing a single row here: any change to a record
+// this chart draws is the banner, and so is a frame nobody could read. A record the window
+// leaves out is not asked about. `'*'` and not a list of fields, because which field moves a bar
+// is the scheduler's business and a list written here would go stale the day it learned another.
+if (typeof live === 'function') live({ids: () => RECTS.map(rect => rect.dataset.id), loud: '*'});
 </script>
 """
 

@@ -1,7 +1,7 @@
 """Plan news in the shell: one decision, per page, between nothing, a quiet
 redraw by the page's own `refresh`, and the "The plan changed" banner.
 
-Driven in node on a real page (`/people`, which registers nothing of its own), so
+Driven in node on a real page (`/people`, whose own registration `live()` clears), so
 every test registers the spec it is about with `live(...)` — the last call wins —
 and asserts on what was called. design/plan-news.md, "The browser half".
 """
@@ -57,11 +57,19 @@ def drawn(page: str) -> str:
     return found.group(1)
 
 
-def live(page: str, body: str, **options: object) -> dict:
+def live(page: str, body: str, own: bool = False, **options: object) -> dict:
     """Run `body` inside an async function after the prelude and hand back its
-    value, failing on any error the expression itself raised."""
+    value, failing on any error the expression itself raised.
+
+    `/people` registers for icons now, so the shell tests that use it as a page of no
+    opinion start by clearing that registration, and say what they want with `live(...)`.
+    `own` keeps the page's own, for the tests that are about it."""
+    clear = "live(null);" if "peopleRefresh" in page and not own else ""
     answer = run_js(
-        page, f"(async () => {{ {PRELUDE} await settle(); {body} }})()", page=True, **options
+        page,
+        f"(async () => {{ {clear} {PRELUDE} await settle(); {body} }})()",
+        page=True,
+        **options,
     )
     assert not [e for e in answer["errors"] if e.startswith("expression:")], answer["errors"]
     assert answer["settled"], "the expression never finished"
@@ -467,12 +475,13 @@ def test_a_commit_between_the_render_and_the_first_poll_is_heard(page: str, draw
     its frame, arriving later still, was dropped. The page starts from the commit
     it was drawn from, asks what moved since, and hears that frame once."""
     # Registered the way a page does, at the top level of a script that runs
-    # before the shell's first health read.
+    # before the shell's first health read. After `/people`'s own registration,
+    # which would otherwise be the later call and win.
     registers = (
         "<script>live({ids: () => ['task-1'], quiet: ['status'], refresh: async news => {"
         " (window.refreshed ||= []).push(news); return true; }});</script>"
     )
-    at = page.index('<div id="moved"')
+    at = page.rindex("</body>")
     missed = change(B, moved={"task-1": ["status"]})
     answer = live(
         page[:at] + registers + page[at:],
@@ -481,6 +490,7 @@ def test_a_commit_between_the_render_and_the_first_poll_is_heard(page: str, draw
         "return {calls: (window.refreshed || []).length, banner: !moved.hidden};",
         health=[{**QUIET_DAY, "head": B}],
         replies=[{"json": missed}],
+        own=True,
     )
     assert [call["url"] for call in answer["news"]] == [f"/api/news?since={drawn}"]
     assert answer["value"] == {"calls": 1, "banner": False}
@@ -1390,3 +1400,132 @@ def test_a_repaint_in_chrome_moves_no_box_and_changes_the_fill(
     assert got["after"]["pixel"] != got["before"]["pixel"], (
         f"the card's fill was not repainted: {got['before']['pixel']}"
     )
+
+
+# --- the other pages register what they are -----------------------------------
+
+
+@pytest.fixture(scope="module")
+def others(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    path = tmp_path_factory.mktemp("live-pages") / "plan.git"
+    pygit2.init_repository(str(path), bare=True, initial_head="main")
+    commit_directly(path, SEED, "seed the corpus")
+    with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
+        client.cookies.set(SESSION_COOKIE, sign_session(ANN, SECRET))
+        got = {
+            "timeline": client.get("/timeline").text,
+            "cycles": client.get("/cycles").text,
+            "help": client.get("/help").text,
+            "new": client.get("/new?kind=task").text,
+            "people": client.get("/people").text,
+        }
+        assert client.put("/api/icon", json={"icon": "fox"}).status_code == 200
+        got["people after"] = client.get("/people").text
+        return got
+
+
+def test_the_timeline_says_so_when_a_bar_moves(others: dict[str, str]):
+    drawn_ids = re.findall(r'<rect[^>]*data-id="([^"]+)"', others["timeline"])
+    assert drawn_ids, "the timeline drew no bars, so nothing was asked about"
+    bar = drawn_ids[0]
+    news = change(changed=[bar], moved={bar: ["effort_weeks"]})
+    got = live(
+        others["timeline"],
+        "const answers = {"
+        f"  drawn: planNews({json.dumps(news)}, LIVE),"
+        "  elsewhere: planNews({commit: 'b', changed: ['nothing-here'],"
+        "    moved: {'nothing-here': ['status']}, came: [], went: []}, LIVE),"
+        "  unknown: planNews({unknown: true}, LIVE)};"
+        f"frame({json.dumps(news)});"
+        "await settle();"
+        "return {answers, banner: !moved.hidden};",
+    )["value"]
+    assert got["answers"] == {"drawn": "loud", "elsewhere": "none", "unknown": "loud"}
+    assert got["banner"], "a bar the chart draws moved and nothing was said"
+
+
+def test_help_never_says_the_plan_changed(others: dict[str, str]):
+    """Run on the page's own registration. Help carries mermaid fences the node
+    driver cannot load, so the call is lifted out of the served page and run on a
+    page the driver can, which is the same `live(...)` text either way."""
+    found = re.search(r"if \(typeof live === 'function'\) live\((\{judge: \(\) => 'none'\})\);",
+                      others["help"])
+    assert found, "Help does not register a page that is never about the plan"
+    got = live(
+        others["people"],
+        f"live({found.group(1)});"
+        f"const news = {json.dumps(change(changed=['task-1'], moved={'task-1': ['status']}))};"
+        "frame(news); frame({unknown: true}); frame({commit: 'c', changed: []});"
+        "await settle();"
+        "return {banner: !moved.hidden, said: planNews(news, LIVE),"
+        "        icon: planNews({about: 'icon', moved: {}, came: [], went: []}, LIVE)};",
+    )["value"]
+    assert got == {"banner": False, "said": "none", "icon": "none"}
+
+
+def test_the_create_form_never_says_the_plan_changed(others: dict[str, str]):
+    found = re.search(r"if \(typeof live === 'function'\) live\((\{judge: \(\) => 'none'\})\);",
+                      others["new"])
+    assert found, "/new does not register a page that is never about the plan"
+
+
+def test_the_cycles_index_is_loud_only_for_a_cycle(others: dict[str, str]):
+    found = re.search(r"live\((\{judge: news => \{.*?\n\}\})\);", others["cycles"], re.S)
+    assert found, "the cycles index registers no judge"
+    got = live(
+        others["people"],
+        f"const s = {found.group(1)};"
+        "return {cycle: planNews({commit: 'b', changed: ['cycle-41'],"
+        "          moved: {'cycle-41': ['starts_on']}, came: [], went: []}, s),"
+        "        task: planNews({commit: 'b', changed: ['task-1'],"
+        "          moved: {'task-1': ['status']}, came: [], went: []}, s),"
+        "        unknown: planNews({unknown: true}, s),"
+        "        bare: planNews({commit: 'b'}, s),"
+        "        avatar: planNews({about: 'icon', changed: [], moved: {}}, s)};",
+    )["value"]
+    assert got == {"cycle": "loud", "task": "none", "unknown": "loud", "bare": "loud",
+                   "avatar": "none"}
+
+
+def test_people_redraw_a_new_icon_in_place_and_nothing_else_is_news(
+    others: dict[str, str], drawn: str
+):
+    news = {"commit": B, "changed": [], "moved": {}, "came": [], "went": [], "about": "icon"}
+    got = live(
+        others["people"],
+        "const before = [...document.querySelectorAll('tbody.person')];"
+        "document.getElementById('pick').classList.contains('unset');"
+        f"frame({json.dumps(news)});"
+        "await settle();"
+        "const mine = document.getElementById('pick');"
+        "return {banner: !moved.hidden, art: mine.querySelectorAll('svg').length,"
+        "        unset: mine.classList.contains('unset'),"
+        "        same: before.every((row, i) =>"
+        "          row === document.querySelectorAll('tbody.person')[i]),"
+        "        fox: document.getElementById('pick-fox').getAttribute('aria-selected'),"
+        "        other: planNews({commit: 'c', changed: ['task-1'],"
+        "          moved: {'task-1': ['status']}, came: [], went: []}, LIVE)};",
+        replies=[{"text": others["people after"]}],
+        here="/people",
+        own=True,
+    )
+    assert not got["calls"][-1]["url"].startswith("/api/news")
+    got = got["value"]
+    assert got["banner"] is False, "an icon change put up the banner"
+    assert got["art"] == 1, "the new icon was not drawn"
+    assert got["unset"] is False
+    assert got["same"], "the rows were replaced, not just the marks"
+    assert got["fox"] == "true"
+    assert got["other"] == "none"
+
+
+def test_people_with_an_unreadable_answer_get_the_banner(others: dict[str, str]):
+    news = {"commit": B, "changed": [], "moved": {}, "came": [], "went": [], "about": "icon"}
+    got = live(
+        others["people"],
+        f"frame({json.dumps(news)}); await settle(); return !moved.hidden;",
+        replies=[{"status": 500, "text": "no"}],
+        here="/people",
+        own=True,
+    )["value"]
+    assert got is True

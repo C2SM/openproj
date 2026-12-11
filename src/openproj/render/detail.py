@@ -2141,6 +2141,11 @@ setTimeout(sayFacts);
 // the static export holds all of them in one file, and a write to any of them
 // read as a write to nothing.
 window.SHOWING = {{ showing|tojson }};
+{%- if creating %}
+// A form for a record that does not exist yet: there is nothing on the plan for news to be
+// about, so no frame is ever a banner here. The record page registers for itself.
+if (typeof live === 'function') live({judge: () => 'none'});
+{%- endif %}
 
 // The reader decides how wide prose should be. Remembered per browser rather than
 // per record: it is a property of the screen it is being read on, not of the plan.
