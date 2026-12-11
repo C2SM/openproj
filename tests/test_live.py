@@ -603,3 +603,22 @@ def test_somebody_elses_save_on_a_comment_is_heard_as_itself(page: str, drawn: s
     )
     assert answer["news"] == []
     assert answer["value"] == [{"task-1": ["status"]}]
+
+
+def test_a_lost_frame_for_a_comment_that_changed_a_record_is_asked_for(page: str, drawn: str):
+    """An accepted suggestion's comments frame has no parent, because its own
+    untyped frame carries the chain. When that frame is lost, the next commit on
+    top of it is a gap, and the record change is asked for rather than missed."""
+    missed = change(D, changed=["task-1"], moved={"task-1": ["body", "status"]})
+    answer = live(
+        page,
+        "live(spec({quiet: ['comments', 'status'], loud: ['body']}));"
+        f"frame({{t: 'comments', record: 'task-1', commit: {json.dumps(C)}}});"
+        "await settle();"
+        f"frame({json.dumps(change(D, parent=C, moved={'task-1': ['status']}))});"
+        "await settle();"
+        "return {banner: !moved.hidden, head: heardHead};",
+        replies=[{"json": missed}],
+    )
+    assert [call["url"] for call in answer["news"]] == [f"/api/news?since={drawn}"]
+    assert answer["value"] == {"banner": True, "head": D}

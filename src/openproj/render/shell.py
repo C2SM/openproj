@@ -6170,6 +6170,9 @@ function heardAll(commit) {
 // Each comment commit heard, by its parent. A comment-only commit has no untyped
 // frame, so the next frame is made on top of a commit the head never moved to;
 // it is not a gap if its parent leads back to the head through comments alone.
+// Only a comment-only commit's frame carries a parent (`broadcast_comments`): a
+// commit that also changed a record has its own untyped frame, and if that frame
+// is lost the next one must still be a gap.
 // Without this, commenting and then saving put the banner up over your own
 // save: the save's frame looked like a gap, and the catch-up it asked for, which
 // is never dropped as ours, held your own change. Comments still stay out of
