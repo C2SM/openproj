@@ -1517,18 +1517,26 @@ def test_narrower_the_panel_takes_the_place_of_the_facts(reviewed, tmp_path):
     document, the panel ran up beside the fields although every comment is about
     the body, and the fields were squeezed into a third of the height. A band of
     fields over both was tried and refused. Narrow, the open panel has the facts'
-    column, the whole height, and shutting it brings the facts back."""
+    column, the whole height, and shutting it brings the facts back.
+
+    And the document does not move. The first version grew `.panes` to the
+    window as well, so the text reflowed under the reader on every open: wider
+    at 1100, where the panel took the facts' place, and narrower at 1300, where
+    three columns split a box too small for them."""
     from browser import chrome, measured_in
 
     _, client = reviewed
-    got = measured_in(chrome(), demo_page(client), tmp_path / "mid.html", 1100, _PAINTED)
-    assert not got["factsShown"], got
-    assert got["bodyRight"] <= got["panelLeft"], got
-    assert abs(got["panelRight"] - got["panesRight"]) <= 2, got
-    assert abs(got["panelTop"] - got["panesTop"]) <= 2, got
-    assert abs(got["mainTop"] - got["panesTop"]) <= 2, got
-    assert got["panelBottom"] >= got["mainBottom"] - 2, got
-    assert got["factsShutWidth"] > 0, "shutting the panel did not bring the facts back"
+    for width in (1100, 1300):
+        got = measured_in(chrome(), demo_page(client), tmp_path / f"mid-{width}.html", width,
+                          _PAINTED)
+        assert not got["factsShown"], (width, got)
+        assert got["bodyRight"] <= got["panelLeft"], (width, got)
+        assert abs(got["panelRight"] - got["panesRight"]) <= 2, (width, got)
+        assert abs(got["panelTop"] - got["panesTop"]) <= 2, (width, got)
+        assert abs(got["mainTop"] - got["panesTop"]) <= 2, (width, got)
+        assert got["panelBottom"] >= got["mainBottom"] - 2, (width, got)
+        assert abs(got["bodyWidth"] - got["closedWidth"]) <= 2, (width, got)
+        assert got["factsShutWidth"] > 0, f"{width}: shutting the panel lost the facts"
 
 
 def test_on_a_phone_the_panel_is_under_the_document(reviewed, tmp_path):

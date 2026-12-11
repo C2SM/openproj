@@ -1012,9 +1012,23 @@ mark.cm.cm-lit.cm-lit-first.cm-lit-last {
    window's width, so the document keeps its measure whether the panel is open or
    not. Not in the split view, which is the window's width already, and not on
    the whole page, whose (0,4,1) hides every pane but the document.
-   (0,4,1) against the base `.panes` (0,1,0) and the split's (0,3,1). */
+   (0,4,1) against the base `.panes` (0,1,0) and the split's (0,3,1).
+
+   **And only where there is room for the whole column**, jcanton, 2026-12-11.
+   Grown to the window instead, `.panes` handed the document the difference: below
+   the three-column query the panel took the facts' place and the document got
+   wider, and just above it the three columns split a box narrower than they
+   need and the document got narrower. Either way opening the panel reflowed
+   the whole text under the reader. So the grow is all or nothing: the clamp is
+   the column when the room `.panes` sits in (`100%`) holds the measure and the
+   column, and 0 when it does not, the 1000 making the step one pixel wide. Not
+   grown, `.panes` is the width it has shut, and the panel takes the facts' place
+   in it. A query cannot say this, because the box whose width it decides is
+   the container it would ask. */
 article.record.with-comments:not(.view-both) .panes {
-  width: calc(var(--measure) + var(--side) + var(--seam));
+  width: calc(var(--measure) + clamp(0px,
+    (100% - var(--measure) - var(--side) - var(--seam) + 1px) * 1000,
+    var(--side) + var(--seam)));
 }
 /* Three columns when they fit: document, comments, facts. 76rem leaves the
    document 31rem, about what it has beside the facts alone at the measure. The
