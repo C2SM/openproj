@@ -1516,8 +1516,13 @@ article.record h1 { font-size: 1.5rem; margin: .2rem 0; }
 .meta code { font-family: var(--font-mono); font-size: 12px; }
 /* The kind (the chip, or on the create form the picker that decides it)
    leads the meta line. It was a line of its own above the title until
-   2026-12-10. */
-.kindslot { color: var(--muted); }
+   2026-12-10. A flex box centred on the line, and not text on the baseline
+   the rest of it shares: the chip and its picker are one height but put
+   their text at different heights inside it, and on a baseline, beside the
+   14px strut of the line they sat in, the meta line was 23.5px under the chip
+   and 23.1 under the picker. As flex items neither has a strut to sit on. */
+.kindslot { color: var(--muted); align-self: center; display: flex; align-items: center; }
+.kindslot > .becomeswrap:not([hidden]) { display: flex; }
 .back { margin: 0 0 .5rem; font-size: 12px; }
 /* The way back leads the row of controls for anybody who has one, at the size
    it had on its own line, and a clear gap before the first control so the two
@@ -2249,10 +2254,14 @@ textarea.body-field { resize: none; }
    everything the browser gives a button is taken back off it here, and the chip
    rules above dress it exactly as the `<span>` a rendered file draws.
 
-   `font: inherit` and not a font stack: the chip's own size and weight come from
-   `.chip`, and a button that restates them is a second place to change one. */
+   No font here at all. This rule said `font: inherit`, meaning to take back the
+   button's 13px and leave the size to `.chip`, but at (0,1,1) it outranked
+   `.chip`'s (0,1,0) and the chip took the meta line's 14px sans instead: 26px
+   tall where every other chip is 21, and taller than the picker that replaces
+   it, so the line jumped when it was pressed (jcanton, 2026-12-11). `.chip`
+   already outranks the shell's `button` rule, so saying nothing is what lets
+   it win. */
 button.kindchip {
-  font: inherit; letter-spacing: inherit; text-transform: inherit;
   cursor: default; -webkit-appearance: none; appearance: none;
   /* **3px, which is the app's corner and not the chip's 2px.** Every control on
      every page shares one rectangle — `test_every_control_on_every_page_is_drawn
@@ -2274,10 +2283,22 @@ button.kindchip {
                                   text-underline-offset: 2px; }
 .record.editing button.kindchip:hover { border-color: var(--accent); }
 button.kindchip[hidden] { display: none; }
-/* The picker that replaces it. Sized to the chip it stands in for rather than to
-   its own longest option, so opening it does not shove the heading sideways. */
+/* The picker that replaces it, in the chip's type and at the chip's height, so
+   opening it moves nothing on the line. The shell's `button, select` rule gives
+   it .2rem of padding and a 1.4 line, 24px against the chip's 21, and the
+   chip's typeface as well as its size, because the meta line aligns on
+   baselines and Inter's sits lower than the mono one: at the same height the
+   line still grew by a pixel. The height is written out because a select
+   sizes its line from the font and not from `line-height`, which left it a
+   pixel short: `.chip`'s 1.45 line, .1rem of padding each side and the
+   border. */
 .becomeswrap[hidden] { display: none; }
-.becomeswrap select.becomes { font: inherit; font-size: 11px; }
+.becomeswrap select.becomes {
+  font-family: var(--font-mono); font-size: 11px; line-height: 1.45;
+  text-transform: uppercase; letter-spacing: .04em;
+  padding-top: .1rem; padding-bottom: .1rem;
+  box-sizing: border-box; height: calc(11px * 1.45 + .2rem + 2px);
+}
 
 /* The promotion bar. Hidden while the record is being edited: promoting carries
    the STORED body across, so offering it over a textarea somebody is halfway

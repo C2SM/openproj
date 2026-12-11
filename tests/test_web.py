@@ -7763,6 +7763,7 @@ def test_the_kind_control_actually_changes_the_kind_in_a_real_browser(
         chip: !!chip && !chip.hidden && box(chip).width > 0,
         picker: !!picker && box(picker).width > 0 && box(picker).height > 0,
         panel: !!panel && !panel.hidden && box(panel).width > 0,
+        line: box(document.querySelector('article.record .meta')).height,
         asking: panel
           ? panel.querySelector('.asking').textContent.replace(/\s+/g, ' ').trim()
           : null,
@@ -7779,8 +7780,13 @@ def test_the_kind_control_actually_changes_the_kind_in_a_real_browser(
             # Into the side-by-side view, which is one of the two the chip is
             # live in — and the one the request named.
             ("document.getElementById('view-both').click()", 2),
+            (seen, 0),
             ("document.querySelector('button.kindchip').click()", 1),
             (seen, 0),
+            # A press anywhere else puts the chip back.
+            ("document.body.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}))", 0),
+            (seen, 0),
+            ("document.querySelector('button.kindchip').click()", 1),
             (
                 """(() => {
                  const picker = document.querySelector('select.becomes');
@@ -7800,9 +7806,9 @@ def test_the_kind_control_actually_changes_the_kind_in_a_real_browser(
                 0,
             ),
         ],
-        report=(1, 4, 6),
+        report=(1, 3, 5, 7, 10),
     )
-    reading, opened, asking = answer[0], answer[1], answer[2]
+    reading, editing, opened, left, asking = answer[:5]
 
     assert json.loads(reading)["picker"] is False, (
         "the chip opened the picker on a record nobody is editing"
@@ -7811,6 +7817,16 @@ def test_the_kind_control_actually_changes_the_kind_in_a_real_browser(
         f"the picker is not on the screen after pressing the chip: {opened}"
     )
     assert json.loads(opened)["chip"] is False, "the chip and its picker are both up"
+    # jcanton, 2026-12-11: the chip was 26px of the meta line's own font and the
+    # picker 24, so pressing it moved everything under the heading.
+    lines = {json.loads(one)["line"] for one in (reading, editing, opened)}
+    assert len(lines) == 1, f"the meta line changes height as the chip opens: {lines}"
+    # And clicking outside the picker without choosing used to leave it up until
+    # the page left edit mode.
+    put_back = json.loads(left)
+    assert put_back["chip"] is True and put_back["picker"] is False, (
+        f"a press elsewhere left the picker up: {left}"
+    )
 
     confirming = json.loads(asking)
     assert confirming["panel"] is True, f"choosing a kind asked nothing: {asking}"

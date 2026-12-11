@@ -2877,6 +2877,23 @@ for (const article of document.querySelectorAll('article.record')) {
     ask.hidden = false;
     ask.querySelector('button.keep').focus();
   };
+  // Leaving the picker without choosing puts the chip back: a press anywhere
+  // else, Escape, or Tab. It used to stay a picker until the page left edit
+  // mode (jcanton, 2026-12-11). Only while nothing is chosen, because choosing
+  // moves focus to Keep it, which is a blur too, and the question is open then.
+  const unpicked = () => !picker.value && ask.hidden && !wrap.hidden;
+  picker.onblur = () => { if (unpicked()) resting(); };
+  picker.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !unpicked()) return;
+    // Here and not further: Escape on this page also ends the editing session,
+    // and putting a menu away must not do that.
+    event.stopPropagation();
+    resting();
+    chip.focus();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (unpicked() && !wrap.contains(event.target)) resting();
+  });
   ask.querySelector('button.keep').onclick = () => resting();
   ask.onkeydown = event => { if (event.key === 'Escape') resting(); };
 
