@@ -114,7 +114,8 @@ function filteredBy() {
 // hiding, because a filter from the address is not in the box: "hidden by
 // what is in the box" over an empty box points at the one control that is not
 // the cause.
-function recordsApply() {
+let recordsSpoken = '';
+function recordsApply(redraw = false) {
   let shown = 0;
   for (const item of recordItems) {
     const row = RECORDS.rows[item.dataset.id];
@@ -154,9 +155,13 @@ function recordsApply() {
   // the empty view, which is server-rendered and never changes under a reader.
   // '' when rows are showing again, so the region does not hold a stale "no
   // match" and a later identical state is a change the region announces.
-  announce(spoken);
+  // A colleague's save redraws this list without anybody having touched the search,
+  // and with a search that matches nothing every redraw would say "no match" again.
+  // Typing is different: the same sentence after a new keystroke is news.
+  if (!(redraw && spoken === recordsSpoken)) announce(spoken);
+  recordsSpoken = spoken;
 }
-addEventListener('openproj:filter', recordsApply);
+addEventListener('openproj:filter', () => recordsApply());
 recordsApply();
 
 // Sorting, and the table page's column heads to do it with — jcanton,
@@ -226,11 +231,14 @@ let recordsSwapping = false;
 const recordsHeld = () => recordsPointer || recordsFocus;
 RECORD_TABLE.addEventListener('pointerenter', () => { recordsPointer = true; });
 RECORD_TABLE.addEventListener('pointerleave', () => { recordsPointer = false; recordsLeft(); });
-RECORD_TABLE.addEventListener('focusin', () => { recordsFocus = true; });
+// Focus counts only in the rows. A sort button keeps focus after it is clicked, and
+// sorting by "edited" to watch saves arrive is the whole use of this list: counting
+// the head would hold the redraw for as long as the button kept focus, with no banner.
+const inRows = node => !!(node && node.closest && node.closest('tbody'));
+RECORD_TABLE.addEventListener('focusin', event => { recordsFocus = inRows(event.target); });
 RECORD_TABLE.addEventListener('focusout', event => {
-  // Focus moving from one link to the next inside the table is not leaving it.
-  const to = event.relatedTarget;
-  recordsFocus = !!(to && RECORD_TABLE.contains(to));
+  // Focus moving from one link to the next inside the rows is not leaving them.
+  recordsFocus = inRows(event.relatedTarget);
   recordsLeft();
 });
 
@@ -268,7 +276,7 @@ async function recordsRefresh() {
     const sorted = RECORD_TABLE.querySelector(
       'th[aria-sort="ascending"], th[aria-sort="descending"]');
     if (sorted) recordsSort(sorted, sorted.getAttribute('aria-sort') === 'descending');
-    recordsApply();
+    recordsApply(true);
     return true;
   } catch {
     return false;
@@ -278,11 +286,20 @@ async function recordsRefresh() {
   }
 }
 
-// A new record is a row, so `came` is as quiet as a change; a record that went is a
-// row that goes. The export has no `live`, and none of this is reachable in it.
+// Quiet for any news that names anything, not only for the ids on screen: a record
+// that newly enters this list without being created or deleted — an issue rekinded
+// to a note is in neither `came` nor `went` — would otherwise never reach it, and the
+// list would stay stale in silence. The list is cheap to redraw. An avatar or a
+// drawing is not about a row. News that says nothing is not asked about.
+// The export has no `live`, and none of this is reachable in it.
 if (typeof live === 'function') live({
-  ids: () => recordItems.map(item => item.dataset.id),
-  quiet: '*',
+  judge: news => {
+    if (news.about) return 'none';
+    if (news.unknown || !news.moved) return 'quiet';
+    const named = Object.keys(news.moved).length || (news.changed || []).length
+      || (news.came || []).length || (news.went || []).length;
+    return named ? 'quiet' : 'none';
+  },
   refresh: recordsRefresh,
 });
 </script>

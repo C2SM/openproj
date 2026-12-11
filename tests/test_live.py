@@ -981,7 +981,11 @@ def test_the_records_list_waits_while_focus_is_in_it_and_banners_a_failed_late_r
     got = live(
         pages["records"],
         f"{ASKED}"
-        "RECORD_TABLE.dispatchEvent(new Event('focusin'));"
+        "const into = (type, target) => {"
+        "  const event = new Event(type); event.target = target;"
+        "  RECORD_TABLE.dispatchEvent(event); };"
+        "const row = document.querySelector('#records tbody tr[data-id]');"
+        "into('focusin', row);"
         f"{NEWS} await settle();"
         "const during = asked.slice(), banner = !moved.hidden;"
         "RECORD_TABLE.dispatchEvent(new Event('focusout')); await settle();"
@@ -989,3 +993,83 @@ def test_the_records_list_waits_while_focus_is_in_it_and_banners_a_failed_late_r
         replies=[{"status": 500, "text": "no"}],
     )
     assert got["value"] == {"during": [], "banner": False, "after": ["/"], "late": True}
+
+
+def test_a_focused_sort_button_does_not_hold_the_records_list(pages: dict[str, str]):
+    reply, new = records_answer(pages["records"])
+    got = live(
+        pages["records"],
+        f"{ASKED} {SEEN}"
+        "const head = RECORD_TABLE.querySelector('th[data-col=\"edited\"]');"
+        "const event = new Event('focusin'); event.target = head;"
+        "RECORD_TABLE.dispatchEvent(event);"
+        f"{NEWS} await settle();"
+        "return {asked, rows: seen(), banner: !moved.hidden};",
+        replies=[reply],
+    )
+    assert got["value"]["asked"] == ["/"]
+    assert new in got["value"]["rows"]
+    assert got["value"]["banner"] is False
+
+
+def test_a_record_that_enters_the_list_without_coming_is_still_drawn(pages: dict[str, str]):
+    """An issue rekinded to a note is in neither `came` nor `went` on /notes."""
+    reply, new = records_answer(pages["records"])
+    got = live(
+        pages["records"],
+        f"{ASKED} {SEEN}"
+        f"frame({{commit: {json.dumps(B)}, changed: ['note-new'],"
+        " moved: {'note-new': ['kind']}, came: [], went: []}); await settle();"
+        "return {asked, rows: seen(), banner: !moved.hidden};",
+        replies=[reply],
+    )
+    assert got["value"]["asked"] == ["/"]
+    assert new in got["value"]["rows"]
+    assert got["value"]["banner"] is False
+
+
+def test_a_pointer_arriving_during_the_fetch_holds_the_redraw_until_it_leaves(
+    pages: dict[str, str],
+):
+    reply, new = records_answer(pages["records"])
+    got = live(
+        pages["records"],
+        f"{ASKED} {SEEN}"
+        "const fetched = fetch;"
+        "let once = true;"
+        "fetch = (u, o) => { if (once) RECORD_TABLE.dispatchEvent(new Event('pointerenter'));"
+        "  once = false; return fetched(u, o); };"
+        f"{NEWS} await settle();"
+        "const during = seen();"
+        "RECORD_TABLE.dispatchEvent(new Event('pointerleave')); await settle();"
+        "return {during, asked, after: seen(), banner: !moved.hidden};",
+        replies=[reply, reply],
+    )
+    value = got["value"]
+    assert new not in value["during"]
+    assert value["asked"] == ["/", "/"]
+    assert new in value["after"]
+    assert value["banner"] is False
+
+
+def test_news_that_names_nothing_does_not_redraw_the_records_list(pages: dict[str, str]):
+    got = live(
+        pages["records"],
+        f"{ASKED} frame({json.dumps(change())}); await settle();"
+        f"frame({json.dumps(change(C, about='drawing'))}); await settle();"
+        "return {asked, banner: !moved.hidden};",
+    )
+    assert got["value"] == {"asked": [], "banner": False}
+
+
+def test_a_redraw_does_not_say_the_same_no_match_again(pages: dict[str, str]):
+    reply, _ = records_answer(pages["records"])
+    got = live(
+        pages["records"],
+        f"{ASKED} const said = []; announce = message => said.push(message);"
+        "params.set('q', 'zzzzqqqq'); recordsApply();"
+        f"{NEWS} await settle();"
+        "return {said};",
+        replies=[reply],
+    )
+    assert len(got["value"]["said"]) == 1 and got["value"]["said"][0]
