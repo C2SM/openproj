@@ -1035,20 +1035,47 @@ article.record.with-comments:not(.view-both) .panes {
   .panes:has(> .comments:not([hidden])) > .facts { grid-column: 3; }
   .panes:has(> .comments:not([hidden])) > :is(.main, .facts) { grid-row: 1 / -1; }
 }
-/* Narrower, the facts go on top of the document as they do without the panel,
-   and the panel is a column of its own beside both, the whole height. Written
-   with the record and the class weight, (0,6,1), because the editor's own
-   "both span every row" is (0,4,1) and this has to undo it. */
+/* Narrower, the facts are a band across the top, over the document AND the
+   panel, and the panel is a column beside the document only. jcanton,
+   2026-12-11: the panel ran up beside the fields, "but the comments refer to
+   the body, not the fields", and the fields were one pair a line down a third of
+   the height with room for two across. Written with the record and the class
+   weight, (0,6,1), because the editor's own "both span every row" is (0,4,1)
+   and this has to undo it.
+
+   **The band's edge is the facts' own bottom border**, and not the document's
+   top rule. `.doc` carries that rule inside `.main`, which scrolls, so the first
+   line scrolled took the only line between the fields and the text away with
+   it. A border on a scrollport is outside what it scrolls, so this one stays
+   put; the document's rule is taken off where it would sit just under it, and
+   only there — under the progress list it still separates the two. (0,6,2) and
+   (0,7,1) against `.doc`'s (0,1,0).
+
+   The `dl` and `dt` rules undo the sidebar's caption-over-value, which the
+   wide query in `styles.py` still applies from 56rem, and put back the base
+   spacing for pairs drawn side by side.
+
+   `span 2` and not `1 / -1`: the panel's track is implicit (see `.panes`), and
+   `-1` counts explicit lines only, so it is the end of column 1. */
 @container (44rem <= width < 76rem) {
   article.record.with-comments .panes:has(> .comments:not([hidden])) > .facts {
-    grid-column: 1; grid-row: 1; border-left: 0; padding-left: 0;
+    grid-column: 1 / span 2; grid-row: 1; border-left: 0; padding-left: 0;
+    border-bottom: 1px solid var(--line); padding-bottom: .6rem;
     overflow: auto; min-height: 0;
+  }
+  article.record.with-comments .panes:has(> .comments:not([hidden])) > .facts dl {
+    grid-template-columns: var(--pairs); gap: .45rem 1rem;
+  }
+  article.record.with-comments .panes:has(> .comments:not([hidden])) > .facts dt {
+    padding-top: .35rem;
   }
   article.record.with-comments .panes:has(> .comments:not([hidden])) > .main {
     grid-column: 1; grid-row: 2; overflow: auto; min-height: 0;
   }
+  article.record.with-comments .panes:has(> .comments:not([hidden])) > .main
+    > .doc:first-child { border-top: 0; }
   .panes > .comments:not([hidden]) {
-    grid-column: 2; grid-row: 1 / -1; overflow: auto; min-height: 0;
+    grid-column: 2; grid-row: 2; overflow: auto; min-height: 0;
     border-left: 1px solid var(--line); border-radius: 0; padding: .9rem var(--seam);
   }
 }

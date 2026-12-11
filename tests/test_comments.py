@@ -1395,6 +1395,13 @@ const open = panel.getBoundingClientRect();
 const body = doc();
 const facts = document.querySelector('.panes > .facts').getBoundingClientRect();
 const main = document.querySelector('.panes > .main').getBoundingClientRect();
+const panesBox = document.querySelector('.panes').getBoundingClientRect();
+// How many pairs the facts are drawn across: one caption column per pair.
+const captions = new Set([...document.querySelectorAll('.panes > .facts dt')]
+  .filter(dt => dt.offsetWidth > 0).map(dt => Math.round(dt.getBoundingClientRect().left)));
+const factsRule = getComputedStyle(document.querySelector('.panes > .facts')).borderBottomWidth;
+const docRule = getComputedStyle(document.querySelector('.doc.read')).borderTopWidth;
+const docFirst = !document.querySelector('.doc.read').previousElementSibling;
 const grip = document.getElementById('grip');
 const panes = () => document.querySelector('.panes').getBoundingClientRect().right;
 const inner = el => {
@@ -1447,7 +1454,8 @@ return {
   bodyWidth: body.width, closedWidth,
   factsLeft: facts.left, factsRight: facts.right, factsBottom: facts.bottom,
   factsTop: facts.top, factsWidth: facts.width, mainBottom: main.bottom,
-  panelBottom: open.bottom,
+  panelBottom: open.bottom, mainTop: main.top, panesLeft: panesBox.left,
+  panesRight: panesBox.right, pairs: captions.size, factsRule, docRule, docFirst,
 };
 """
 
@@ -1509,15 +1517,34 @@ def test_the_width_handle_follows_the_panel_open_and_shut(reviewed, tmp_path):
     assert abs(got["gripShut"] - got["panesShut"]) <= 1, got
 
 
-def test_narrower_the_facts_go_on_top_and_the_panel_takes_the_whole_height(reviewed, tmp_path):
+def test_narrower_the_facts_are_a_band_and_the_panel_sits_beside_the_document(
+    reviewed, tmp_path
+):
+    """jcanton, 2026-12-11, with a screenshot: the panel ran up beside the fields,
+    "but the comments refer to the body, not the fields"; the fields were one pair
+    a line, scrolled inside their share of the height with half the width empty;
+    and the only line between them and the text was the document's own top rule,
+    which scrolled away with the first line of the document.
+
+    So: the facts span the panel's column too and the panel starts under them;
+    they are drawn more than one pair across; and the line is the facts' own
+    bottom border, outside every scrollport, with the document's rule taken off
+    where it would sit just under it."""
     from browser import chrome, measured_in
 
     _, client = reviewed
     got = measured_in(chrome(), demo_page(client), tmp_path / "mid.html", 1100, _PAINTED)
     assert got["factsBottom"] <= got["bodyTop"], got
-    assert got["bodyRight"] <= got["panelLeft"] and got["factsRight"] <= got["panelLeft"], got
-    assert abs(got["panelTop"] - got["factsTop"]) <= 2, got
+    assert got["bodyRight"] <= got["panelLeft"], got
+    assert abs(got["factsLeft"] - got["panesLeft"]) <= 2, got
+    assert abs(got["factsRight"] - got["panesRight"]) <= 2, got
+    assert got["panelTop"] >= got["factsBottom"] - 1, got
+    assert abs(got["panelTop"] - got["mainTop"]) <= 2, got
     assert got["panelBottom"] >= got["mainBottom"] - 2, got
+    assert got["pairs"] >= 2, got
+    assert got["factsRule"] == "1px", got
+    if got["docFirst"]:
+        assert got["docRule"] == "0px", got
 
 
 def test_on_a_phone_the_panel_is_under_the_document(reviewed, tmp_path):
