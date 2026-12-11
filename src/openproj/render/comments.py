@@ -372,6 +372,16 @@ function draftForm(label, value, submitWords, onSubmit, extra) {
   box.rows = Math.min(12, Math.max(3, value.split('\n').length + 1));
   box.autocomplete = 'off';
   box.value = value;
+  // Rows count newlines, and a comment is one long line wrapped in a narrow
+  // panel: an edit opened on three rows of a paragraph. Measured once it is on
+  // the page, and grown as it is typed into, never shrunk under a drag.
+  const fit = () => {
+    if (!box.isConnected || box.scrollHeight <= box.clientHeight) return;
+    box.style.height = 'auto';
+    box.style.height = box.offsetHeight - box.clientHeight + box.scrollHeight + 'px';
+  };
+  box.addEventListener('input', fit);
+  requestAnimationFrame(fit);
   const row = document.createElement('p');
   row.className = 'cm-row';
   const go = document.createElement('button');
@@ -682,9 +692,43 @@ function unsearch() {
 
 // --- the panel's own controls --------------------------------------------------
 
+// What scrolls `element`: the nearest box that overflows, else the page.
+function scrollerOf(element) {
+  for (let box = element.parentElement; box; box = box.parentElement) {
+    const overflow = getComputedStyle(box).overflowY;
+    if ((overflow === 'auto' || overflow === 'scroll') && box.scrollHeight > box.clientHeight) {
+      return box;
+    }
+  }
+  return document.scrollingElement;
+}
+
+// `element` scrolled to stand at the height `y` on screen, so a card and the
+// words it quotes sit side by side whichever of the two was pressed. Kept inside
+// its scroller, and as near as the scroller reaches at either end.
+function levelAt(element, y) {
+  const scroller = scrollerOf(element);
+  const box = scroller === document.scrollingElement
+    ? {top: 0, bottom: innerHeight} : scroller.getBoundingClientRect();
+  const {top, height} = element.getBoundingClientRect();
+  const at = Math.min(Math.max(y, box.top), Math.max(box.top, box.bottom - height));
+  scroller.scrollBy(0, top - at);
+}
+
 function flash(element) {
   element.classList.add('cm-lit');
   setTimeout(() => element.classList.remove('cm-lit'), 1400);
+}
+
+// Every piece of a quote: one stops at the first `code` or **bold** in it. The
+// first and last close the box at its ends.
+function flashWords(thread) {
+  const marks = [...shownDocument().querySelectorAll(`mark.cm[data-thread="${thread}"]`)];
+  marks.forEach((mark, n) => {
+    mark.classList.toggle('cm-lit-first', n === 0);
+    mark.classList.toggle('cm-lit-last', n === marks.length - 1);
+    flash(mark);
+  });
 }
 
 ARTICLE.addEventListener('click', async event => {
@@ -695,7 +739,11 @@ ARTICLE.addEventListener('click', async event => {
     // Pressing the words is asking for that thread, by name: a search that
     // hid it gives way rather than leave the press with nothing to show.
     if (card && card.hidden) unsearch();
-    if (card) { card.scrollIntoView({block: 'nearest'}); card.focus(); flash(card); }
+    if (card) {
+      levelAt(card, mark.getBoundingClientRect().top);
+      card.focus({preventScroll: true});
+      flash(card);
+    }
     return;
   }
   const button = event.target.closest('#comments button');
@@ -720,12 +768,13 @@ ARTICLE.addEventListener('click', async event => {
     const doc = shownDocument();
     const first = doc.querySelector(`mark.cm[data-thread="${thread}"]`);
     const block = first && first.closest('[data-startline]');
+    const y = card.getBoundingClientRect().top;
     if (first && doc !== reading() && block && window.showDraftLine) {
-      window.showDraftLine(Number(block.dataset.startline), card.dataset.quote);
-      flash(first);
+      window.showDraftLine(Number(block.dataset.startline), card.dataset.quote, y);
+      flashWords(thread);
     } else if (first) {
-      first.scrollIntoView({block: 'center'});
-      flash(first);
+      levelAt(first, y);
+      flashWords(thread);
     }
   } else if (button.classList.contains('cm-reply')) {
     card.querySelectorAll('.cm-draft').forEach(old => old.remove());
@@ -863,7 +912,16 @@ article.record.view-edit .cm-togglerow { visibility: hidden; }
 .cm-toggle .cm-n { font-variant-numeric: tabular-nums; }
 mark.cm { background: var(--comment-mark); color: inherit; padding: 0;
           border-bottom: 2px solid var(--accent); cursor: pointer; }
-mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A box over the whole quote, its bottom the underline. Shadows and not an
+   outline, which would close every piece and draw a wall at each `code`. */
+mark.cm.cm-lit { box-shadow: 0 -2px var(--accent); }
+mark.cm.cm-lit.cm-lit-first { box-shadow: 0 -2px var(--accent), -2px 0 var(--accent),
+                                          -2px -2px var(--accent); }
+mark.cm.cm-lit.cm-lit-last { box-shadow: 0 -2px var(--accent), 2px 0 var(--accent),
+                                         2px -2px var(--accent); }
+mark.cm.cm-lit.cm-lit-first.cm-lit-last {
+  box-shadow: 0 -2px var(--accent), -2px 0 var(--accent), -2px -2px var(--accent),
+              2px 0 var(--accent), 2px -2px var(--accent); }
 /* The editor's band on a commented line: Ace draws a `fullLine` marker as a div
    with this class, under the text. */
 .ace_editor .cm-line { position: absolute; background: var(--comment-mark); }
@@ -895,12 +953,15 @@ mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cm-form { display: grid; gap: .3rem; margin: 0 0 .9rem; }
 /* `border-box`, or the border and padding go on top of the 100% and the box
    stands out past the cards and its own button. */
-.cm-form textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
+.cm-form textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical;
+                   max-height: 60vh; }
 .cm-form .cm-row { display: flex; gap: .4rem; }
 .cm-thread { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .7rem;
              margin: 0 0 .7rem; background: var(--bg); }
 .cm-thread:focus-visible { outline: 2px solid var(--focus); }
-.cm-thread.cm-lit { border-color: var(--accent); }
+/* As thick as a mark's underline, and drawn outside the border so the card
+   does not move. */
+.cm-thread.cm-lit { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .cm-thread[data-state="outdated"] { border-style: dashed; }
 .cm-quote { margin: 0 0 .4rem; padding-left: .6rem; color: var(--muted);
             border-left: 3px solid var(--accent); }

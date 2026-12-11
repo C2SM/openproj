@@ -498,6 +498,32 @@ def test_a_mark_across_bold_is_split_into_valid_markup():
     assert 'data-thread="t1234567"' in html
 
 
+def test_a_mark_across_a_wrapped_line_is_one_mark():
+    # The newline is a token of its own, and was left outside both halves: a
+    # gap in the highlight wherever the body happened to wrap.
+    body = "Metrics are computed\nin float64, as the other metrics are.\n"
+    html = str(_markdown(body, STATIC, marks=[(0, len(body) - 1, "t1234567")]))
+    parser = Nesting()
+    parser.feed(html)
+    assert parser.stack == [] and parser.marks == 1
+
+
+def test_overlapping_marks_both_cover_the_words_they_share():
+    # Only the first thread was drawn on a shared word, so the second quote
+    # looked shorter than what its card said it was about.
+    body = "foo bar baz qux\n"
+    marks = [(0, 11, "t1111111"), (4, 15, "t2222222")]
+    html = str(_markdown(body, STATIC, marks=marks))
+    parser = Nesting()
+    parser.feed(html)
+    assert parser.stack == []
+    assert (
+        '<mark class="cm" data-thread="t1111111"><mark class="cm" data-thread="t2222222">'
+        "bar baz</mark></mark>"
+    ) in html
+    assert '<mark class="cm" data-thread="t2222222"> qux</mark>' in html
+
+
 def test_a_mark_below_an_html_comment_lands_on_its_words():
     body = "<!-- a\nb -->\nThe real text.\n"
     start = body.index("real")
@@ -1836,6 +1862,8 @@ return {
   mark: true, before, caret, caretTop, editorHeight: SURFACE.el.clientHeight,
   markSeen: inPane.top >= box.top && inPane.bottom <= box.bottom,
   lit: mark.classList.contains('cm-lit'),
+  markTop: inPane.top,
+  cardTop: document.getElementById('thread-t0000003').getBoundingClientRect().top,
 };
 """
 
@@ -1856,6 +1884,9 @@ def test_a_quote_pressed_in_write_and_preview_shows_the_words_on_both_sides(revi
     assert got["caret"] == draft.index("two ranks"), got
     assert 0 <= got["caretTop"] < got["editorHeight"], got
     assert got["markSeen"] and got["lit"], got
+    # Beside the card that was pressed, not centred in the pane: within a line,
+    # since the panes are levelled by the caret's line and the mark sits inside it.
+    assert abs(got["markTop"] - got["cardTop"]) < 30, got
 
 
 

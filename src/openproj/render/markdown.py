@@ -1111,7 +1111,39 @@ def _comment_marks(state: StateCore) -> None:
                 continue
             piece = queue.pop(0)
             children.extend(_marked(child, to_body(piece.start), marks))
-        token.children = children
+        token.children = _bridged(children)
+
+
+def _bridged(children: list[Token]) -> list[Token]:
+    """Join the marks either side of a line break in the source.
+
+    Only text is marked, and a wrapped line's newline is a `softbreak` token of
+    its own, so a quote running across one was two marks with the space the
+    newline renders as left bare between them: a gap in the highlight at every
+    place the body happens to wrap.
+    """
+    out: list[Token] = []
+    opened: list[str] = []  # the opening tags of the last marked piece, outermost first
+    at = 0
+    while at < len(children):
+        child = children[at]
+        k = len(opened)
+        if (
+            child.type in ("softbreak", "hardbreak")
+            and k
+            and all(token.content == "</mark>" for token in out[-k:])
+            and [token.content for token in children[at + 1 : at + 1 + k]] == opened
+        ):
+            del out[-k:]
+            out.append(child)
+            at += 1 + k
+            continue
+        if child.type == "html_inline" and child.content.startswith("<mark "):
+            follows = out and out[-1].content.startswith("<mark ")
+            opened = [*opened, child.content] if follows else [child.content]
+        out.append(child)
+        at += 1
+    return out
 
 
 def _mark(thread: str, closing: bool, level: int) -> Token:
@@ -1128,23 +1160,24 @@ def _marked(child: Token, start: int, marks: Sequence[tuple[int, int, str]]) -> 
     ]
     if not covering:
         return [child]
+    # Every thread on a piece wraps it, the earliest-starting outermost, so where
+    # two quotes overlap both are drawn and a press lands on the later one.
+    covering.sort(key=lambda mark: (mark[0], -mark[1]))
     if child.type == "code_inline":
-        thread = covering[0][2]
-        return [_mark(thread, False, child.level), child, _mark(thread, True, child.level)]
+        return _wrapped(child, [thread for _, _, thread in covering])
     cuts = sorted({start, end, *(s for s, _, _ in covering), *(e for _, e, _ in covering)})
     out: list[Token] = []
     for left, right in zip(cuts, cuts[1:], strict=False):
         text = child.content[left - start : right - start]
-        if not text:
-            continue
-        thread = next((t for s, e, t in covering if s <= left and right <= e), None)
-        if thread is None:
-            out.append(_inline_token("text", text, child.level))
-        else:
-            out.append(_mark(thread, False, child.level))
-            out.append(_inline_token("text", text, child.level))
-            out.append(_mark(thread, True, child.level))
+        if text:
+            threads = [t for s, e, t in covering if s <= left and right <= e]
+            out.extend(_wrapped(_inline_token("text", text, child.level), threads))
     return out
+
+
+def _wrapped(child: Token, threads: list[str]) -> list[Token]:
+    opening = [_mark(thread, False, child.level) for thread in threads]
+    return [*opening, child, *(_mark(thread, True, child.level) for thread in threads)]
 
 
 # Only a URL that spells its scheme. linkify-it's default also guesses at bare
