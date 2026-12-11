@@ -9723,7 +9723,7 @@ def test_a_refresh_keeps_what_the_room_is_doing_and_wires_what_it_brings_in(
         focus: document.activeElement === held, typed: held.value,
         sorted: BETS.classList.contains('sorted'),
         aria: BETS.querySelector('th[data-sort="5"]').getAttribute('aria-sort'),
-        showing: window.SHOWING.includes(RENAMED),
+        showing: LIVE.ids().includes(RENAMED),
       }};
       const before = order();
       betSort(5, false);

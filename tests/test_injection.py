@@ -557,6 +557,126 @@ def test_every_html_get_route_is_in_the_census(tmp_path: Path):
         assert not stale, f"CENSUS_BLIND names routes that no longer exist: {sorted(stale)}"
 
 
+# Pages that carry no plan-news registration, and why. A page that registers nothing is
+# loud for every frame (the shell's default), so an entry here is a decision that the page is
+# either not served with the shell's stream or is about to be given its own registration.
+NO_PLAN_NEWS: dict[str, str] = {}
+
+
+class _ScriptText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.scripts: list[str] = []
+        self._in = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self._in = True
+            self.scripts.append("")
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self._in = False
+
+    def handle_data(self, data):
+        if self._in:
+            self.scripts[-1] += data
+
+
+def registers_for_news(page: str) -> bool:
+    """Whether a `<script>` element of the page calls `live(` outside a comment.
+
+    Asked of the parsed scripts and not of the page text: the stylesheet and the
+    prose are inlined too, and the shell's own `function live(spec)` is why a bare
+    `live(` proves nothing — the registration is the guarded call every page makes.
+    """
+    parser = _ScriptText()
+    parser.feed(page)
+    for source in parser.scripts:
+        code = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+        code = re.sub(r"^\s*//.*$", "", code, flags=re.M)
+        if re.search(r"if \(typeof live === 'function'\)\s*\{?\s*live\(", code):
+            return True
+    return False
+
+
+def hears_news(page: str) -> bool:
+    """Whether the page carries the shell's plan-news manager at all: a live page does,
+    and a login page or a refusal drawn without the stream does not."""
+    parser = _ScriptText()
+    parser.feed(page)
+    return any("function live(spec)" in source for source in parser.scripts)
+
+
+@pytest.mark.parametrize("who", ["writer", "reader"])
+def test_every_page_registers_for_plan_news(tmp_path: Path, who: str):
+    """A page nobody decided about is loud for every frame, which is how a page
+    that is never about the plan came to say "The plan changed" for every save.
+
+    Held against `app.routes` the way the census above is: each HTML GET route is
+    opened at its census URL and must call `live(` in what it serves, or be named
+    in `NO_PLAN_NEWS` with the reason. `/login` and the static export draw no
+    shell stream, so neither is a route here at all.
+
+    And as a reader, signed out of a GitHub deployment, because a template draws a
+    reader the other half of itself: a registration inside `{% if editable %}` is a
+    reader bannered for every frame. A route that answers a reader with no live page
+    (a sign-in, a refusal) has nothing to register.
+    """
+    from fastapi.routing import APIRoute
+
+    path = tmp_path / "news-census.git"
+    pygit2.init_repository(str(path), bare=True, initial_head="main")
+    commit_directly(path, corpus(BENIGN), "seed a plan for the plan-news census")
+    if who == "writer":
+        app = create_app(path, auth="dev", secret="a-signing-secret-for-tests")
+    else:
+        app = create_app(
+            path,
+            auth="github",
+            org="kilnlab",
+            secret="a-signing-secret-for-tests",
+            client_id="Iv1.0123456789abcdef",
+            client_secret="a-client-secret",
+        )
+    with TestClient(app, follow_redirects=False) as client:
+        pages = {
+            route.path
+            for route in app.routes
+            if isinstance(route, APIRoute) and "GET" in route.methods and _is_page(route)
+        }
+        registered: dict[str, bool] = {}
+        for url in census_routes((*ids(BENIGN), *inbox_ids(BENIGN))).values():
+            where = url.partition("?")[0]
+            for route in app.routes:
+                if isinstance(route, APIRoute) and "GET" in route.methods and (
+                    route.path_regex.match(where)
+                ):
+                    if _is_page(route):
+                        got = client.get(url)
+                        if who == "reader" and not (
+                            got.status_code == 200 and hears_news(got.text)
+                        ):
+                            registered.setdefault(route.path, True)
+                            break
+                        registered[route.path] = registered.get(
+                            route.path, True
+                        ) and registers_for_news(got.text)
+                    break
+    assert pages, "no HTML GET routes at all, so nothing was checked"
+    unnamed = {route for route in pages if route not in registered}
+    assert not unnamed, f"page routes the census never opened: {sorted(unnamed)}"
+    silent = {route for route, said in registered.items() if not said} - set(NO_PLAN_NEWS)
+    assert not silent, (
+        "pages that never call live(...), so every frame is the banner there — register a "
+        f"judge, or name the page in NO_PLAN_NEWS with the reason: {sorted(silent)}"
+    )
+    stale = set(NO_PLAN_NEWS) - pages
+    assert not stale, f"NO_PLAN_NEWS names routes that no longer exist: {sorted(stale)}"
+    covered = {route for route in NO_PLAN_NEWS if registered.get(route)}
+    assert not covered, f"NO_PLAN_NEWS exempts pages that do register: {sorted(covered)}"
+
+
 def test_every_page_route_is_gated_or_always_on(tmp_path: Path):
     """The gate table, held against `app.routes` the way the census above is.
 
@@ -743,9 +863,12 @@ def run_js(html: str, expression: str = "null", **options: object) -> dict:
     """
     if shutil.which("node") is None:  # pragma: no cover - depends on the machine
         pytest.skip("node is not installed, so the shipped JavaScript cannot be driven")
+    # One JSON document on stdin and nothing but the script on the command line:
+    # Linux refuses any single argv string over 128 KiB, and a reply that is a
+    # whole served page is past that.
     result = subprocess.run(
-        ["node", str(DRIVER), expression, json.dumps(options)],
-        input=html,
+        ["node", str(DRIVER)],
+        input=json.dumps({"html": html, "expression": expression, "options": options}),
         capture_output=True,
         text=True,
         timeout=120,

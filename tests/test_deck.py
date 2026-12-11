@@ -326,6 +326,23 @@ def test_a_slide_is_headed_by_what_the_work_belongs_to_and_then_by_itself(deck: 
     assert under["Tidy the serialisation scripts"] == ""
 
 
+def test_a_slide_names_the_bet_it_is_under(deck: str):
+    """By id, for the live refresh: a bet renamed while the room looks at its
+    bracket is news to the deck (`deckNews`), and the bracket is only a title."""
+    from pages import elements
+
+    under = {
+        one.attrs["data-id"]: one.attrs.get("data-under", "")
+        for one in elements(deck)
+        if one.tag == "article" and "data-at" in one.attrs
+    }
+    bet = next(r.id for r in corpus() if r.title == "Porting the bed")
+    port = next(r.id for r in corpus() if r.title == "Port the bed solver")
+    tidy = next(r.id for r in corpus() if r.title == "Tidy the serialisation scripts")
+    assert under[port] == bet
+    assert under[tidy] == "", "a slide that is its own bet names a bet it is not under"
+
+
 def test_the_slides_of_one_bet_are_consecutive(index: Index):
     """Which is what the bracket in the real deck's titles was doing by hand:
     four hearth slides in a row, and then four kiln4py ones. Ordered by id alone
@@ -668,8 +685,14 @@ def test_a_screenshot_travels_inside_the_deck(index: Index):
     slide = next(s for s in slides_in(page) if s["heading"] == "Port the bed solver")
 
     assert slide["images"] == [f"data:image/png;base64,{B64}"]
-    # Nothing is left pointing at a directory that will not be there.
+    # Nothing is left pointing at a directory that will not be there, but the path
+    # it came from is kept beside the bytes (`data-src`), which is how the page
+    # knows which picture a saved drawing is (`drawingImages`, the shell).
     assert "/assets/" not in page
+    from pages import elements
+
+    pictures = [one.attrs for one in elements(page) if one.tag == "img"]
+    assert {"data-src": "assets/0123456789abcdef.png"}.items() <= pictures[0].items()
 
 
 def test_bytes_that_will_not_come_back_cost_the_picture_and_not_the_page(index: Index):

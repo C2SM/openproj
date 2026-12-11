@@ -461,12 +461,6 @@ const NAME = {{ cycle_name(c.number, capital=True)|tojson }};
 // Working weeks between the two meetings, holidays taken out — the server's
 // answer, shipped rather than recomputed. See the input listener below.
 const BUILD_WEEKS = {{ c.build_weeks }};
-// What is on this page, so the shell's banner can tell a write that lands here
-// from one that lands somewhere else. The cycle record and every record that can
-// be bet into it: those are the ids the server announces.
-window.SHOWING = ['cycle-' + NUMBER].concat(
-  [...document.querySelectorAll('#bets tbody tr')].map(tr => tr.dataset.id));
-
 // Through the shell's live region, which is what puts it in `#state` as well.
 // A receipt that is only drawn is a save nobody is told landed.
 function say(message) { announce(message); }
@@ -692,8 +686,11 @@ let WROTE = 0;
 // The refresh's own state, declared here and not beside it: `flush` calls
 // `betRefresh` after a clash, and a script stopped anywhere between the two would
 // otherwise turn that call into a ReferenceError on a `let` not yet reached.
-let betHead = null;
 let betSwapping = false;
+// News that arrived while a Save was going out or a refresh was in the air. Answered `true` to
+// the shell and run when the busy thing finishes: `false` is the banner, and a colleague's row
+// moving during your own save is exactly the news this page draws quietly.
+let betWaiting = false;
 const BET_POLL_MS = 30000;
 const BET_CURRENT = 'The betting table is up to date with the plan';
 
@@ -811,6 +808,7 @@ async function flush(quiet) {
     }
   } finally {
     FLUSHING = false;
+    if (betWaiting) liveAgain();
   }
   mark();
   if (problems.length) {
@@ -1437,11 +1435,12 @@ function betHeld(row) {
   return PENDING.has(row.dataset.id) || row.contains(document.activeElement);
 }
 
-// True when the rows were brought up to date, false when they could not be, so
-// the poll asks again rather than believing it is current.
+// True when the rows were brought up to date or will be as soon as what is in the way is done,
+// false when they could not be, which is the shell's banner.
 async function betRefresh() {
-  if (betSwapping || FLUSHING) return false;
+  if (betSwapping || FLUSHING) { betWaiting = true; return true; }
   betSwapping = true;
+  betWaiting = false;
   const wrote = WROTE;
   try {
     const answer = await fetch(location.pathname + location.search,
@@ -1449,7 +1448,10 @@ async function betRefresh() {
     if (!answer.ok) return false;
     const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
     const rows = fresh.querySelector('#bets tbody');
-    if (!rows || FLUSHING || WROTE !== wrote) return false;
+    if (!rows) return false;
+    // A page fetched before a commit landed would put back what that commit replaced: ask once
+    // more, from the finally below, rather than give up and banner.
+    if (FLUSHING || WROTE !== wrote) { betWaiting = true; return true; }
     const base = (fresh.getElementById('base') || {}).value || BASE.value;
     // Everything below runs without yielding, so what is held is decided in the
     // same instant the rows are replaced.
@@ -1474,7 +1476,6 @@ async function betRefresh() {
       for (const input of row.querySelectorAll('[data-suggest]')) attachSuggest(input);
       wireBets(row);
     }
-    window.SHOWING = ['cycle-' + NUMBER].concat(betRows().map(row => row.dataset.id));
     const sorted = BETS.querySelector('th[aria-sort="ascending"], th[aria-sort="descending"]');
     if (sorted) {
       betSort(Number(sorted.dataset.sort), sorted.getAttribute('aria-sort') === 'descending');
@@ -1488,7 +1489,6 @@ async function betRefresh() {
     // a row that did not save, which is the line somebody needs to read.
     const now = (document.getElementById('state') || {}).textContent || '';
     if (!now.trim() || now.trim() === BET_CURRENT) say(BET_CURRENT);
-    betHead = base;
     return true;
   } catch {
     // Offline for a moment, or an answer that would not parse: the rows stay as
@@ -1497,23 +1497,32 @@ async function betRefresh() {
     return false;
   } finally {
     betSwapping = false;
+    if (betWaiting && !FLUSHING) liveAgain();
   }
 }
 
-async function betPoll() {
-  try {
-    const health = await (await fetch('/api/health')).json();
-    if (betHead === null) { betHead = health.head; return; }
-    if (health.head !== betHead) await betRefresh();
-  } catch { /* a moment offline is not news at a betting table */ }
-}
-
-// A poll and not the event stream, for the reason the deck's own refresh writes
-// down: Cloud Run recycles the stream every 300s with no replay, so an event
-// proves a change and its absence proves nothing. Thirty seconds, because this
-// is a meeting and a minute is a long time to argue about a stale row.
-setInterval(betPoll, BET_POLL_MS);
-betPoll();
+// The shell hears what changed and asks this page to redraw: the cycle record and every
+// record that can be bet into it are the ids the server announces. The cycle's own setup
+// is drawn once into fields people are typing in and has no redraw here, so a change to
+// `cycle-N` is the banner; a row moving is quiet. `pollMs` keeps the meeting's cadence
+// over the shell's poll, which replaced a private 30 s health poll this page kept: a minute
+// is a long time to argue about a stale row. The shell's poll is also what hears a
+// stream Cloud Run has recycled.
+if (typeof live === 'function') live({
+  ids: () => ['cycle-' + NUMBER].concat(betRows().map(row => row.dataset.id)),
+  judge: news => {
+    // An avatar or a drawing is not about a record on this page.
+    if (news.about) return 'none';
+    // Everything changed, so the cycle's own setup did too.
+    if (news.unknown || !news.moved) return 'loud';
+    if ((news.changed || []).includes('cycle-' + NUMBER)) return 'loud';
+    const shown = new Set(betRows().map(row => row.dataset.id));
+    const moved = Object.keys(news.moved || {}).some(id => shown.has(id));
+    return moved || (news.came || []).length || (news.went || []).length ? 'quiet' : 'none';
+  },
+  refresh: betRefresh,
+  pollMs: BET_POLL_MS,
+});
 
 for (const head of BETS.querySelectorAll('th[data-sort]')) {
   head.querySelector('.sorter').onclick = () => {
@@ -2034,6 +2043,16 @@ document.getElementById('yes').onclick = async () => {
 };
 </script>
 {% endif %}
+<script>
+// The index lists cycles and what each holds, so a change to a cycle record is the banner. A
+// record moving inside one is not drawn here and says nothing. A frame nobody could read, or
+// one that did not name what changed, is everything: defaults fail noisy.
+if (typeof live === 'function') live({judge: news => {
+  if (news.about) return 'none';
+  if (news.unknown || !news.changed) return 'loud';
+  return news.changed.some(id => id.startsWith('cycle-')) ? 'loud' : 'none';
+}});
+</script>
 {#- Only the create form has a date box, and it is inside the `{% if editable %}`
     above; the gate is at `calendar=`, where the reason is. -#}
 {{ calendar }}
@@ -2304,6 +2323,58 @@ addEventListener('openproj:filter', apply);
 const CLEAR = document.getElementById('clear-filters');
 if (CLEAR) CLEAR.onclick = clearFilters;
 apply();
+
+// Somebody changed their icon: the only news this page draws that is not a banner's worth, so
+// only the marks are replaced. The rows, the filter and the open picker are left alone, which
+// is why this is not the whole table swapped from a fetch of the page.
+function markOf(line) {
+  return [...line.children].find(
+    child => child.classList.contains('avatar') || child.classList.contains('pickwrap'));
+}
+async function peopleRefresh() {
+  try {
+    const answer = await fetch(location.pathname + location.search,
+                              {headers: {'accept': 'text/html'}});
+    if (!answer.ok) return false;
+    const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
+    // A 200 that is not this page — a sign-in page after the session ran out — has no
+    // roster, and swapping nothing in is not "up to date". A plan nobody is named in
+    // still has the table, so its emptiness is not mistaken for that.
+    if (!fresh.getElementById('roles')) return false;
+    for (const group of GROUPS) {
+      const there = [...fresh.querySelectorAll('tbody.person')]
+        .find(one => one.dataset.login === group.dataset.login);
+      if (!there) continue;
+      const line = group.querySelector('.groupline');
+      const was = markOf(line), now = markOf(there.querySelector('.groupline'));
+      if (was && was.classList.contains('pickwrap') && now && now.classList.contains('pickwrap')) {
+        // Your own mark is a button with a listbox beside it. It is repainted in place so a
+        // picker you have open stays open.
+        const button = was.querySelector('.avatar'), next = now.querySelector('.avatar');
+        button.replaceChildren(...next.children);
+        button.classList.toggle('unset', next.classList.contains('unset'));
+        for (const option of now.querySelectorAll('[role="option"]')) {
+          const mine = was.querySelector('#' + option.id);
+          if (mine) mine.setAttribute('aria-selected', option.getAttribute('aria-selected'));
+        }
+      } else if (was && now) {
+        was.replaceWith(now);
+      } else if (now) {
+        line.prepend(now);
+      } else if (was) {
+        was.remove();
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+// Nothing but an icon is news here: a person's rows are drawn from records, and the shell's
+// banner is for a page that is wrong, which an old icon is not.
+if (typeof live === 'function') {
+  live({judge: news => news.about === 'icon' ? 'quiet' : 'none', refresh: peopleRefresh});
+}
 </script>
 {#- Only where there is a server to write to. A static export carries no picker,
     so shipping the script that drives one would put a `fetch` for a route that

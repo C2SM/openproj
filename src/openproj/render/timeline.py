@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from ..index import Index
-from ..model import RUNG, cycle_name, days_after, size_weeks
+from ..model import KINDS, RUNG, cycle_name, days_after, size_weeks
 from .calendar import _CALENDAR_STYLE, _calendar_js
 from .controls import _FILTER_JS, _facets_html, _summary_html
 from .env import _compiled, _fragment
@@ -875,6 +875,36 @@ function applyFilter() {
 addEventListener('openproj:filter', applyFilter);
 document.getElementById('clear-filters').onclick = clearFilters;
 applyFilter();
+
+// The bars are placed from dates and efforts the server computed, and a record that moves one
+// moves every bar after it, so there is no redrawing a single row here: what the chart draws
+// changing is the banner, and so is a frame nobody could read. Which keys those are is said by
+// what the chart does NOT draw — a body, a comment, a slide, and what a tick or a thread moves
+// (`progress`, `progress_text`, `has`), which only the hover card shows — so a field the
+// scheduler learns to read tomorrow is loud without a list here learning it too. A tick is news
+// on its record's own page and nowhere else (design/plan-news.md).
+//
+// It was `loud: '*'` over the drawn ids, which was both. Too loud: the commonest save there is,
+// a body edited on a scheduled record, put the banner on every open timeline, and so did any
+// issue or note created anywhere. Too quiet: a record that GAINS a bar (sized, given a start)
+// moves `start` on an id that is not drawn yet, and that was nothing.
+const UNPLANNED = {{ unplanned|tojson }};
+const NOT_DRAWN_HERE = new Set(['body', 'comments', 'slide', 'progress', 'progress_text', 'has']);
+function timelineNews(news) {
+  if (news.about) return 'none';
+  if (news.unknown || !news.moved) return 'loud';
+  // An id of a kind that is never planned is the one that cannot be a bar; anything else,
+  // a hand-written id included, may be.
+  const planned = id => !UNPLANNED.some(prefix => String(id).startsWith(prefix));
+  if ([...(news.came || []), ...(news.went || [])].some(planned)) return 'loud';
+  const drawn = new Set(RECTS.map(rect => rect.dataset.id));
+  const loud = Object.entries(news.moved).some(([id, keys]) =>
+    keys.includes('start') || keys.includes('end')
+    || (drawn.has(id) && keys.some(key => !NOT_DRAWN_HERE.has(key))));
+  return loud ? 'loud' : 'none';
+}
+if (typeof live === 'function') live({ids: () => RECTS.map(rect => rect.dataset.id),
+                                      judge: timelineNews});
 </script>
 """
 
@@ -1217,6 +1247,7 @@ def render_timeline(
         bar_top=_BAR_TOP,
         foot_px=_PLOT_FOOT_PX,
         glyph_dy=_GLYPH_DY,
+        unplanned=[f"{rung.prefix}-" for rung in KINDS if not rung.planned],
         facets=_facets_html(
             index.facets,
             aside=_fragment(_TIMELINE_HINT, t=timeline, windowed=bool(window[0] or window[1])),

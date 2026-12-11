@@ -88,7 +88,7 @@ _ARTICLE = """
     them on whatever is now third rather than on what they were talking about.
     `data-at` distinguishes a record's continuations from each other. -#}
 <article class="slide{{ ' skipped' if s.skip }}" data-id="{{ s.id }}" data-at="{{ s.at }}"
-  data-key="{{ s.id }}:{{ s.at }}"
+  data-key="{{ s.id }}:{{ s.at }}"{% if s.under_id %} data-under="{{ s.under_id }}"{% endif %}
   {% if s.skip %}data-skip="1"{% endif %}>
   {#- The bracket first and smaller, exactly as `[Griddle] Features` reads: what
       this belongs to, then what it is. Omitted where the work IS the bet, since
@@ -1191,15 +1191,17 @@ addEventListener('fullscreenchange', () => {
 // now fourth rather than on what they were talking about.
 let refreshing = false;
 
+// True when the sheets were swapped, false when they could not be: the shell takes anything
+// else as a failed redraw and puts up its banner.
 async function refresh() {
-  if (refreshing) return;
+  if (refreshing) return false;
   refreshing = true;
   try {
     const answer = await fetch(location.pathname, {headers: {'accept': 'text/html'}});
-    if (!answer.ok) return;
+    if (!answer.ok) return false;
     const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
     const box = fresh.getElementById('sheets');
-    if (!box) return;
+    if (!box) return false;
     const key = shown()[at]?.dataset.key;
     SHEETS.replaceChildren(...box.children);
     railed();
@@ -1212,35 +1214,40 @@ async function refresh() {
       const found = on.findIndex(slide => slide.dataset.key === key);
       show(found >= 0 ? found : at);
     }
+    return true;
   } finally {
     refreshing = false;
   }
 }
 
-// Two signals, and the poll is the backbone rather than the comfort. Cloud Run
-// recycles the event stream every 300s with no replay, so an event proves a
-// change and its absence proves nothing; `/api/health` reports the plan's head
-// and is what notices a stream that has quietly gone away. Same argument, and
-// the same numbers, as the pile banner in the shell.
-let head = null;
-const POLL_MS = 60000;
-
-async function asked() {
-  try {
-    const health = await (await fetch('/api/health')).json();
-    if (head !== null && health.head !== head) await refresh();
-    head = health.head;
-  } catch { /* offline for a moment is not news on this page */ }
+// The shell hears every change — its stream, and a poll that catches what a recycled stream
+// dropped — and asks this page to swap. It was a private health poll here until the shell's
+// own learned to say what moved: a timer that knows nothing has changed would re-fetch the
+// heaviest page in the app, megabytes of data-URI screenshots, for nothing, which is why the
+// question is asked of `/api/news` first. Never the banner, since a swap redraws every slide
+// whatever moved.
+//
+// A judge and not `quiet: '*'` over the slides' ids, which heard none of what a deck exists
+// to show: a slide edited (`slide` is no row key, and the record was not the only thing in
+// `changed`), the cycle's own goal and order (`cycle-N` is no slide), and work newly bet
+// into the cycle (its id is not a slide yet). Before the shell judged, this page re-fetched
+// on any new head, so each of those was a deck that had gone quietly stale.
+const deckShows = () => new Set([...document.querySelectorAll('#sheets [data-id]')]
+  .flatMap(slide => [slide.dataset.id, slide.dataset.under].filter(Boolean)));
+function deckNews(news) {
+  if (news.about === 'drawing') return showsDrawing(news.drawing) ? 'quiet' : 'none';
+  if (news.about) return 'none';
+  if (news.unknown || !news.moved) return 'quiet';
+  const shown = deckShows();
+  if ((news.came || []).length || (news.went || []).length) return 'quiet';
+  if ((news.changed || []).some(id => shown.has(id) || id === 'cycle-' + NUMBER)) return 'quiet';
+  // `cycle` and `parent` on any record: work bet into this cycle, or filed under a bet
+  // that is in it, has no slide yet to be named by.
+  const named = Object.entries(news.moved).some(([id, keys]) =>
+    shown.has(id) || keys.includes('cycle') || keys.includes('parent'));
+  return named ? 'quiet' : 'none';
 }
-
-addEventListener('openproj:landed', () => { asked(); });
-// The shell's EventSource dispatches nothing for an ordinary plan change, so
-// this page listens for the change the shell's own banner reacts to by watching
-// the head instead. Cheap: one small JSON body a minute, and the deck is the
-// heaviest page here — re-fetching it on a timer that knows nothing has changed
-// would be megabytes of data-URI screenshots for nothing.
-setInterval(asked, POLL_MS);
-asked();
+if (typeof live === 'function') live({ids: () => [...deckShows()], judge: deckNews, refresh});
 
 // --- Zooming the sheets ---------------------------------------------------
 //
@@ -1648,6 +1655,9 @@ def slides_of(index: Index, record: Record, links: Links, assets: dict[str, str]
         # an orphan chore, or a pitch nobody has broken into tasks — because a
         # bracket repeating the heading under it is furniture.
         "under": bet.title if bet is not None and bet.id != record.id else "",
+        # And whose title that is, so the live refresh counts the bet among what
+        # the deck shows: a bet renamed while the room is looking at it is news.
+        "under_id": bet.id if bet is not None and bet.id != record.id else "",
         "status": record.status,
         "status_class": _status_class(record.status),
         # The two channels that are not colour, which is what a slide has to

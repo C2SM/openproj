@@ -122,6 +122,12 @@ class Links(BaseModel):
     # it from whether `table` or `cycle` began with a slash, so blanking a view's link would
     # have switched live updates and diagrams off on every page, and nothing would have said so.
     served: bool = False
+    # The commit the page was drawn from, where the shell's plan news starts. Its
+    # first health read was the start before, and a commit landing between the
+    # render and that read was taken as already heard: its frame, arriving later,
+    # was dropped, and the page went on drawing the plan from before it. Set per
+    # request by the server; empty in the static export, which hears no news.
+    drawn_from: str = ""
     # The nav's items, in order, by the field each one points at: Records, then every view
     # this plan has that has a slot. `links_for` writes it beside the fields it blanks, so
     # what the nav draws and where the pages link cannot disagree about which views exist —
@@ -2895,6 +2901,69 @@ const ANNOUNCE = document.getElementById('announce');
 const esc = value => String(value ?? '').replace(/[&<>"]/g,
   c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 
+// Every picture on this page of the drawing `id`, and the one question of it the
+// pages ask: the record page and the slide view to judge a saved drawing,
+// `refreshDrawing` to re-stamp it, the deck to know whether to swap. Three copies
+// of it disagreed: one looked only inside a record's article, one matched the
+// directory and one only the file name.
+//
+// By the resolved path and not the attribute: `_image` writes `links.repo + path`,
+// so the page says `/drawings/…` where the news says the id, and a `?v=` from an
+// earlier save hangs off the end. An inlined picture (the deck, the slide
+// preview) has a `data:` address that names nothing, so its path is read off the
+// `data-src` `_image` leaves beside it.
+function drawingImages(id) {
+  const tail = '/drawings/' + id + '.png';
+  return [...document.querySelectorAll('img')].filter(img => {
+    const named = img.getAttribute('data-src') || img.getAttribute('src') || '';
+    try {
+      return new URL(named, location.href).pathname.endsWith(tail);
+    } catch {
+      return false;
+    }
+  });
+}
+const showsDrawing = id => drawingImages(id).length > 0;
+
+// Every picture on the page of the drawing `id`, asked for again.
+//
+// A re-save writes the same file and deliberately does not touch the body —
+// the path is stable, which is the whole point of it (`design/drawings.md`,
+// "Where the bytes live"). So nothing on the page has any reason to re-render:
+// the preview beside the writing re-renders when the TEXT changes, the text did
+// not change, and the `<img>` it drew earlier is still the same element holding
+// the bitmap it decoded the first time. `/drawings/` answers `cache-control:
+// no-cache` with an ETag and would serve the new bytes to anybody who asked.
+// The bug was never the bytes or the headers. Nobody asked.
+//
+// **The `?v=` is what makes this an ask rather than a hope.** Assigning an
+// identical `src` is a no-op, and even a freshly built element with the same
+// URL may be answered from the memory cache without a revalidation — which is
+// a thing browsers are allowed to differ on, and this had to work rather than
+// work here (`design/probes/` has the house rule; a measured zero beats a
+// reasoned one). A query string the server never reads cannot be answered from
+// anywhere but the network. It lives only until the pane next re-renders and
+// builds a clean `<img>`, by which time the fetch has already happened.
+//
+// Here and not beside the drawing editor, which it was: every page that can
+// show a drawing can be told one was saved, and a page without this was a page
+// that could only put the banner up for it. An inlined picture has no address to
+// ask again and is left to the page that inlined it, which draws it again.
+function refreshDrawing(id) {
+  const stamp = Date.now();
+  for (const img of drawingImages(id)) {
+    let at;
+    try {
+      at = new URL(img.getAttribute('src') || '', location.href);
+    } catch {
+      continue;
+    }
+    if (at.protocol === 'data:') continue;
+    at.search = 'v=' + stamp;
+    img.src = at.href;
+  }
+}
+
 // Every shortcut this page can have, from `render/keys.py`, which is the only
 // place a key or its words are written. See `design/keyboard-shortcuts.md`.
 const KEYS = {{ keys|tojson }};
@@ -5163,6 +5232,21 @@ function fitRoom() { roomSlack = 0; settleRoom(4, ++roomTurn); }
     file has no server whose pile this could be. Filled by `showPile` below,
     numbers only, through textContent. -#}
 {% if live %}<div id="pile" role="status" aria-live="polite" hidden></div>
+<script>
+// What this page can redraw of the plan's news by itself, and what it cannot
+// (design/plan-news.md, "The browser half"): `{ids, quiet, loud, refresh,
+// judge, pollMs}`, read by `planNews` and `hear` further down. Declared here,
+// ahead of the page's own scripts, because a page registers at its top level and
+// a function declared in a later `<script>` does not exist yet when an earlier
+// one runs. The last call wins: a page that registers again replaces its spec.
+let LIVE = null;
+function live(spec) {
+  LIVE = spec || null;
+  // The poll is armed further down; a page registering before it exists is
+  // read when it is.
+  if (typeof pollEvery === 'function') pollEvery();
+}
+</script>
 {% endif -%}
 {#- `fills`: this page has no one box of its own to give the window's remaining
     height to, so the whole of its content becomes that box and scrolls inside
@@ -5878,11 +5962,14 @@ function askNoPr(near) {
     under you is the one thing on screen that must reach a reader who is not
     looking at that corner. Polite, because it is not an emergency — the banner
     deliberately does nothing until you press reload. -#}
-<div id="moved" role="status" aria-live="polite" hidden></div>
+<div id="moved" role="status" aria-live="polite" hidden
+     {%- if links.drawn_from %} data-drawn="{{ links.drawn_from }}"{% endif %}></div>
 <script>
-// Somebody else committed. Say so and get out of the way: reloading over an open
-// editor would throw away work that is not in git yet, and the whole point of one
-// Save being one commit is that nothing moves under you until you ask.
+// Somebody else committed. A page that can redraw what moved does so quietly,
+// through the `refresh` it registered with `live`; otherwise say so and get out
+// of the way: reloading over an open editor would throw away work that is not in
+// git yet, and the whole point of one Save being one commit is that nothing
+// moves under you until you ask. design/plan-news.md, "The rule".
 const moved = document.getElementById('moved');
 // Commits this tab produced. Every commit comes back down this stream including
 // your own, and being told "the plan changed" one keystroke after changing it is
@@ -5897,7 +5984,7 @@ addEventListener('openproj:writing', () => { movedWriting++; });
 addEventListener('openproj:wrote', event => {
   movedWriting = Math.max(0, movedWriting - 1);
   if (event.detail) movedOurs.add(event.detail);
-  if (!movedWriting) while (movedHeld.length) showMoved(movedHeld.shift());
+  if (!movedWriting) while (movedHeld.length) hear(...movedHeld.shift());
 });
 
 // A commit somebody else in your co-editing room made is not somebody changing
@@ -5925,22 +6012,151 @@ addEventListener('openproj:ours', event => {
 // take it down again.
 let movedShowing = null;
 
-function showMoved(message) {
-  // Only the stream's bare {commit, changed} frame is a plan change; a typed
-  // frame (`t` present, see web.py's `broadcast`) is other news riding the
-  // same stream. Assuming every frame was a change would pop "The plan
-  // changed." over pages the pusher had just confirmed, not moved.
-  if (message.t !== undefined) return;
-  const {commit, changed} = message;
-  if (movedOurs.has(commit)) return;
-  movedShowing = commit;
-  // What this page is looking at. A page showing one record has it in its URL;
-  // the table shows all of them and has nothing in its URL, so it says so — and
-  // said nothing, every write anywhere read as unrelated to what was on screen.
+// The records this page shows: what it registered, and on a page that registered
+// none, the id in its URL. Every page that shows records says which in `ids`:
+// the table has nothing in its URL, and `/detail` and the static export say
+// "detail" there, so a write to any record on them read as a write to nothing.
+function liveIds(spec) {
+  if (spec && spec.ids) return spec.ids() || [];
   const here = location.pathname.split('/').pop();
-  const showing = window.SHOWING || (here ? [here] : []);
-  const seen = changed.some(id => showing.includes(id));
+  return here ? [here] : [];
+}
+
+// What one piece of news is to a page: 'loud', 'quiet' or 'none'. Pure, so a
+// page's rule can be asked about without a stream.
+//
+// Every default fails noisy. A page that registered nothing hears everything as
+// loud, which is the banner every page had before this; news without `moved` —
+// the server could not diff, or could not resolve the commit a tab last heard —
+// is every key on every record. A page left silently showing yesterday's plan is
+// worse than the noise this removes.
+function planNews(news, spec) {
+  // An image stored for a body that has not been saved yet; nothing on any page
+  // draws it until that save, which is news of its own.
+  if (news.about === 'asset') return 'none';
+  // A person's icon (`PUT /api/icon`), drawn on the People page and nowhere else,
+  // and a drawing, drawn only where a body embeds it: neither touches a record,
+  // so only a page that judges them can be asked to redraw, and no page is ever
+  // stale for the want of one.
+  if (news.about === 'icon' || news.about === 'drawing') {
+    return spec && spec.judge ? spec.judge(news) : 'none';
+  }
+  if (!spec) return 'loud';
+  if (spec.judge) return spec.judge(news);
+  const every = Boolean(news.unknown) || !news.moved;
+  const shown = liveIds(spec);
+  const keys = new Set();
+  if (every) {
+    keys.add('came');
+    keys.add('went');
+  } else {
+    for (const id of shown) for (const key of news.moved[id] || []) keys.add(key);
+    if ((news.came || []).length) keys.add('came');
+    if ((news.went || []).length) keys.add('went');
+  }
+  // "Every key" is every key of a record the page shows, so a page showing none
+  // is asked only about `came` and `went`.
+  const allKeys = every && shown.length > 0;
+  const hits = list => list === '*'
+    ? allKeys || keys.size > 0
+    : Array.isArray(list)
+      && list.some(key => keys.has(key) || (allKeys && key !== 'came' && key !== 'went'));
+  if (hits(spec.loud)) return 'loud';
+  if (hits(spec.quiet)) return 'quiet';
+  return 'none';
+}
+
+// Every piece of plan news reaches the page through here: a frame off the
+// stream, a comment, what the health poll or a gap found missed. `missed` is
+// news the server worked out for a span of commits, which this tab's own save
+// may be at the top of; it is not dropped as ours, because the span holds
+// somebody else's commits too — that is why it was asked for. That errs noisy in
+// two cases, and both are the banner over a page that was only stale by its own
+// save: the poll moved the head past an own frame still in flight, and an own
+// frame lost while the stream reconnected left the next one looking like a gap.
+function hear(news, missed = false) {
+  if (movedWriting) { movedHeld.push([news, missed]); return; }
+  if (!missed && movedOurs.has(news.commit)) return;
+  // `ids` and `judge` are the page's, and a throw out of either would escape
+  // into the stream's handler and take this news with it, in silence. A page
+  // that cannot say what it shows is a page that shows the banner.
+  let said = 'loud';
+  try { said = planNews(news, LIVE); } catch {}
+  // Two answers are named and everything else is the banner: a judge that fell off
+  // its end (`undefined`) or answered 'Quiet' is a page that has not said it can
+  // take this, and silence there is a page gone stale without a word.
+  if (said === 'quiet') quietly(news);
+  else if (said !== 'none') showMoved(news);
+}
+
+// One refresh at a time. A page's refresh fetches and swaps, and three frames in
+// a second would otherwise be three overlapping swaps finishing in whatever order
+// the network does — so what arrives meanwhile is folded into one more call.
+// Except news `about` something that is not a record: a drawing's id is what its
+// page redraws by, and a fold has no record to keep it on, so each waits as
+// itself.
+let liveRefreshing = false;
+const liveWaiting = [];
+async function quietly(news) {
+  if (liveRefreshing) {
+    const plan = liveWaiting.findIndex(waiting => !waiting.about);
+    if (news.about || plan < 0) liveWaiting.push(news);
+    else liveWaiting[plan] = newsTogether(liveWaiting[plan], news);
+    return;
+  }
+  liveRefreshing = true;
+  let redrawn = false;
+  try {
+    // Anything but `true` is a page that could not redraw, and the banner says
+    // what it did not: a refresh that forgot to answer is a page gone stale in
+    // silence, which is the one outcome worse than the banner.
+    redrawn = Boolean(LIVE && LIVE.refresh) && (await LIVE.refresh(news)) === true;
+  } catch {}
+  liveRefreshing = false;
+  if (!redrawn) showMoved(news);
+  if (liveWaiting.length) quietly(liveWaiting.shift());
+}
+
+// A page's own refresh, run again now that whatever held it has let go: the cell
+// closed, the Save landed, the pointer left. The page answered `true` when it kept
+// that news, so it has nobody left to ask, and a failure here is the banner the
+// shell would have put up. Through `quietly`, so it waits behind a refresh already
+// running instead of overlapping it; the three pages that hold news each wrote
+// this step out for themselves, outside that one-at-a-time lock.
+function liveAgain() {
+  quietly({commit: heardHead || '', changed: [], moved: {}, came: [], went: []});
+}
+
+// Two pieces of plan news as one: the union of what each moved, the later
+// commit. Either one without `moved` makes the whole of it "everything". Never
+// given news `about` something else (see `quietly`), whose keys it would drop.
+function newsTogether(one, two) {
+  const union = key => [...new Set([...(one[key] || []), ...(two[key] || [])])].sort();
+  const together = {commit: two.commit, changed: union('changed'), came: union('came'),
+                    went: union('went')};
+  if (one.unknown || two.unknown || !one.moved || !two.moved) {
+    together.unknown = true;
+    return together;
+  }
+  const keys = {};
+  for (const news of [one, two]) {
+    for (const [id, named] of Object.entries(news.moved)) {
+      keys[id] = [...new Set([...(keys[id] || []), ...named])].sort();
+    }
+  }
+  together.moved = keys;
+  return together;
+}
+
+function showMoved(news) {
+  const {commit} = news;
+  movedShowing = commit;
+  // Shown before anything the page supplies is asked: this is also where a
+  // refresh that failed, or a page whose `ids` threw, ends up, and a banner that
+  // threw on the way up is the silence it exists to prevent.
   moved.hidden = false;
+  let seen = false;
+  try { seen = (news.changed || []).some(id => liveIds(LIVE).includes(id)); } catch {}
   // The sha comes off a stream, so it is escaped like anything else that
   // arrives from outside this script — a value nothing on this page validates.
   moved.innerHTML = (seen ? 'This was just changed by somebody else. ' : 'The plan changed. ')
@@ -5975,9 +6191,8 @@ function showMoved(message) {
 // deployed service never showed it.
 //
 // What a stream misses while closed is not replayed — no stream here ever is,
-// see `PILE_POLL_MS` — so a page brought back by Back is the plan as it was when
-// you left it, which is what Back has always meant. A save from it is checked
-// against the commit it was drawn from, like any other.
+// see `PILE_POLL_MS` — so the health read on the way back (`readPile`, on
+// `pageshow`) asks the server what moved since the last head this page heard.
 let source = null;
 function listen() {
   source = new EventSource('/api/events');
@@ -5992,28 +6207,134 @@ addEventListener('pageshow', event => { if (event.persisted && !source) listen()
 // (936k vCPU-seconds in October 2026, against 180k free). A hidden tab does not
 // reconnect when Cloud Run closes the stream at five minutes, and listens again
 // once it is looked at.
-//
-// Nothing missed is replayed, so the first health read after that compares the
-// plan's head with the last one this page heard of.
-let deaf = false;
-let heardHead = null;
 function unlisten() {
   source.close();
   source = null;
-  deaf = true;
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && !source) listen();
 });
-function heardOf(commit) {
-  if (deaf && heardHead && commit !== heardHead) showMoved({commit, changed: []});
-  deaf = false;
-  heardHead = commit;
+
+// The last commit this page has heard the news of: the one it was drawn from,
+// then each frame (its own too) and each catch-up. A frame on top of it is the
+// next commit; one that is not follows commits nobody announced.
+//
+// Never a comment's commit. A comments frame is sent the moment the comment is
+// written, and the untyped frame for that commit (an accepted suggestion, a room
+// commit carrying threads) or for an earlier one comes after it, once the
+// server's diff is done. A comment's head would have made the first look already
+// heard and the second look like a gap, and both lost a change to a record.
+const drawnFrom = moved.dataset.drawn || null;
+let heardHead = drawnFrom;
+// A page that does not know what it was drawn from starts from its first health
+// read. That head is a guess: a commit that landed after the render is already
+// in it, and its frame is still to come, so no frame is dropped or judged a gap
+// against a guessed head.
+let headGuessed = false;
+// The commits whose news this page has heard whole: the one it was drawn from,
+// and each a catch-up reached. A frame is dropped as already heard for one of
+// these and for nothing else. Only the latest few are kept: a frame arrives a
+// second or so after its commit, so an older entry is one nothing will ask about.
+const heardWhole = new Set(drawnFrom ? [drawnFrom] : []);
+function heardAll(commit) {
+  heardWhole.add(commit);
+  for (const old of heardWhole) {
+    if (heardWhole.size <= 50) break;
+    heardWhole.delete(old);
+  }
+}
+// Each comment commit heard, by its parent. A comment-only commit has no untyped
+// frame, so the next frame is made on top of a commit the head never moved to;
+// it is not a gap if its parent leads back to the head through comments alone.
+// Only a comment-only commit's frame carries a parent (`broadcast_comments`): a
+// commit that also changed a record has its own untyped frame, and if that frame
+// is lost the next one must still be a gap.
+// Without this, commenting and then saving put the banner up over your own
+// save: the save's frame looked like a gap, and the catch-up it asked for, which
+// is never dropped as ours, held your own change. Comments still stay out of
+// `heardWhole`, so the untyped frame for a comment's own commit is still heard.
+const commentParents = new Map();
+function onTopOf(parent, last) {
+  let at = parent;
+  for (let steps = 0; at !== last && commentParents.has(at) && steps < 50; steps++) {
+    at = commentParents.get(at);
+  }
+  return at === last;
+}
+
+// What the server says moved since `since`, heard in place of whatever noticed
+// the gap. `head` names the news if the server could not.
+async function catchUp(since, head) {
+  heardAll(head);
+  let news = {unknown: true};
+  try {
+    const response = await fetch('/api/news?since=' + encodeURIComponent(since));
+    if (response.ok) news = await response.json();
+  } catch {}
+  if (!news || typeof news !== 'object') news = {unknown: true};
+  if (!news.commit) news = {...news, commit: head};
+  heardAll(news.commit);
+  // The answer can reach past the head that asked, and is heard up to where it
+  // reaches — unless a frame has moved the head on meanwhile.
+  if (heardHead === head) heardHead = news.commit;
+  hear(news, true);
+  // What the span did that is not a record, as the frames it stands in for would
+  // have said it: one drawing at a time, since a page redraws a drawing by its id,
+  // and the icons once, since only the People page draws them and it redraws all.
+  // Without these a drawing saved while the tab was away was heard as part of the
+  // span and then never re-stamped, and nothing said so.
+  const about = {commit: news.commit, changed: [], came: [], went: []};
+  for (const drawing of Array.isArray(news.drawings) ? news.drawings : []) {
+    hear({...about, about: 'drawing', drawing: String(drawing)}, true);
+  }
+  if (Array.isArray(news.icons) && news.icons.length) hear({...about, about: 'icon'}, true);
+}
+
+// The health poll's head. Different from the last one heard means news this page
+// never had: the stream was closed while the tab was hidden, Cloud Run recycled
+// it, or the pusher absorbed the remote's commits without a frame. Not while a
+// write is in flight, nor about a head this tab made: that frame is on its way,
+// and it carries its parent, so if anything came before it the gap is noticed
+// there.
+function heardOf(head) {
+  if (!heardHead) {
+    heardHead = head;
+    headGuessed = true;
+    return;
+  }
+  if (head === heardHead || movedWriting || movedOurs.has(head)) return;
+  // A head that only comments lead to from the last one heard: nothing in the plan
+  // moved, and the comments were heard as they landed. Adopted rather than asked
+  // about, because a comment-only commit has no untyped frame to move the head, so
+  // every poll after a comment, in every open tab, asked `/api/news` — and the
+  // server builds a whole index at `since` to answer it, about half a second each.
+  if (!headGuessed && onTopOf(head, heardHead)) {
+    heardHead = head;
+    return;
+  }
+  const since = heardHead;
+  heardHead = head;
+  headGuessed = false;
+  catchUp(since, head);
+}
+
+function heardFrame(frame) {
+  if (heardWhole.has(frame.commit)) return;
+  const last = headGuessed ? null : heardHead;
+  // Moved before it is judged, and for this tab's own commits too: the next
+  // frame's parent is this one, and a head left behind on an own save would make
+  // every later frame look like a gap.
+  heardHead = frame.commit;
+  headGuessed = false;
+  if (last && typeof frame.parent === 'string' && !onTopOf(frame.parent, last)) {
+    catchUp(last, frame.commit);
+    return;
+  }
+  hear(frame);
 }
 
 function onPlanNews(event) {
   const message = JSON.parse(event.data);
-  if (message.t === undefined) heardHead = message.commit;
   // The pusher's landed frame — {t: 'landed', landed, remapped, parked},
   // defined at web.py's `broadcast` — re-broadcast as a DOM event because its
   // consumers (the table's row marks, the editor's save state) live in other
@@ -6024,12 +6345,25 @@ function onPlanNews(event) {
     dispatchEvent(new CustomEvent('openproj:landed', {detail: message}));
   }
   // A review comment landed — {t: 'comments', record, commit}. The record page's
-  // panel refreshes itself; nothing about the record changed, so it is not a
-  // "changed by somebody else" banner.
+  // panel refreshes itself through the event. It is also news about that record,
+  // for a page that draws review counts. Its commit is not heard as a head (see
+  // `heardHead`); it is remembered by its parent, so the next frame, made on top
+  // of it, is not a gap (see `commentParents`). A comments frame that never
+  // arrives leaves that frame a gap, which asks the server and errs noisy.
   if (message.t === 'comments') {
     dispatchEvent(new CustomEvent('openproj:comments', {detail: message}));
+    if (typeof message.parent === 'string') {
+      commentParents.set(message.commit, message.parent);
+      if (commentParents.size > 50) commentParents.delete(commentParents.keys().next().value);
+    }
+    hear({commit: message.commit, changed: [], moved: {[message.record]: ['comments']},
+          came: [], went: []});
   }
-  if (movedWriting) movedHeld.push(message); else showMoved(message);
+  // Only the stream's untyped frame is a plan change; a typed frame (`t`
+  // present, see web.py's `broadcast`) is other news riding the same stream.
+  // Assuming every frame was a change would pop "The plan changed." over pages
+  // the pusher had just confirmed, not moved.
+  if (message.t === undefined) heardFrame(message);
 }
 listen();
 </script>
@@ -6142,9 +6476,21 @@ async function readPile() {
 }
 
 readPile();
-// Not while hidden: a poll can be the request that cold-starts the instance,
-// and a cold start clones the plan
-setInterval(() => { if (!document.hidden) readPile(); }, PILE_POLL_MS);
+// The same poll is how a page learns of commits no frame announced (`heardOf`),
+// so a page that shows something it can redraw quietly may ask for it sooner
+// (`pollMs`, through `live`). Never slower than the pile needs.
+function livePollMs() {
+  const asked = LIVE && Number(LIVE.pollMs) > 0 ? Number(LIVE.pollMs) : PILE_POLL_MS;
+  return Math.min(PILE_POLL_MS, asked);
+}
+let pilePoll = null;
+function pollEvery() {
+  if (pilePoll !== null) clearInterval(pilePoll);
+  // Not while hidden: a poll can be the request that cold-starts the instance,
+  // and a cold start clones the plan
+  pilePoll = setInterval(() => { if (!document.hidden) readPile(); }, livePollMs());
+}
+pollEvery();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) readPile(); });
 // A landing is the moment the news changes, so re-ask at once rather than in
 // up to a minute — but only while the banner is up: on the quiet day this

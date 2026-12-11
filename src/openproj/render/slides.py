@@ -545,6 +545,34 @@ bindSaveKey(SAVE);
 window.unsaved = () => dirty() > 0;
 const RESET = document.getElementById('reset');
 const BASE = document.getElementById('base');
+// Plan news (design/plan-news.md): this page draws one record, the facts and the
+// document on the left once at load and the slide from what is being chosen, and
+// it has no redraw of its own. So news about this record is the banner, whether
+// its file moved or only what is derived from it, and nothing else in the plan
+// is news here. A comment alone is not: `openproj:comments` is the panel's.
+//
+// A drawing is news where either pane draws it, and the two draw it differently.
+// The document on the left links `/drawings/<id>.png`, which `refreshDrawing`
+// asks for again. The slide on the right is drawn by the server with every
+// picture inlined as `data:` (`_inlined_assets`) and redrawn by `draw`; it is
+// also found in the text being written, which names a drawing before the preview
+// has been drawn with it.
+if (typeof live === 'function') live({ids: () => [ID], judge: news => {
+  if (news.about === 'drawing') {
+    return showsDrawing(news.drawing) || text().includes('drawings/' + news.drawing + '.png')
+      ? 'quiet' : 'none';
+  }
+  if (news.about) return 'none';
+  if (news.unknown || !news.moved) return 'loud';
+  const keys = news.moved[ID] || [];
+  return (news.changed || []).includes(ID) || keys.some(key => key !== 'comments')
+    ? 'loud' : 'none';
+}, refresh: async news => {
+  if (news.about !== 'drawing') return false;
+  await draw();
+  refreshDrawing(news.drawing);
+  return true;
+}});
 // The document as it was when this page was rendered, and the ONE thing Reset
 // restores from. Never `defaultValue`: a browser restoring a form on a back
 // navigation writes the box and leaves `defaultValue` alone, so Reset would

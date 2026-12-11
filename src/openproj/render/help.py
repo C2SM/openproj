@@ -217,6 +217,10 @@ foldContents(STACKED.matches);
 // query that drew it, and the contents is unreachable on a page whose whole job
 // is to be navigated.
 STACKED.addEventListener('change', event => foldContents(event.matches));
+
+// Documentation, and nothing on it varies with the plan: every frame is 'none', so a stream
+// that is always talking never puts "the plan changed" over a page that has not.
+if (typeof live === 'function') live({judge: () => 'none'});
 </script>
 """
 

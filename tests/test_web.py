@@ -766,10 +766,11 @@ def test_the_detail_page_says_which_record_it_is_looking_at(client: TestClient):
     write to nothing and the banner said "The plan changed" about the very page
     in front of you."""
     one = client.get(f"/detail/{TASK}").text
-    assert f'window.SHOWING = ["{TASK}"];' in one
+    assert f'const RECORDS_HERE = ["{TASK}"];' in one
+    assert "live({ids: recordsShown, judge: recordNews, refresh: recordRefresh});" in one
 
     every = client.get("/detail").text
-    showing = json.loads(re.search(r"window\.SHOWING = (\[.*?\]);", every).group(1))
+    showing = json.loads(re.search(r"const RECORDS_HERE = (\[.*?\]);", every).group(1))
     assert set(showing) == {PROJECT, PITCH, TASK, OTHER, DONE}
 
 
@@ -2259,6 +2260,7 @@ def test_the_content_stays_public_when_nobody_is_signed_in(secure_client: TestCl
         "/timeline",
         "/api/index.json",
         "/api/table.json",
+        "/api/graph.json",
         "/healthz",
     ):
         assert secure_client.get(route).status_code == 200, route
@@ -3077,6 +3079,189 @@ def test_a_write_is_broadcast_to_everybody_watching(live_server: str):
     assert event["changed"] == [TASK]
 
 
+def _frames(base_url: str, cookies: dict, count: int, act) -> list[dict]:
+    """Open the stream, run `act` with a writer once it is open, and return the
+    first `count` plan-changed frames."""
+    seen: queue.Queue = queue.Queue()
+    with (
+        httpx.Client(base_url=base_url, cookies=cookies, timeout=15) as watcher,
+        httpx.Client(base_url=base_url, cookies=cookies, timeout=15) as writer,
+    ):
+
+        def listen() -> None:
+            with watcher.stream("GET", "/api/events") as response:
+                seen.put(response.headers["content-type"])
+                got = 0
+                for line in response.iter_lines():
+                    if line.startswith("data:"):
+                        seen.put(json.loads(line.partition(":")[2]))
+                        got += 1
+                        if got == count:
+                            return
+
+        thread = threading.Thread(target=listen, daemon=True)
+        thread.start()
+        assert seen.get(timeout=15).startswith("text/event-stream")
+        act(writer)
+        frames = [seen.get(timeout=15) for _ in range(count)]
+        thread.join(timeout=15)
+    return frames
+
+
+def test_a_frame_names_what_the_save_moved(live_server: str):
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    [frame] = _frames(
+        live_server, cookies, 1, lambda writer: save(writer, TASK, {"priority": "high"})
+    )
+    assert frame["changed"] == [TASK]
+    assert frame["moved"] == {TASK: ["priority"]}
+    assert frame["came"] == [] and frame["went"] == []
+
+
+def test_a_frame_names_the_commit_it_was_made_on(live_server: str):
+    """A tab compares `parent` with the last head it heard, and a mismatch is
+    commits it was never told about, which `moved` does not cover."""
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    with httpx.Client(base_url=live_server, cookies=cookies, timeout=15) as reader:
+        before = head(reader)
+    [frame] = _frames(
+        live_server, cookies, 1, lambda writer: save(writer, TASK, {"priority": "high"})
+    )
+    assert frame["parent"] == before
+
+
+def test_a_comments_frame_names_the_commit_it_was_made_on(live_server: str):
+    """A comment-only commit has no untyped frame, so the next save's frame is
+    made on a commit the tab heard only as a comment; its parent is how the tab
+    knows that is not a gap."""
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    with httpx.Client(base_url=live_server, cookies=cookies, timeout=15) as reader:
+        before = head(reader)
+    [frame] = _frames(
+        live_server,
+        cookies,
+        1,
+        lambda writer: writer.post(
+            f"/api/comments/{TASK}", json={"base_commit": before, "body": "Looks right."}
+        ),
+    )
+    assert frame["t"] == "comments"
+    assert frame["parent"] == before
+
+
+def test_an_accepted_suggestion_carries_its_parent_only_in_its_untyped_frame(
+    live_server: str, repo_path: Path
+):
+    """An accept writes a thread and a record in one commit. Its comments frame
+    goes out first; given a parent, a tab that then lost the untyped frame took
+    the commit as one that held nothing, and the record change was never heard."""
+    from test_comments import COMMENTS_OF_TASK, review_of_task
+
+    commit_directly(repo_path, {**SEED, COMMENTS_OF_TASK: review_of_task()}, "a review")
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    with httpx.Client(base_url=live_server, cookies=cookies, timeout=15) as reader:
+        before = head(reader)
+    frames = _frames(
+        live_server,
+        cookies,
+        2,
+        lambda writer: writer.post(
+            f"/api/comments/{TASK}/t0000003/accept", json={"base_commit": before}
+        ),
+    )
+    [comments] = [one for one in frames if one.get("t") == "comments"]
+    [untyped] = [one for one in frames if "t" not in one]
+    assert "parent" not in comments, comments
+    assert untyped["parent"] == before
+    assert untyped["commit"] == comments["commit"]
+
+
+def test_a_commit_the_news_cannot_read_is_still_announced_and_the_next_one_too(
+    live_server: str, monkeypatch: pytest.MonkeyPatch
+):
+    """One worker announces every commit, so an exception out of one turn of it was
+    every later save announced to a queue nobody read: `store.parent` sat outside the
+    guard. The first frame says the commit happened and nothing about what moved,
+    which a tab reads as everything; the second is whole."""
+    from openproj.store import Store
+
+    real, failed = Store.parent, []
+
+    def once(self, commit):
+        if not failed:
+            failed.append(commit)
+            raise RuntimeError("a commit this store cannot read")
+        return real(self, commit)
+
+    monkeypatch.setattr(Store, "parent", once)
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+
+    def act(writer: httpx.Client) -> None:
+        save(writer, TASK, {"priority": "high"})
+        save(writer, TASK, {"priority": "low"})
+
+    first, second = _frames(live_server, cookies, 2, act)
+    assert failed, "the store was never asked, so nothing failed"
+    assert "moved" not in first and "parent" not in first
+    assert second["moved"] == {TASK: ["priority"]}
+
+
+def test_two_quick_saves_are_announced_in_the_order_they_landed(live_server: str):
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    landed: list[str] = []
+
+    def act(writer: httpx.Client) -> None:
+        landed.append(save(writer, TASK, {"priority": "high"}).json()["commit"])
+        landed.append(save(writer, TASK, {"priority": "low"}).json()["commit"])
+
+    frames = _frames(live_server, cookies, 2, act)
+    assert [one["commit"] for one in frames] == landed
+    assert [one["moved"] for one in frames] == [{TASK: ["priority"]}] * 2
+
+
+def test_the_news_since_a_commit_is_what_moved_after_it(client: httpx.Client):
+    before = head(client)
+    commit = save(client, TASK, {"priority": "high"}).json()["commit"]
+    answer = client.get("/api/news", params={"since": before}).json()
+    assert answer["commit"] == commit
+    assert answer["moved"] == {TASK: ["priority"]}
+    assert answer["changed"] == [TASK]
+    assert client.get("/api/news", params={"since": commit}).json()["moved"] == {}
+
+
+def test_the_news_since_a_commit_names_the_drawings_and_icons_it_saved(client: TestClient):
+    """A drawing and an icon are news a frame says in `about`, and a tab that was away
+    heard no frame: the catch-up said nothing of either, so the drawing was never
+    re-stamped and the avatar never redrawn, with no banner either."""
+    before = head(client)
+    made = client.post("/api/drawing", content=PNG, headers={"content-type": "image/png"}).json()
+    assert client.put("/api/icon", json={"icon": "fox"}).status_code == 200
+    answer = client.get("/api/news", params={"since": before}).json()
+    assert answer["drawings"] == [made["id"]]
+    assert answer["icons"] == [ANN.login]
+    after = client.get("/api/news", params={"since": head(client)}).json()
+    assert after["drawings"] == after["icons"] == []
+
+
+def test_news_since_a_commit_nobody_has_is_unknown(client: httpx.Client):
+    for since in ("0" * 40, "x", ""):
+        assert client.get("/api/news", params={"since": since}).json() == {"unknown": True}
+
+
+def test_an_upload_says_what_it_was(live_server: str):
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+    [frame] = _frames(
+        live_server,
+        cookies,
+        1,
+        lambda writer: writer.post(
+            "/api/asset", content=PNG, headers={"content-type": "image/png"}
+        ),
+    )
+    assert frame["about"] == "asset"
+    assert frame["changed"] == []
+
+
 def test_a_quiet_days_landing_is_announced_in_its_own_kind_of_frame(tmp_path: Path):
     """The pusher's confirmation is a second KIND of frame, not a second plan
     change: it carries the discriminator the plan-changed frame deliberately
@@ -3138,9 +3323,14 @@ def test_a_quiet_days_landing_is_announced_in_its_own_kind_of_frame(tmp_path: Pa
         listener.join(timeout=15)
 
     by_kind = {("t" in frame): frame for frame in frames}
-    # The plan-changed frame is untouched — bare, no discriminator — so nothing
-    # already listening to it moves.
-    assert by_kind[False] == {"commit": commit, "changed": [TASK]}
+    # The plan-changed frame keeps `commit` and `changed` and has no
+    # discriminator, so nothing already listening to it moves; the news keys ride
+    # beside them.
+    assert {k: by_kind[False][k] for k in ("commit", "changed")} == {
+        "commit": commit,
+        "changed": [TASK],
+    }
+    assert "t" not in by_kind[False]
     # The landed frame, whole. The quiet day sends the empty map and list
     # rather than omitting them, because the shape is the protocol.
     assert by_kind[True] == {"t": "landed", "landed": commit, "remapped": {}, "parked": []}
@@ -3158,7 +3348,7 @@ def test_the_banner_ignores_the_landed_frame_and_hands_it_to_the_page(client: Te
 
     landed = {"t": "landed", "landed": "a" * 40, "remapped": {}, "parked": []}
     answer = run_js(
-        client.get("/table").text,
+        client.get("/timeline").text,
         "(() => {"
         "  let heard = null;"
         "  addEventListener('openproj:landed', event => { heard = event.detail; });"
@@ -3172,6 +3362,8 @@ def test_the_banner_ignores_the_landed_frame_and_hands_it_to_the_page(client: Te
 
     assert not [e for e in answer["errors"] if e.startswith("expression:")], answer["errors"]
     assert answer["value"]["quiet"] is True, "the landed frame popped the banner"
+    # The timeline, whose answer to any change is loud: the table redraws quietly now and
+    # would not show the banner, which is the table's test to make and not this one's.
     assert answer["value"]["afterAChange"] is False, "a real change must still pop it"
     assert answer["value"]["heard"] == landed
 
@@ -4188,6 +4380,40 @@ def test_a_drawing_save_lands_and_serves_the_new_bytes(client: TestClient, repo_
     served = client.get("/" + made["path"])
     assert served.content == edited
     assert served.headers["etag"] == f'"{saved.json()["etag"]}"'
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["drawn", "redrawn"])
+def test_a_drawing_names_the_commit_it_made_and_not_the_head_after_it(
+    client: TestClient, repo_path: Path, monkeypatch: pytest.MonkeyPatch, again: bool
+):
+    """The routes read `store.head()` after the write, so a save landing in between
+    gave the drawing's news the other save's sha: a tab read that frame as a gap,
+    and the catch-up it asked for carried no drawing to re-stamp."""
+    from openproj.store import Store
+
+    made = client.post("/api/drawing", content=PNG, headers={"content-type": "image/png"}).json()
+    real = Store.put_drawing
+
+    def raced(self, *args, **kwargs):
+        written = real(self, *args, **kwargs)
+        commit_directly(repo_path, SEED, "somebody else's save, a moment later")
+        return written
+
+    monkeypatch.setattr(Store, "put_drawing", raced)
+    if again:
+        answer = client.put(
+            f"/api/drawing/{made['id']}",
+            content=PNG + b"more strokes",
+            headers={"content-type": "image/png", "if-match": f'"{made["etag"]}"'},
+        ).json()
+    else:
+        answer = client.post(
+            "/api/drawing", content=PNG, headers={"content-type": "image/png"}
+        ).json()
+
+    assert answer["commit"] != git_head(repo_path), "the drawing was named by the head after it"
+    drawn = [one.name for one in commit_at(repo_path, answer["commit"]).tree["drawings"]]
+    assert f"{answer['id']}.png" in drawn, "the commit named is not the one holding the drawing"
 
 
 # A reference in prose, the same reference already inside a link, and one inside
@@ -6434,7 +6660,7 @@ def test_the_shells_banner_gets_loud_when_the_pile_stops_draining(client: TestCl
     from test_injection import run_js
 
     answer = run_js(
-        client.get("/table").text,
+        client.get("/timeline").text,
         "(() => {"
         "  const look = () => ({hidden: pile.hidden, said: pile.textContent});"
         "  const readings = {};"
@@ -6662,10 +6888,15 @@ def test_a_hidden_tab_lets_its_stream_go_and_catches_up_when_shown(client: TestC
     from test_injection import run_js
 
     quiet = {"ok": True, "unpushed": 0, "oldest_unpushed_age": None, "parked": 0, "detail": None}
+    page = client.get("/table").text
+    # The first read is the commit the page was drawn from, so it is not news.
+    drawn = re.search(r'data-drawn="([0-9a-f]{40})"', page).group(1)
     answer = run_js(
-        client.get("/table").text,
+        page,
         "(async () => {"
-        "  const settle = async () => { for (let i = 0; i < 10; i++) await null; };"
+        # Fifty turns and not ten: shown again, the page asks `/api/news` what it
+        # missed after the health read, which is a second fetch to settle.
+        "  const settle = async () => { for (let i = 0; i < 50; i++) await null; };"
         "  const look = () => ({streams: __streams(), moved: !moved.hidden,"
         "                       said: moved.innerHTML});"
         "  await settle();"
@@ -6681,7 +6912,7 @@ def test_a_hidden_tab_lets_its_stream_go_and_catches_up_when_shown(client: TestC
         "  return {visible, hidden, shown: look()};"
         "})()",
         page=True,
-        health=[{**quiet, "head": "a" * 40}, {**quiet, "head": "b" * 40}],
+        health=[{**quiet, "head": drawn}, {**quiet, "head": "b" * 40}],
     )
 
     assert not answer["errors"], answer["errors"]
@@ -7989,6 +8220,28 @@ def test_a_record_created_done_needs_the_date_it_ended(client: TestClient, repo_
 
     made = create(client, {**finished, "end_date": "2026-08-20"})
     assert made.status_code == 201, made.text
+
+
+def test_the_graph_json_is_the_elements_the_graph_page_embeds(client: TestClient):
+    """What the graph re-reads after somebody else's save, so it must be what a
+    reload would draw, by the function that drew it."""
+    page = client.get("/graph").text
+    found = re.search(r'<script id="elements" type="application/json">(.*?)</script>', page, re.S)
+    assert found, "the graph page carries no elements"
+    answer = client.get("/api/graph.json")
+    assert answer.status_code == 200
+    assert answer.json() == json.loads(found.group(1))
+    assert any(e["data"].get("id") == TASK for e in answer.json())
+
+
+def test_the_graph_json_answers_where_the_graph_is_unlisted(tmp_path: Path):
+    """Unlisted is not off (`reachable`): the Graph answers at its address in a
+    plan whose `views` leaves it out, so the page reached there must be able to
+    re-read itself. There is no plan in which the Graph is off to refuse in."""
+    repo = _plan_saying(tmp_path, "views: [table]\n")
+    with TestClient(create_app(repo, auth="dev", secret=SECRET)) as client:
+        assert client.get("/graph").status_code == 200
+        assert client.get("/api/graph.json").status_code == 200
 
 
 def test_a_row_carries_the_end_date_so_the_table_can_tell_what_it_still_needs(

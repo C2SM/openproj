@@ -761,17 +761,7 @@ function previewMap() {
     // and would have left the number silently depending on a positioning rule
     // staying put; this arithmetic asks the question that is actually being
     // asked.
-    const zero = VIEW_PANE.getBoundingClientRect().top - VIEW_PANE.scrollTop;
-    // Later in the source AND no higher on the screen, because the points are
-    // nested now and a nested block need not be drawn where its line suggests:
-    // one inside something collapsed measures 0, and a map whose tops go back
-    // up is a map `lineOfPixel` walks off the wrong end of.
-    for (const block of VIEW_PANE.querySelectorAll('[data-startline]')) {
-      const line = Number(block.dataset.startline);
-      const top = block.getBoundingClientRect().top - zero;
-      const last = previewPoints[previewPoints.length - 1];
-      if (line > last.line && top >= last.top) previewPoints.push({line, top});
-    }
+    blockPoints(VIEW_PANE, VIEW_PANE, previewPoints);
     // The foot of the rendered document, and then the foot of the room below it
     // — the same two points the source side ends with, so the two empty spaces
     // map onto each other rather than onto the last paragraph.
@@ -788,6 +778,53 @@ function previewMap() {
     if (room) previewPoints.push({line: last + 2, top: VIEW_PANE.scrollHeight});
   }
   return previewPoints;
+}
+
+// The rendered blocks of `blocks` as points of the map, in the scroll space of
+// `scroller` and appended to `points`. Measured against the scroller, for the
+// reason `previewMap` gives: an offset is a distance from whatever happens to be
+// positioned. Later in the source AND no higher on the screen, because the points
+// are nested now and a nested block need not be drawn where its line suggests:
+// one inside something collapsed measures 0, and a map whose tops go back up is
+// a map `lineOfPixel` walks off the wrong end of.
+function blockPoints(blocks, scroller, points) {
+  const zero = scrollZero(scroller);
+  for (const block of blocks.querySelectorAll('[data-startline]')) {
+    const line = Number(block.dataset.startline);
+    const top = block.getBoundingClientRect().top - zero;
+    const last = points[points.length - 1];
+    if (line > last.line && top >= last.top) points.push({line, top});
+  }
+  return points;
+}
+
+// Where the top of `scroller`'s content is on the screen. The page's own scroller
+// moves its box as it scrolls, where a pane's box stays put.
+function scrollZero(scroller) {
+  return scroller === document.scrollingElement
+    ? -scroller.scrollTop : scroller.getBoundingClientRect().top - scroller.scrollTop;
+}
+
+// What scrolls the reading view, which is not `VIEW_PANE`: that is the preview
+// beside the editor, and it is hidden while reading because the server already
+// drew the document into `LANDING`. Side by side with the facts it is `.main`,
+// stacked it is `.panes` or `.pagefill` (`styles.py`), so it is asked of the page
+// rather than named: the nearest box above the document that really scrolls.
+function readingPane() {
+  for (let box = LANDING && LANDING.parentElement; box; box = box.parentElement) {
+    if (box.scrollHeight > box.clientHeight
+        && /auto|scroll/.test(getComputedStyle(box).overflowY)) return box;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
+// The reading view's map, by the lines the server stamped on it. It starts where
+// the document does, under the panels drawn above it, so a reader scrolled
+// among those is on line 1 and is put back at the top.
+function readingMap() {
+  const pane = readingPane();
+  const top = LANDING.getBoundingClientRect().top - scrollZero(pane);
+  return blockPoints(LANDING, pane, [{line: 1, top}]);
 }
 
 function pixelOfLine(points, line) {
@@ -1242,17 +1279,35 @@ const RESUMING_CARET = (() => {
 // The create form is deliberately not a caller. Its Save navigates to a record
 // that did not exist a moment ago rather than reloading the page you were on,
 // and landing on it in the read view is how you check what you just made.
-function keepView() {
-  if (VIEW !== 'edit' && VIEW !== 'both') return;
-  forThisTab.set(RESUMED, VIEW);
-  // The top line showing in the editor, through the same map the split view
-  // scrolls by — so a wrapped line counts as the one line it is rather than as
-  // the three rows it draws.
-  forThisTab.set(RESUMED_AT, String(Math.round(lineOfPixel(sourceMap(), SURFACE.scrolled()))));
+//
+// **And the reading view, where it used to return.** It scrolls inside a pane
+// (`readingPane`), which a browser does not put back across a reload, so the
+// banner's reload sent a reader to the top of the document they were halfway
+// down (jcanton, 2026-12-11). `into` is the view to come back in, and only
+// `freshen` names one: it leaves a session for the reading view.
+function keepView(into = VIEW) {
+  if (into === 'view' && LANDING) {
+    forThisTab.set(RESUMED, 'view');
+    forThisTab.set(RESUMED_AT, String(Math.round(topLine())));
+    return;
+  }
+  if (into !== 'edit' && into !== 'both') return;
+  forThisTab.set(RESUMED, into);
+  forThisTab.set(RESUMED_AT, String(Math.round(topLine())));
   forThisTab.set(RESUMED_CARET, JSON.stringify({
     at: SURFACE.caret().from,
     focused: SURFACE.el.contains(document.activeElement),
   }));
+}
+
+// The top line showing in whichever view is on screen. In a session, through the
+// same map the split view scrolls by — so a wrapped line counts as the one line it
+// is rather than as the three rows it draws; reading, through the blocks the
+// server stamped with their lines. Source lines on both sides, so a session left
+// for the reading view lands on the line it was on.
+function topLine() {
+  if (VIEW === 'edit' || VIEW === 'both') return lineOfPixel(sourceMap(), SURFACE.scrolled());
+  return lineOfPixel(readingMap(), readingPane().scrollTop);
 }
 
 // Any reload, and not only the ones this page starts: Cmd-R in the middle of a
@@ -1341,8 +1396,11 @@ function freshen() {
     if (COEDIT.live()) return stillBehind();
     writeDraft();
     if (!draftWritten) return stillBehind();
-    forThisTab.set(RESUMED, 'view');
   }
+  // Onto the read view, and onto the line on screen as the reload is asked for.
+  // Always the read view, and not only over a draft: the preference a page opens
+  // in may be a session, and this reload is somebody asking to read.
+  keepView('view');
   STALE = false;
   // And out of the address, the flag that opened this session: `?edit` and
   // `?both` beat any one-shot on load, and a reload keeps the query string, so
@@ -1383,6 +1441,22 @@ if (VIEW_LINKED) {
   // the session they are views of — including for the editor switch, which
   // re-adds the flag when it reloads so the session survives the navigation.
   showView(VIEW_LINKED);
+} else if (RESUMING === 'view') {
+  // Back onto the reading view at the line it was on, once the document has its
+  // height: after `load`, which waits for the pictures in it, and after the
+  // typeface, which rewraps every paragraph. Asked of the map at that moment
+  // and not before, because a map taken over a document still laying itself
+  // out puts the line wherever the unloaded pictures left it.
+  showView('view');
+  if (RESUMING_AT) {
+    const land = () => {
+      const pane = readingPane();
+      pane.scrollTo(0, pixelOfLine(readingMap(), RESUMING_AT));
+    };
+    const laid = () => (document.fonts ? document.fonts.ready : Promise.resolve()).then(land);
+    if (document.readyState === 'complete') laid();
+    else addEventListener('load', laid, {once: true});
+  }
 } else if (RESUMING) {
   // This tab reloaded itself out of a session a moment ago. It goes back into
   // the view it was in, which is the whole of what `keepView` above wrote down.
@@ -2138,12 +2212,243 @@ setTimeout(sayFacts);
 </script>
 <div id="grip" title="drag to set the width"></div>
 <script>
-// What this page is looking at, for the shell's "somebody else changed this"
-// banner. The shell falls back to the last segment of the URL, which is the id
-// on /detail/<id> and the word "detail" on every other shape this page takes —
-// the static export holds all of them in one file, and a write to any of them
-// read as a write to nothing.
-window.SHOWING = {{ showing|tojson }};
+{%- if creating %}
+// A form for a record that does not exist yet: there is nothing on the plan for news to be
+// about, so no frame is ever a banner here. The record page registers for itself.
+if (typeof live === 'function') live({judge: () => 'none'});
+{%- else %}
+// --- plan news (design/plan-news.md) -------------------------------------------
+//
+// The records whose documents this page draws: one on /detail/<id>, every one on
+// /detail and in the static export, which holds them all in one file. The shell
+// used to fall back to the last segment of the URL, which is "detail" on both of
+// those, and a write to any record on them read as a write to nothing.
+const RECORDS_HERE = {{ showing|tojson }};
+const RECORD_HREF = {{ links.record|tojson }};
+
+// Those, and every record a chip, a link or a panel beside them names: a renamed
+// parent or a blocker that finished is drawn here by title and state, and is
+// redrawn with the rest. Read off the page each time, so a redraw that brings in
+// a new neighbour is listening for it from then on. Not the documents' own
+// links, which are body, and a body is never redrawn quietly.
+function recordsShown() {
+  const ids = new Set(RECORDS_HERE);
+  for (const link of document.querySelectorAll('article.record a[href]')) {
+    if (link.closest('.doc')) continue;
+    const href = link.getAttribute('href') || '';
+    if (!RECORD_HREF || !href.startsWith(RECORD_HREF)) continue;
+    try {
+      ids.add(decodeURIComponent(href.slice(RECORD_HREF.length).split(/[?#]/)[0]));
+    } catch { /* not an id this page could have drawn */ }
+  }
+  ids.delete('');
+  return [...ids];
+}
+
+const writingIn = () => document.querySelector('article.record.editing');
+
+// **Writing, the banner is this record's file changing outside the room**, and
+// nothing else is news: jcanton ruled out a tick in a child moving the progress
+// panel, and dates and chips around the editor. Unknown news may be this file, so
+// it is the banner too. What reading would have redrawn is still taken quietly,
+// and `recordRefresh` holds it until the session ends.
+//
+// **Reading, the banner is the body of a record whose document is on the page**,
+// the one thing here that is not redrawn quietly: text somebody is halfway
+// through should not move under them. Anything else naming a record the page
+// shows is redrawn quietly, and `came` and `went` are too, because a child
+// filed under this record changes its contents and progress without touching
+// its file. Unknown news may be a body, so it is the banner. A comment alone is
+// nothing: `openproj:comments` redraws the panel already.
+function recordNews(news) {
+  if (news.about === 'drawing') return showsDrawing(news.drawing) ? 'quiet' : 'none';
+  if (news.about) return 'none';
+  if (news.unknown || !news.moved) return 'loud';
+  const changed = news.changed || [];
+  const writing = writingIn();
+  if (writing && changed.includes(writing.id)) return 'loud';
+  if (!writing && RECORDS_HERE.some(id => (news.moved[id] || []).includes('body'))) {
+    return 'loud';
+  }
+  const touched = recordsShown().some(id => changed.includes(id)
+    || (news.moved[id] || []).some(key => key !== 'comments'));
+  return touched || (news.came || []).length || (news.went || []).length ? 'quiet' : 'none';
+}
+
+// What a refresh had to leave for later: news heard while writing, redrawn when
+// the session ends, and the news that moved a record whose form is on the page.
+let READ_HELD = null;
+let FORM_BEHIND = null;
+
+function childOf(parent, selector) {
+  return parent ? [...parent.children].find(child => child.matches(selector)) || null : null;
+}
+const whyOf = dd => [...dd.children]
+  .find(child => child.matches('span.hint') && !child.classList.contains('teach')) || null;
+
+// One record's article brought up to date from the same article in a fresh copy
+// of the page, by swapping what is READ and leaving every control, its listeners
+// and the document alone. False when the two are not the same shape, which is
+// the banner rather than a guess about which field went where.
+function redrawRecord(here, there) {
+  const titled = [childOf(here.querySelector('h1'), 'span.read'),
+                  childOf(there.querySelector('h1'), 'span.read')];
+  if (titled[0] && titled[1]) titled[0].textContent = titled[1].textContent;
+  // The kind chip is the one control in this line, and a kind cannot change under
+  // an id, so the wired one is carried into the fresh line.
+  const meta = here.querySelector('p.meta');
+  const freshMeta = there.querySelector('p.meta');
+  if (meta && freshMeta) {
+    const slot = meta.querySelector('.kindslot');
+    const freshSlot = freshMeta.querySelector('.kindslot');
+    if (slot && freshSlot) freshSlot.replaceWith(slot);
+    meta.replaceWith(freshMeta);
+  }
+  const facts = here.querySelector('aside.facts');
+  const freshFacts = there.querySelector('aside.facts');
+  if (!facts || !freshFacts) return false;
+  const fold = facts.querySelector('.factsfold');
+  const freshFold = freshFacts.querySelector('.factsfold');
+  if (fold && freshFold) freshFold.open = fold.open;
+  if (!facts.querySelector('[data-type]')) {
+    // Nothing in it is a control: the read-only /detail and the static export.
+    facts.replaceWith(freshFacts);
+  } else {
+    const dl = facts.querySelector('dl');
+    const freshDl = freshFacts.querySelector('dl');
+    if (!dl || !freshDl) return false;
+    // A row is its `<dt>` and its `<dd>`, one each and in order. Derived rows carry
+    // no control and come and go with the plan — a status moved back to shaping
+    // brings a "Why then" — so they are swapped whole. The rest hold controls
+    // and must be the same rows in the same order, which one template and one
+    // kind make them; a fresh page that disagrees is the banner.
+    const rowsOf = box => {
+      const dds = [...box.querySelectorAll('dd')];
+      return [...box.querySelectorAll('dt')].map((dt, at) => ({dt, dd: dds[at],
+        derived: dt.classList.contains('derived'), label: dt.textContent.trim()}));
+    };
+    const rows = rowsOf(dl);
+    const freshRows = rowsOf(freshDl);
+    const held = rows.filter(row => !row.derived);
+    const freshHeld = freshRows.filter(row => !row.derived);
+    const labels = list => JSON.stringify(list.map(row => row.label));
+    if (rows.some(row => !row.dd) || freshRows.some(row => !row.dd)
+        || labels(held) !== labels(freshHeld)) return false;
+    held.forEach((row, at) => {
+      const read = childOf(row.dd, 'span.read');
+      const freshRead = childOf(freshHeld[at].dd, 'span.read');
+      if (read && freshRead) read.replaceWith(freshRead);
+      // Why a derived value is what it is: present or not, outside the read span
+      // so it reads in both modes, and ahead of the teaching line.
+      const why = whyOf(row.dd);
+      const freshWhy = whyOf(freshHeld[at].dd);
+      if (why && freshWhy) why.replaceWith(freshWhy);
+      else if (why) why.remove();
+      else if (freshWhy) row.dd.insertBefore(freshWhy, childOf(row.dd, 'span.teach'));
+    });
+    for (const row of rows.filter(one => one.derived)) {
+      row.dt.remove();
+      row.dd.remove();
+    }
+    // From the last row up, each fresh derived row going in ahead of whatever
+    // follows it in the fresh list: a held row is followed by its own `<dt>`.
+    let next = null;
+    let left = held.length;
+    for (const row of freshRows.slice().reverse()) {
+      if (row.derived) {
+        dl.insertBefore(row.dd, next);
+        dl.insertBefore(row.dt, row.dd);
+        next = row.dt;
+      } else {
+        next = held[--left].dt;
+      }
+    }
+    const said = facts.querySelector('summary');
+    const freshSaid = freshFacts.querySelector('summary');
+    if (said && freshSaid) said.replaceWith(freshSaid);
+    if (typeof sayFacts === 'function') sayFacts();
+  }
+  // The panels the server derives and draws above the document, each there or
+  // not: walked from the last, so each one lands ahead of the one after it.
+  const main = here.querySelector('.main');
+  const freshMain = there.querySelector('.main');
+  const doc = childOf(main, '.doc');
+  if (!main || !freshMain || !doc) return false;
+  let before = doc;
+  for (const selector of ['section.progress', 'ul.hints', 'ul.problems']) {
+    const was = childOf(main, selector);
+    const now = childOf(freshMain, selector);
+    if (now && was) was.replaceWith(now);
+    else if (now) main.insertBefore(now, before);
+    else if (was) was.remove();
+    if (now) before = now;
+  }
+  return true;
+}
+
+// Reading: the page fetched again and its records redrawn from it, the document
+// and the comments left alone. Writing: held, and redrawn when the session ends,
+// where it is looked at. A drawing is its picture asked for again, wherever it is.
+async function recordRefresh(news) {
+  if (news.about === 'drawing') {
+    refreshDrawing(news.drawing);
+    return true;
+  }
+  const hold = () => {
+    READ_HELD = READ_HELD ? newsTogether(READ_HELD, news) : news;
+    return true;
+  };
+  if (writingIn()) return hold();
+  let text = null;
+  try {
+    const answer = await fetch(location.pathname + location.search,
+                               {headers: {'accept': 'text/html'}});
+    if (answer.ok) text = await answer.text();
+  } catch { /* asked below, after whether anybody is writing now */ }
+  // A session opened while this was in the air, and the session's own rule is what
+  // decides: the news waits like the rest, and a failed fetch is no banner over
+  // somebody writing in a record it was not about.
+  if (writingIn()) return hold();
+  if (text === null) return false;
+  const fresh = new DOMParser().parseFromString(text, 'text/html');
+  const articles = [...document.querySelectorAll('article.record[id]')];
+  // A sign-in page, or a page that no longer draws one of these records: nothing
+  // here is the same shape as what is on screen. And a page that draws one MORE —
+  // a record created anywhere, on `/detail` — has a document this one cannot take
+  // in quietly; passing it over would leave the new record off the page in silence.
+  const pairs = articles.map(article => [article, fresh.getElementById(article.id)]);
+  if (!pairs.length || pairs.some(([, there]) => !there)) return false;
+  const drawn = new Set(articles.map(article => article.id));
+  if ([...fresh.querySelectorAll('article.record[id]')].some(one => !drawn.has(one.id))) {
+    return false;
+  }
+  for (const [here, there] of pairs) if (!redrawRecord(here, there)) return false;
+  const changed = news.unknown ? RECORDS_HERE : news.changed || [];
+  if (document.getElementById('edit') && RECORDS_HERE.some(id => changed.includes(id))) {
+    FORM_BEHIND = news;
+  }
+  return true;
+}
+
+if (typeof live === 'function') {
+  live({ids: recordsShown, judge: recordNews, refresh: recordRefresh});
+  addEventListener('openproj:session', event => {
+    // Into a session on a form older than the page above it: the controls hold
+    // the record as it was loaded, and the session's rule is that this record
+    // changing is the banner.
+    // Said once: the banner stays up until the reload it offers, and the next
+    // session would only say it again.
+    if (event.detail && FORM_BEHIND) {
+      showMoved(FORM_BEHIND);
+      FORM_BEHIND = null;
+    }
+    if (event.detail || !READ_HELD) return;
+    const held = READ_HELD;
+    READ_HELD = null;
+    hear(held, true);
+  });
+}
+{%- endif %}
 
 // The reader decides how wide prose should be. Remembered per browser rather than
 // per record: it is a property of the screen it is being read on, not of the plan.

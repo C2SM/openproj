@@ -79,11 +79,11 @@ let RECORDS = null;
 try {
   RECORDS = JSON.parse(document.getElementById('landing').textContent);
 } catch (error) { RECORDS = null; }
-const RECORDS_LOADED = RECORDS !== null;
+let RECORDS_LOADED = RECORDS !== null;
 if (!RECORDS_LOADED) RECORDS = {rows: {}};
 
-const recordItems = [...document.querySelectorAll('#records tbody tr[data-id]')];
-const recordsEmpty = document.getElementById('records-empty');
+let recordItems = [...document.querySelectorAll('#records tbody tr[data-id]')];
+let recordsEmpty = document.getElementById('records-empty');
 
 // The sentences the server also draws, handed over rather than retyped: the
 // empty-view pair was already rendered into the row above when the view was
@@ -114,7 +114,8 @@ function filteredBy() {
 // hiding, because a filter from the address is not in the box: "hidden by
 // what is in the box" over an empty box points at the one control that is not
 // the cause.
-function recordsApply() {
+let recordsSpoken = '';
+function recordsApply(redraw = false) {
   let shown = 0;
   for (const item of recordItems) {
     const row = RECORDS.rows[item.dataset.id];
@@ -154,9 +155,13 @@ function recordsApply() {
   // the empty view, which is server-rendered and never changes under a reader.
   // '' when rows are showing again, so the region does not hold a stale "no
   // match" and a later identical state is a change the region announces.
-  announce(spoken);
+  // A colleague's save redraws this list without anybody having touched the search,
+  // and with a search that matches nothing every redraw would say "no match" again.
+  // Typing is different: the same sentence after a new keystroke is news.
+  if (!(redraw && spoken === recordsSpoken)) announce(spoken);
+  recordsSpoken = spoken;
 }
-addEventListener('openproj:filter', recordsApply);
+addEventListener('openproj:filter', () => recordsApply());
 recordsApply();
 
 // Sorting, and the table page's column heads to do it with — jcanton,
@@ -209,6 +214,91 @@ for (const th of RECORD_TABLE && RECORD_TABLE.tHead ? RECORD_TABLE.tHead.rows[0]
 }
 // One remembered layout per list: /issues and /notes draw other columns.
 gripColumns(RECORD_TABLE, 'openproj:shares' + location.pathname);
+
+// Somebody else's save redraws the rows in place, and this list is the page where
+// watching it arrive is the point — sorted by "edited", the record that just moved
+// comes to the top — which is why it is not a banner. The reader's sort and search
+// are what the redraw keeps; only the rows, the payload the search reads and the
+// stamps the sort reads are the server's.
+//
+// And it never moves a row under the pointer or the caret: a click that lands on a
+// link a redraw has just replaced goes to the wrong record. The hold is the whole
+// table, not a row, because a row that arrives or goes shifts every row below it.
+let recordsPointer = false;
+let recordsFocus = false;
+let recordsWaiting = false;
+let recordsSwapping = false;
+const recordsHeld = () => recordsPointer || recordsFocus;
+RECORD_TABLE.addEventListener('pointerenter', () => { recordsPointer = true; });
+RECORD_TABLE.addEventListener('pointerleave', () => { recordsPointer = false; recordsLeft(); });
+// Focus counts only in the rows. A sort button keeps focus after it is clicked, and
+// sorting by "edited" to watch saves arrive is the whole use of this list: counting
+// the head would hold the redraw for as long as the button kept focus, with no banner.
+const inRows = node => !!(node && node.closest && node.closest('tbody'));
+RECORD_TABLE.addEventListener('focusin', event => { recordsFocus = inRows(event.target); });
+RECORD_TABLE.addEventListener('focusout', event => {
+  // Focus moving from one link to the next inside the rows is not leaving them.
+  recordsFocus = inRows(event.relatedTarget);
+  recordsLeft();
+});
+
+// The kept news, run once nothing holds the list (`liveAgain`, the shell).
+function recordsLeft() {
+  if (recordsWaiting && !recordsHeld()) liveAgain();
+}
+
+// True when the rows were brought up to date or will be as soon as what is in the
+// way is done, false when they could not be, which is the shell's banner.
+async function recordsRefresh() {
+  if (recordsHeld() || recordsSwapping) { recordsWaiting = true; return true; }
+  recordsSwapping = true;
+  recordsWaiting = false;
+  try {
+    const answer = await fetch(location.pathname + location.search,
+                              {headers: {'accept': 'text/html'}});
+    if (!answer.ok) return false;
+    const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
+    const rows = fresh.querySelector('#records tbody');
+    const landing = fresh.getElementById('landing');
+    if (!rows || !landing) return false;
+    const payload = JSON.parse(landing.textContent);
+    // The pointer or the caret may have arrived while the page was in flight.
+    if (recordsHeld()) { recordsWaiting = true; return true; }
+    RECORDS = payload;
+    RECORDS_LOADED = true;
+    const body = RECORD_TABLE.tBodies[0];
+    body.replaceChildren(...rows.children);
+    recordItems = [...body.querySelectorAll('tr[data-id]')];
+    recordsEmpty = body.querySelector('#records-empty');
+    const sorted = RECORD_TABLE.querySelector(
+      'th[aria-sort="ascending"], th[aria-sort="descending"]');
+    if (sorted) recordsSort(sorted, sorted.getAttribute('aria-sort') === 'descending');
+    recordsApply(true);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    recordsSwapping = false;
+    if (recordsWaiting) recordsLeft();
+  }
+}
+
+// Quiet for any news that names anything, not only for the ids on screen: a record
+// that newly enters this list without being created or deleted — an issue rekinded
+// to a note is in neither `came` nor `went` — would otherwise never reach it, and the
+// list would stay stale in silence. The list is cheap to redraw. An avatar or a
+// drawing is not about a row. News that says nothing is not asked about.
+// The export has no `live`, and none of this is reachable in it.
+if (typeof live === 'function') live({
+  judge: news => {
+    if (news.about) return 'none';
+    if (news.unknown || !news.moved) return 'quiet';
+    const named = Object.keys(news.moved).length || (news.changed || []).length
+      || (news.came || []).length || (news.went || []).length;
+    return named ? 'quiet' : 'none';
+  },
+  refresh: recordsRefresh,
+});
 </script>
 """
 

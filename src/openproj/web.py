@@ -2205,6 +2205,8 @@ def create_app(
         app.state.pusher = pusher
         pusher.start()
         yield
+        if (task := news.get("task")) is not None:
+            task.cancel()
         pusher.close()
         store.close()
         if tailscale is not None:
@@ -2299,9 +2301,22 @@ def create_app(
 
         The stream carries two kinds of frame, told apart by `"t"`:
 
-          {"commit": sha, "changed": [ids]}   — a write landed in the LOCAL
-              repository. Bare, no discriminator, and staying that way: it is
-              the shape every already-shipped page recognises a plan change by.
+          {"commit": sha, "parent": sha, "changed": [ids], "moved": {id: [keys]},
+           "came": [ids], "went": [ids], "about"?: ..., "drawing"?: id}
+                                              — a write landed in the LOCAL
+              repository. No discriminator, and staying that way: it is the
+              shape every already-shipped page recognises a plan change by.
+              `parent` is the commit's first parent, null for a root. A tab
+              whose last heard head is not that parent missed commits nobody
+              announced — the pusher absorbs the remote's without a frame — and
+              asks `/api/news` for them rather than trusting `moved`, which is
+              about this one commit only.
+              `moved`, `came` and `went` are what the commit changed as the
+              pages draw it (`render.news_between`); they arrive a moment after
+              the write's response, and a frame WITHOUT them means the diff could
+              not be computed, which a listener must read as "everything moved".
+              `about` names a write that touches no record: "asset", "icon", or
+              "drawing" with its id.
 
           {"t": "landed", "landed": sha, "remapped": {old: new},
            "parked": [[sha, branch]]}         — the pusher confirmed the REMOTE
@@ -2309,11 +2324,35 @@ def create_app(
               named. The shell rebroadcasts it as an `openproj:landed` DOM
               event for the table's row marks and the editor's save state.
 
+          {"t": "comments", "record": id, "commit": sha, "parent"?: sha}
+                                              — a thread was written, sent at
+              once (`broadcast_comments`) and so usually ahead of the untyped
+              frame for the same commit or an earlier one. `parent` only when
+              the commit wrote nothing but threads.
+
         Any further kind must carry its own `"t"`: an untyped frame IS the
         plan-changed frame as far as every listener is concerned.
         """
         for queue in list(watchers):
             queue.put_nowait(frame)
+
+    def broadcast_comments(record_id: str, commit: str, *, alone: bool) -> None:
+        """Say a thread on `record_id` was written in `commit`.
+
+        `alone` is a commit that wrote nothing but threads. It has no untyped
+        frame, and the next frame is made on top of it, so it carries its parent:
+        a tab that knows only the frames it has heard would take that as commits
+        nobody announced, and ask the server about a span holding its own next
+        save. Any other commit is announced with its own untyped frame, which
+        carries the chain itself. Given a parent here, it was passed through as
+        though it held nothing, so when its untyped frame was lost (a stream
+        reconnecting in the second between the two frames) the record change it
+        made was never heard and nothing asked the server for it.
+        """
+        frame = {"t": "comments", "record": record_id, "commit": commit}
+        if alone:
+            frame["parent"] = store.parent(commit)
+        broadcast(frame)
 
     # An event stream is a request that never ends, and uvicorn waits for in-flight
     # requests BEFORE it runs lifespan shutdown — so a flag set there arrives after
@@ -2380,6 +2419,8 @@ def create_app(
         repositories = forges_now(index.repositories)
         if repositories != links.repositories:
             links = links.model_copy(update={"repositories": repositories})
+        if links.drawn_from != commit:
+            links = links.model_copy(update={"drawn_from": commit})
         held = (commit, drawn, index, links)
         return commit, index, links
 
@@ -2702,10 +2743,72 @@ def create_app(
         """
         return SESSION_COOKIE if secure_for(request) else SESSION_COOKIE_INSECURE
 
-    async def announce(commit: str, changed: list[str]) -> None:
-        # The plan-changed frame, deliberately bare — see `broadcast` for the
-        # stream's two kinds and why this one never grows a discriminator.
-        broadcast({"commit": commit, "changed": changed})
+    # Announcements wait here for ONE worker, because the diff needs an index at
+    # each end (about 0.5 s apiece at 518 records) and the write that made it has
+    # already answered. One worker and not a task per announcement: two saves a
+    # moment apart must reach every listener in the order they landed, and
+    # concurrent tasks finish in whatever order the parsing does.
+    #
+    # The queue and its task are made together, on first use, because a queue
+    # binds to the loop that first waits on it and a test client opens a new loop
+    # per `with`. The lifespan cancels the task on the way out.
+    news: dict = {}
+
+    def _news_frame(commit: str, changed: list[str], about: dict, before) -> tuple[dict, object]:
+        """The frame for one commit, and the index it was drawn from (the next
+        commit's `before` when it follows this one). Runs on a worker thread."""
+        drawn = today or date.today()
+        frame = {"commit": commit, "changed": changed, **about}
+        try:
+            # Inside the `try`: a sha the store cannot read is a frame with no
+            # parent and no `moved`, which a tab reads as everything, and not an
+            # escape that kills the one worker every later frame waits behind.
+            parent = frame["parent"] = store.parent(commit)
+            if parent is None:
+                return frame, None
+            if before is not None and before[0] == parent and before[1] == drawn:
+                was = before[2]
+            else:
+                was = _build_index_at(parent, drawn)[1]
+            now = _build_index_at(commit, drawn)[1]
+            return {**frame, **render.news_between(was, now)}, (commit, drawn, now)
+        except Exception:
+            # Never the stream's problem: a frame without `moved` is the frame
+            # every page already answers by treating everything as moved.
+            _LOG.exception("could not diff %s against its parent", commit)
+            return frame, None
+
+    async def _news_worker(queue: asyncio.Queue) -> None:
+        """Every announcement, in order, for as long as the app runs.
+
+        Each turn is guarded, and that is the whole of its job: this is one task,
+        and an exception out of it ends it, after which every save is announced to
+        a queue nobody reads and every tab goes quietly stale (the room's timer
+        died the same way, in `_watch`). A turn that fails still says the commit
+        happened, without `moved`, which every page reads as everything.
+        """
+        before = None
+        while not closing.is_set():
+            commit, changed, about = await queue.get()
+            try:
+                frame, before = await asyncio.to_thread(
+                    _news_frame, commit, changed, about, before
+                )
+            except Exception:
+                _LOG.exception("could not announce %s", commit)
+                frame, before = {"commit": commit, "changed": changed, **about}, None
+            try:
+                broadcast(frame)
+            except Exception:
+                _LOG.exception("could not broadcast %s", commit)
+
+    async def announce(commit: str, changed: list[str], about: dict | None = None) -> None:
+        task = news.get("task")
+        if task is None or task.done() or news["loop"] is not asyncio.get_running_loop():
+            news["queue"] = asyncio.Queue()
+            news["loop"] = asyncio.get_running_loop()
+            news["task"] = asyncio.create_task(_news_worker(news["queue"]))
+        news["queue"].put_nowait((commit, changed, about or {}))
 
     # -- pages --------------------------------------------------------------
 
@@ -3760,6 +3863,21 @@ def create_app(
             )
         )
 
+    @app.get("/api/graph.json")
+    def graph_json() -> JSONResponse:
+        """The graph's elements, exactly as the page was rendered with them.
+
+        What the graph reads when somebody else saves. It used to fetch its own
+        page for one JSON block, and that page is megabytes of vendored ELK and
+        cytoscape, fetched in every open graph tab for every save, a comment
+        included. `/api/table.json` is the same answer for the table.
+
+        No gate, like that route: the Graph answers at its address in every plan
+        (`reachable`), so there is nothing to refuse, and `SWITCHED` is the census
+        of page routes, which this is not.
+        """
+        return JSONResponse(what_json_can_carry(render._elements(index_now()[1])))
+
     @app.get("/api/table.json")
     def table_json() -> JSONResponse:
         """The table's own payload, exactly as the page was rendered with it.
@@ -3916,7 +4034,7 @@ def create_app(
         if written.commit:
             # Typed, so another tab refreshes its panel instead of telling its
             # reader the record changed under them — unless it did (accept).
-            broadcast({"t": "comments", "record": record_id, "commit": written.commit})
+            broadcast_comments(record_id, written.commit, alone=not also)
         return _result(written, base)
 
     def _signed(message: str, logins: Iterable[str]) -> str:
@@ -4307,7 +4425,7 @@ def create_app(
             )
         if written.commit:
             if resolved is not None:
-                broadcast({"t": "comments", "record": record_id, "commit": written.commit})
+                broadcast_comments(record_id, written.commit, alone=False)
             await announce(written.commit, [record_id])
         return _result(written, base)
 
@@ -5177,7 +5295,7 @@ def create_app(
             # No ids: nothing on any page is named `people/<login>.md`, so every
             # reader is told the plan moved rather than being told something they
             # are looking at did.
-            await announce(written.commit, [])
+            await announce(written.commit, [], {"about": "icon"})
         return _result(written, base)
 
     @app.post("/api/asset")
@@ -5207,8 +5325,46 @@ def create_app(
         # upload that only announced popped "The plan changed." over its own paste.
         commit = store.head()
         if fresh:
-            await announce(commit, [])
+            await announce(commit, [], {"about": "asset"})
         return JSONResponse({"path": path, "url": f"/{path}", "fresh": fresh, "commit": commit})
+
+    @app.get("/api/news")
+    def news_since(since: str = "") -> JSONResponse:
+        """What moved between a commit a tab last heard of and the head.
+
+        The stream is not replayed and a hidden tab stops listening, so this is
+        how the page learns what it missed. It takes a sha in the plan's own
+        repository and nothing else, so it is no proxy; anything it cannot
+        resolve is `unknown`, which the page reads as "everything moved".
+        """
+        if not re.fullmatch(r"[0-9a-f]{40}", since) or not store.has(since):
+            return JSONResponse({"unknown": True})
+        commit, now, _ = plan_now()
+        drawn = today or date.today()
+        was = _build_index_at(since, drawn)[1]
+        changed = render.changed_between(was, now)
+        told = {"commit": commit, "changed": changed, **render.news_between(was, now)}
+        # And what the span did that touches no record, which a frame would have
+        # said in `about`: the drawings saved and the people whose file moved (an
+        # icon is a person's). Read off the blobs, which a drawing's bytes are, so
+        # a tab that slept through a re-save still re-stamps the picture rather than
+        # hearing the catch-up as everything it needed.
+        then, here = store.blobs(since), store.blobs(commit)
+        differ = sorted(one for one in then.keys() | here.keys() if then.get(one) != here.get(one))
+
+        def named(directory: str, suffix: str) -> list[str]:
+            return [
+                path.removeprefix(directory + "/").removesuffix(suffix)
+                for path in differ
+                if path.startswith(directory + "/")
+                and path.endswith(suffix)
+                and "/" not in path.removeprefix(directory + "/")
+            ]
+
+        told["drawings"] = [one for one in named(DRAWING_DIR, DRAWING_SUFFIX)
+                            if DRAWING_PATTERN.match(one)]
+        told["icons"] = named(PEOPLE_DIR, ".md")
+        return JSONResponse(told)
 
     @app.get("/static/{name}")
     def vendored(name: str) -> Response:
@@ -5323,8 +5479,12 @@ def create_app(
                 store.put_drawing, path, data, None, user.login, f"draw {path}"
             )
             if written.outcome == "committed":
-                commit = store.head()
-                await announce(commit, [])
+                # The commit the write made, and never `store.head()` read after it:
+                # a save landing in between hands this drawing's news the other
+                # save's sha, whose frame then reads as a gap, and the catch-up it
+                # asks for carries no drawing to re-stamp.
+                commit = written.commit
+                await announce(commit, [], {"about": "drawing", "drawing": drawing_id})
                 return JSONResponse(
                     {"id": drawing_id, "path": path, "etag": blob, "commit": commit}
                 )
@@ -5351,8 +5511,11 @@ def create_app(
         # instead of the sentence this route means to show.
         if written.outcome == "conflict":
             return _result(written, base)
-        commit = store.head()
-        await announce(commit, [])
+        # The commit the write made (see `draw` above). A drawing saved unchanged
+        # made none, and `put_drawing` answers the head it found: that is no news.
+        commit = written.commit
+        if blob != base:
+            await announce(commit, [], {"about": "drawing", "drawing": drawing_id})
         return JSONResponse({"id": drawing_id, "path": path, "etag": blob, "commit": commit})
 
     @app.post("/api/record")
@@ -5929,7 +6092,7 @@ def create_app(
                 },
             )
             if len(files) > 1:
-                broadcast({"t": "comments", "record": room.record_id, "commit": written.commit})
+                broadcast_comments(room.record_id, written.commit, alone=False)
             await announce(written.commit, [room.record_id])
         except WRITE_FAILURES as error:
             # Everything a write is documented to fail with, said in its own

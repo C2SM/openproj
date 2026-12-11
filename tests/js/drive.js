@@ -21,7 +21,7 @@
 // answer from `fetch`, and a clock the test controls. Hence the options below.
 // Without them the driver behaves exactly as it always did.
 //
-// Usage: node drive.js '<expression>' '<options json>'  < page.html
+// Usage: node drive.js  < {"html": page, "expression": "...", "options": {...}}
 // Options: {page: true}      the page's markup is parsed, so document queries
 //                            answer from it instead of from a phantom;
 //          {replies: [...]}  {status, json} or {status, text} per fetch, in
@@ -294,6 +294,11 @@ class Element {
   get id() { return this.attributes.id || ''; }
   set id(value) { this.attributes.id = String(value); }
 
+  // Reflected, as a browser does: `refreshDrawing` re-stamps a picture by setting
+  // `.src`, and a test reads what the page now asks for off the attribute.
+  get src() { return this.attributes.src || ''; }
+  set src(value) { this.attributes.src = String(value); }
+
   get innerHTML() { return this._html; }
   set innerHTML(value) {
     this._html = String(value);
@@ -352,6 +357,11 @@ class Element {
     checkSelector(selector);
     return this._descendants().filter(el => selectorMatches(el, selector));
   }
+
+  // The table's own views, which the cycle page's betting table reads through.
+  get tBodies() { return this._descendants().filter(el => el.tagName === 'TBODY'); }
+  get rows() { return this._descendants().filter(el => el.tagName === 'TR'); }
+  get cells() { return this.children.filter(el => el.tagName === 'TD' || el.tagName === 'TH'); }
 
   closest(selector) {
     checkSelector(selector);
@@ -446,8 +456,36 @@ class Element {
     return copy;
   }
 
+  // The record page's quiet refresh swaps what it reads out of a fetched copy of
+  // itself, element for element, and leaves every element it does not name where
+  // it is with its listeners. Missing, and the swap stopped on its first line.
+  // `remove` below stays a no-op: pages call it on paths these tests already
+  // drive, and making it real is a change worth its own evidence.
+  replaceWith(...nodes) {
+    const parent = this.parentNode;
+    const at = parent ? parent.children.indexOf(this) : -1;
+    if (at === -1) return;
+    const kids = nodes.filter(node => typeof node !== 'string');
+    for (const node of kids) {
+      const was = node.parentNode;
+      if (was && node !== this) {
+        const from = was.children.indexOf(node);
+        if (from !== -1) was.children.splice(from, 1);
+      }
+      node.parentNode = parent;
+    }
+    parent.children.splice(parent.children.indexOf(this), 1, ...kids);
+    this.parentNode = null;
+  }
+
   insertAdjacentElement(_where, node) { node.parentNode = this.parentNode; return node; }
   insertAdjacentHTML(_where, html) { WRITTEN.push(String(html)); }
+  // A no-op, and a page that takes an element out is not asked about here: a
+  // removed element stays where it was. `redrawRecord`'s removal of the derived
+  // fact rows is asked of Chrome instead
+  // (`test_a_derived_row_the_plan_drops_leaves_the_page_in_chrome`). Made real,
+  // this changes what every page script that calls it leaves behind, under a
+  // suite that has only ever run against the no-op.
   remove() {}
   focus() {}
   blur() {}
@@ -753,8 +791,15 @@ async function run(html, expression, options) {
       // Parsed from the body it was actually given, so a plain-text 500 rejects
       // here exactly as it does in a browser. That rejection is the defect: it
       // took the page's Save with it.
+      //
+      // By the PAGE's `JSON`, for the `TypeError` reason above. Cytoscape's
+      // `data(object)` asks `object.constructor === Object`, and an object parsed
+      // out here answers false, so the graph's repaint set nothing and said it
+      // had: every node kept its old status under a test that called it redrawn.
       json: () => new Promise((resolve, reject) => {
-        try { resolve(JSON.parse(text)); } catch (error) { reject(error); }
+        try { resolve(vm.runInContext('JSON', context).parse(text)); } catch (error) {
+          reject(error);
+        }
       }),
       text: () => Promise.resolve(text),
       // The body as the page would hand it on, e.g. a drawing to its PUT
@@ -942,6 +987,28 @@ async function run(html, expression, options) {
     cancelAnimationFrame: () => {},
     Event: DriverEvent,
     CustomEvent: DriverEvent,
+    // A fetched page, parsed into a document of its own the way the deck's
+    // `refresh` and the betting table's read one: queries
+    // answer from that markup, and a miss is a miss. Its scripts are taken out
+    // first, as they are from the page itself, because they are not run and the
+    // parser would read a `</div>` inside a template literal as markup.
+    DOMParser: class {
+      parseFromString(text) {
+        // A JSON payload is on the fetched page as far as a script is concerned,
+        // the way `run` treats the page's own: lifted out and still answerable
+        // by id, because the landing list reads its rows and stamps from one.
+        const inlined = new Map();
+        const markup = String(text).replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi,
+          (all, attributes, source) => {
+            const id = (/\bid\s*=\s*["']([^"']+)["']/.exec(attributes) || [])[1];
+            if (id && /type\s*=\s*["']application\/json["']/i.test(attributes)) {
+              inlined.set(id, source);
+            }
+            return ' ';
+          });
+        return makeDocument(inlined, markup);
+      }
+    },
     EventSource: class {
       constructor() {
         this.onmessage = this.onerror = null;
@@ -1165,8 +1232,12 @@ let input = '';
 process.stdin.setEncoding('utf-8');
 process.stdin.on('data', chunk => { input += chunk; });
 process.stdin.on('end', async () => {
-  const options = JSON.parse(process.argv[3] || '{}');
-  const answer = await run(input, process.argv[2] || 'null', options);
+  // Everything arrives on stdin, the expression and the options included. Linux
+  // caps one argv string at 128 KiB (`MAX_ARG_STRLEN`) and macOS does not, so a
+  // reply carrying a whole page went green on a laptop and answered `Argument
+  // list too long: 'node'` on CI.
+  const asked = JSON.parse(input);
+  const answer = await run(asked.html, asked.expression || 'null', asked.options || {});
   // Written and then left to drain. `process.exit` here truncates the answer on
   // a pipe, and the table's is a hundred kilobytes of markup.
   process.stdout.write(JSON.stringify(answer));

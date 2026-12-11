@@ -698,6 +698,14 @@ def _image(
     # picture and not the page.
     inlined = env.get("assets", {}).get(embed.group(1))
     token.attrSet("src", inlined or links.repo + embed.group(1))
+    if inlined:
+        # The path an inlined picture came from, which its `data:` address no
+        # longer says: a page asked whether it draws a drawing somebody just
+        # saved (`showsDrawing`, the shell) would otherwise answer no on the deck
+        # and the slide preview, the two pages that inline, and stay stale. The
+        # plan's own path and not a link: nothing fetches it, and a deck mailed on
+        # names no directory beside it that will not be there.
+        token.attrSet("data-src", embed.group(1))
     return RendererHTML.image(self, tokens, idx, options, env)
 
 

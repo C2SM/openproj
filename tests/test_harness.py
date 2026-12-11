@@ -253,3 +253,27 @@ def test_no_test_reaches_its_helpers_through_a_tests_package():
         "these import their helpers through a `tests.` package, which exists on a "
         f"laptop and not on the runner: {offenders}"
     )
+
+
+def test_the_driver_takes_a_reply_bigger_than_any_command_line():
+    """A reply the size of a served page reaches the page, on every platform.
+
+    `run_js` used to hand the expression and the options to node as argv, and the
+    options carry the replies, which carry whole pages: the deck refetches
+    itself and the People page refetches `/people`. Linux refuses one argv string
+    over 128 KiB (`MAX_ARG_STRLEN`), macOS only a total over 1 MiB, so two tests
+    in `test_live.py` passed on a laptop and answered `Argument list too long:
+    'node'` on every runner. Two megabytes is past both limits, so this fails on
+    the machine it is run on if the driver ever goes back to argv.
+    """
+    from test_injection import run_js
+
+    big = "x" * (2 * 1024 * 1024)
+    answer = run_js(
+        "<html><body></body></html>",
+        "fetch('/big').then(r => r.text()).then(t => t.length)",
+        page=True,
+        replies=[{"text": big}],
+    )
+    assert answer["errors"] == [], answer["errors"]
+    assert answer["value"] == len(big)

@@ -1397,6 +1397,8 @@ function draw() {
   // a sort just collapsed. It is also the whole of "this does not persist" — a
   // redraw is where the state goes, and there is nowhere else it is kept.
   syncExpanders();
+  // News heard while a cell was open waits for this: a cell closes by redrawing.
+  if (newsWaiting && !editing()) liveAgain();
 }
 // The control bar changed the query string; what that means to a table is a
 // redraw, and to the graph beside it a different set of nodes.
@@ -1742,9 +1744,25 @@ const UNREAD = DATA.unread || {};
 // and in the tooltip that promises one.
 const reads = (row, key) => !(UNREAD[row.kind] || []).includes(key);
 
+// The rows read again, for a reader and a writer alike: plan news redraws a reader's
+// table too, and this lived in the writer's half alone, so a signed-out reader's table
+// threw on every frame and put the banner up for each. Null when there is nothing to draw.
+async function readRows() {
+  const response = await fetch('/api/table.json');
+  if (!response.ok) return null;
+  const fresh = await response.json();
+  if (!fresh || !fresh.rows) return null;
+  DATA.rows = fresh.rows;
+  regroup(fresh.problems || []);
+  summarise();
+  return fresh;
+}
+
 {% if not editable %}
 // A rendered file has no server to save to, so the table is a table.
 const EDITABLE = null;
+// And a reader's has no marks of its own to settle.
+async function refreshRows() { return Boolean(await readRows()); }
 {% else %}
 const BASE = document.getElementById('base');
 const EDITABLE = DATA.editable;
@@ -3465,8 +3483,7 @@ function armLandingPoll() {
     // Never over somebody's typing: the redraw a refresh ends in replaces the
     // whole tbody, and an open editor holds a value that exists nowhere else
     // yet. The poll waits its ten seconds again rather than costing a key.
-    if (WRITING || CREATING || tbody.querySelector('td input, td select')
-        || !document.getElementById('askfor').hidden) { armLandingPoll(); return; }
+    if (editing()) { armLandingPoll(); return; }
     // Guarded, because the fetch rejects in exactly the conditions this poll
     // exists for — a laptop waking onto the tick, a moment offline, a server
     // mid-restart — and the handle is already null by here, so an escaped
@@ -3550,7 +3567,7 @@ addEventListener('openproj:sent', async event => {
   const {id, answer} = event.detail;
   if (!DATA.rows[id]) return;
   markSaved(answer, id);
-  if (WRITING || CREATING || tbody.querySelector('td input, td select')) return;
+  if (editing()) return;
   // The mark first, from what is already here: the row's value is the one sent,
   // so nothing about it waits on the re-read below.
   draw();
@@ -3566,17 +3583,8 @@ async function refreshRows() {
   // payload's arithmetic, and clearing its mark off this answer would show a
   // commit as landed while it exists only on this instance.
   const asked = new Set(UNLANDED.keys());
-  const response = await fetch('/api/table.json');
-  if (!response.ok) return false;
-  const fresh = await response.json();
-  if (!fresh || !fresh.rows) return false;
-  DATA.rows = fresh.rows;
-  regroup(fresh.problems || []);
-  summarise();
-  // The shell's banner compares somebody else's commit against what this page is
-  // showing. A row created here and left out of that list is a change to a row in
-  // front of you that reads as news about somewhere else.
-  window.SHOWING = Object.keys(DATA.rows);
+  const fresh = await readRows();
+  if (!fresh) return false;
   settleMarks(fresh, asked);
   return true;
 }
@@ -3895,11 +3903,43 @@ document.getElementById('blockers').addEventListener('click', event => {
   event.preventDefault();
   update('predicate', 'has_blocker');
 });
-// The banner in the shell has no id in its URL to compare against on this page,
-// because the table shows every record rather than one. So the table says what
-// it is looking at, and "somebody changed the thing in front of you" stays
-// distinguishable from "somebody changed something".
-window.SHOWING = Object.keys(DATA.rows);
+// The shell asks which records this page shows, and `DATA.rows` is asked fresh each time:
+// a row created here and left out of that list would be a change to a row in front of you
+// that reads as news about somewhere else. Everything quiet, because the table draws every
+// field and a redraw from `/api/table.json` is the same read a save here already ends in.
+//
+// Never over an open cell editor, for the landing poll's reason above: the redraw replaces the
+// whole tbody and the editor holds a value that exists nowhere else yet. The news is answered
+// `true` now and kept, and `draw` — which is what closing a cell ends in — runs it.
+let newsWaiting = false;
+// The one question every redraw that nobody asked for puts first: is somebody in the middle of
+// something a replaced tbody would eat — a save in flight, a row being created, an open cell
+// editor, the ask-for form. It was written out at each of three sites, and the news redraw's
+// copy held on the cell alone.
+function editing() {
+  // A reader has none of these to be in the middle of, and `CREATING` and `#askfor` exist
+  // only in a writer's page: asked of a reader's, the question threw.
+  if (!EDITABLE) return false;
+  return WRITING || CREATING || !!tbody.querySelector('td input, td select')
+    || !document.getElementById('askfor').hidden;
+}
+async function redrawFromNews() {
+  if (editing()) { newsWaiting = true; return true; }
+  newsWaiting = false;
+  if (!await refreshRows()) return false;
+  // Asked again after the fetch: a cell opened while it was in the air is about to be eaten
+  // by the redraw. The rows are already read, so only the drawing waits.
+  if (editing()) { newsWaiting = true; return true; }
+  draw();
+  return true;
+}
+// A save ends the hold without a draw of its own where nothing changed on screen, so it is
+// asked again then too.
+addEventListener('openproj:wrote', () => setTimeout(() => {
+  if (newsWaiting && !editing()) draw();
+}, 0));
+if (typeof live === 'function')
+  live({ids: () => Object.keys(DATA.rows), quiet: '*', refresh: redrawFromNews});
 // Column widths, dragged and remembered. The defaults are whatever the browser
 // works out from the content, and are only frozen once somebody drags: measuring
 // them all at that moment is what keeps the other columns where they were.
