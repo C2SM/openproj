@@ -2022,39 +2022,30 @@ input.field, select.field, textarea.field, .datewrap, .refsays {
 input.field[type=checkbox] { width: auto; }
 input.title-field { font-size: 1.4rem; font-weight: 600; margin-bottom: .6rem; }
 /* In the heading's slot the box takes the READ title's metrics, so pressing
-   Write changes what the name is drawn in and never where a line of it sits —
-   measured before this pair: the `<h1>` grew 36px to 44px and pushed the meta
+   Write changes what the name is drawn in and never where a line of it sits.
+   Measured before this rule, the `<h1>` grew 36px to 44px and pushed the meta
    line, the facts column and the document down with it. Font inherited from
-   the `<h1>` (the same glyphs the `.read` span sets), and the padding and
-   border worn OUTSIDE the line box: the negative margins are sized to cancel
-   them exactly, .25rem+1px vertically and .4rem+1px horizontally, which also
-   keeps the first glyph on the x the read title starts at. `flow-root` is
-   load-bearing beside it — without it the negative top margin collapses
-   through the `<h1>` and lifts the heading 5px, the move this pair exists to
+   the `<h1>`, the same glyphs the `.read` span sets. `flow-root` is
+   load-bearing beside it: without it the negative top margin collapses
+   through the `<h1>` and lifts the heading, the move this rule exists to
    remove. The create form keeps the plain rule above: its box sits under the
    words "New record" on a line of its own, with no read title to hold still.
    (0,2,3) over both (0,1,1) field rules, so the slot wins on weight. */
 .record.editing h1 { display: flow-root; }
-/* **The overhang is on the left only, and that is the horizontal scrollbar.**
-   jcanton, 2026-09-16: "switching from preview to edit or side-by-side modes
-   makes a horizontal scroll bar appear, possibly because the text box has line
-   numbers and is wider than computed". It is not the line numbers — it is this
-   box, and it was 7.4px past the right edge of the article in both editing
-   views. Measured by hiding one element at a time inside the filling box: with
-   the title input gone the overflow is 0, with anything else gone it is still 7.
-
-   The rule wanted one thing: the first glyph of the title on the x the read
-   title starts at. The padding and border sit outside the line box to buy that,
-   so the box has to grow and shift LEFT by `.4rem + 1px`. It grew by twice that
-   and shifted by once, which put the same overhang on the right — where it
-   bought nothing, because what a reader lines the right edge up against is
-   nothing at all. It never showed while the article sat inside the body's
-   1.25rem right padding; `.pagefill` clips at the content edge, so the day the
-   page stopped scrolling the page started scrolling sideways. */
+/* An underline and not a box. The box wore its padding and border outside the
+   line, so the glyphs stayed put, and that put it .4rem+1px left of the column,
+   where `.pagefill` clipped its left edge, and .25rem+1px below the line, into
+   the kind chip once the chip moved up to the meta line (jcanton, 2026-12-11:
+   "a slight overlap between the kind chip and the title box lines", "the title
+   box left margin is outside the page"). No side padding and no side border
+   means nothing to hang outside the column, and the top padding is cancelled by
+   the top margin, so the underline is the only thing past the line box, by its
+   own 1px. The full width is also what the width rule wanted: the old box grew
+   past the right edge too, which was the horizontal scrollbar of 2026-09-16. */
 article.record h1 input.title-field {
   font-size: inherit; font-weight: inherit;
-  width: calc(100% + .4rem + 1px);
-  margin: calc(-.25rem - 1px) 0 calc(-.25rem - 1px) calc(-.4rem - 1px);
+  width: 100%; margin: -.25rem 0 -1px; padding: .25rem 0 0;
+  border-width: 0 0 1px; border-radius: 0; background: transparent;
 }
 /* No height and no grip. The box is sized by the column it is in — see
    `article.record.editing .bodywrap` — and `resize: vertical` was a handle whose
