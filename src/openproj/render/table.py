@@ -3917,6 +3917,9 @@ async function redrawFromNews() {
   if (editing()) { newsWaiting = true; return true; }
   newsWaiting = false;
   if (!await refreshRows()) return false;
+  // Asked again after the fetch: a cell opened while it was in the air is about to be eaten
+  // by the redraw. The rows are already read, so only the drawing waits.
+  if (editing()) { newsWaiting = true; return true; }
   draw();
   return true;
 }

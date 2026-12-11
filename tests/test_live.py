@@ -719,6 +719,29 @@ def test_the_table_waits_for_what_somebody_is_doing_and_then_redraws(
     }
 
 
+def test_the_table_is_not_redrawn_over_a_cell_opened_while_it_was_fetching(
+    pages: dict[str, str],
+):
+    record, rows = renamed_rows(pages["table"])
+    answer = {"json": {"rows": rows, "problems": []}}
+    got = live(
+        pages["table"],
+        "const find = tbody.querySelector.bind(tbody); let open = false;"
+        "tbody.querySelector = s => (open && /td input/.test(s) ? {} : find(s));"
+        "const was = fetch; let drawn = 0; const real = draw;"
+        "draw = () => { drawn += 1; return real(); };"
+        "fetch = (u, o) => { open = true; return was(u, o); };"
+        f"frame({{commit: {json.dumps(B)}, changed: [{json.dumps(record)}],"
+        f" moved: {{{json.dumps(record)}: ['title']}}, came: [], went: []}});"
+        "await settle();"
+        "const during = drawn;"
+        "open = false; fetch = was; real(); await settle();"
+        "return {during, banner: !moved.hidden};",
+        replies=[answer, answer],
+    )
+    assert got["value"] == {"during": 0, "banner": False}
+
+
 def bets_of(page: str, new_row: bool = False) -> str:
     """Just the betting table, as a fresh page would carry it: the driver's parser
     recurses on a whole cycle page deeper than node's stack allows. With `new_row`,
@@ -751,22 +774,32 @@ def test_the_betting_table_redraws_without_a_banner(pages: dict[str, str]):
 
 
 def test_the_betting_table_holds_news_during_a_save_and_redraws_after(pages: dict[str, str]):
+    """A real `flush`, over a stubbed PUT: it is flush's own finally that has to
+    run the held refresh, so calling `betRefresh` from the test would pass without it."""
     got = live(
         pages["cycle"],
         "const record = betRows()[0].dataset.id;"
-        f"{ASKED} GOAL_DIRTY = true; FLUSHING = true; betWaiting = false;"
+        f"{ASKED} GOAL_DIRTY = true;"
+        # The PUT is held at a gate, so the news is heard while the Save is in the air.
+        "let open; const gate = new Promise(resolve => { open = resolve; });"
+        "const sent = fetch; fetch = (u, o) => {"
+        " return /^\\/api\\/cycle\\//.test(u) ? gate.then(() => sent(u, o)) : sent(u, o); };"
+        "const saving = flush(true);"
         f"frame({{commit: {json.dumps(B)}, changed: [record],"
         " moved: {[record]: ['status']}, came: [], went: []});"
         "await settle();"
-        "const during = {asked: asked.slice(), banner: !moved.hidden, waiting: betWaiting};"
-        "FLUSHING = false; GOAL_DIRTY = false; ROSTER_DIRTY = false;"
-        "await betRefresh(); await settle();"
+        "const during = {asked: asked.slice(), banner: !moved.hidden};"
+        "open(); await saving; await settle();"
         "return {during, asked, banner: !moved.hidden,"
         " ids: betRows().map(row => row.dataset.id)};",
-        replies=[{"text": bets_of(pages["cycle"], new_row=True)}],
+        replies=[
+            {"json": {"commit": C}},
+            {"text": bets_of(pages["cycle"], new_row=True)},
+        ],
         here="/cycle/37",
     )
-    assert got["value"]["during"] == {"asked": [], "banner": False, "waiting": True}
+    assert got["value"]["during"] == {"asked": [], "banner": False}
+    assert got["value"]["asked"] == ["/api/cycle/37", "/cycle/37"]
     assert got["value"]["banner"] is False
     assert "task-zzzzzz" in got["value"]["ids"]
 
@@ -817,3 +850,22 @@ def test_the_betting_table_and_the_deck_keep_no_timer_of_their_own(pages: dict[s
     for name in ("cycle", "deck"):
         for gone in (r"\bbetPoll\b", r"\bPOLL_MS\b", r"\basked\(\)"):
             assert not re.search(gone, pages[name]), f"{name} still carries {gone}"
+
+
+def test_a_save_that_finishes_runs_the_refresh_it_was_holding(pages: dict[str, str]):
+    """flush's own finally, with nothing else to run it: the shell replays held news
+    on its own schedule, which would hide a finally that no longer re-ran."""
+    got = live(
+        pages["cycle"],
+        f"{ASKED} GOAL_DIRTY = true; betWaiting = true;"
+        "await flush(true); await settle();"
+        "return {asked, banner: !moved.hidden, ids: betRows().map(row => row.dataset.id)};",
+        replies=[
+            {"json": {"commit": C}},
+            {"text": bets_of(pages["cycle"], new_row=True)},
+        ],
+        here="/cycle/37",
+    )
+    assert got["value"]["asked"] == ["/api/cycle/37", "/cycle/37"]
+    assert got["value"]["banner"] is False
+    assert "task-zzzzzz" in got["value"]["ids"]

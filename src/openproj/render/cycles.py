@@ -808,7 +808,7 @@ async function flush(quiet) {
     }
   } finally {
     FLUSHING = false;
-    if (betWaiting) betRefresh();
+    if (betWaiting) betAgain();
   }
   mark();
   if (problems.length) {
@@ -1435,6 +1435,13 @@ function betHeld(row) {
   return PENDING.has(row.dataset.id) || row.contains(document.activeElement);
 }
 
+// The deferred run. The shell was told `true` when the news was kept, so a failure here has
+// nobody left to ask and the page would stay stale in silence: it is the banner instead.
+function betAgain() {
+  const late = () => showMoved({commit: heardHead || ''});
+  betRefresh().then(ok => { if (!ok) late(); }, late);
+}
+
 // True when the rows were brought up to date or will be as soon as what is in the way is done,
 // false when they could not be, which is the shell's banner.
 async function betRefresh() {
@@ -1497,7 +1504,7 @@ async function betRefresh() {
     return false;
   } finally {
     betSwapping = false;
-    if (betWaiting && !FLUSHING) betRefresh();
+    if (betWaiting && !FLUSHING) betAgain();
   }
 }
 
@@ -1511,9 +1518,9 @@ async function betRefresh() {
 if (typeof live === 'function') live({
   ids: () => ['cycle-' + NUMBER].concat(betRows().map(row => row.dataset.id)),
   judge: news => {
-    // Everything changed, so the cycle's own setup did too.
     // An avatar or a drawing is not about a record on this page.
     if (news.about) return 'none';
+    // Everything changed, so the cycle's own setup did too.
     if (news.unknown || !news.moved) return 'loud';
     if ((news.changed || []).includes('cycle-' + NUMBER)) return 'loud';
     const shown = new Set(betRows().map(row => row.dataset.id));
