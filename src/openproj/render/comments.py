@@ -720,6 +720,17 @@ function flash(element) {
   setTimeout(() => element.classList.remove('cm-lit'), 1400);
 }
 
+// Every piece of a quote: one stops at the first `code` or **bold** in it. The
+// first and last close the box at its ends.
+function flashWords(thread) {
+  const marks = [...shownDocument().querySelectorAll(`mark.cm[data-thread="${thread}"]`)];
+  marks.forEach((mark, n) => {
+    mark.classList.toggle('cm-lit-first', n === 0);
+    mark.classList.toggle('cm-lit-last', n === marks.length - 1);
+    flash(mark);
+  });
+}
+
 ARTICLE.addEventListener('click', async event => {
   const mark = event.target.closest('mark.cm');
   if (mark && shownDocument() && shownDocument().contains(mark)) {
@@ -760,10 +771,10 @@ ARTICLE.addEventListener('click', async event => {
     const y = card.getBoundingClientRect().top;
     if (first && doc !== reading() && block && window.showDraftLine) {
       window.showDraftLine(Number(block.dataset.startline), card.dataset.quote, y);
-      flash(first);
+      flashWords(thread);
     } else if (first) {
       levelAt(first, y);
-      flash(first);
+      flashWords(thread);
     }
   } else if (button.classList.contains('cm-reply')) {
     card.querySelectorAll('.cm-draft').forEach(old => old.remove());
@@ -901,7 +912,16 @@ article.record.view-edit .cm-togglerow { visibility: hidden; }
 .cm-toggle .cm-n { font-variant-numeric: tabular-nums; }
 mark.cm { background: var(--comment-mark); color: inherit; padding: 0;
           border-bottom: 2px solid var(--accent); cursor: pointer; }
-mark.cm.cm-lit { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A box over the whole quote, its bottom the underline. Shadows and not an
+   outline, which would close every piece and draw a wall at each `code`. */
+mark.cm.cm-lit { box-shadow: 0 -2px var(--accent); }
+mark.cm.cm-lit.cm-lit-first { box-shadow: 0 -2px var(--accent), -2px 0 var(--accent),
+                                          -2px -2px var(--accent); }
+mark.cm.cm-lit.cm-lit-last { box-shadow: 0 -2px var(--accent), 2px 0 var(--accent),
+                                         2px -2px var(--accent); }
+mark.cm.cm-lit.cm-lit-first.cm-lit-last {
+  box-shadow: 0 -2px var(--accent), -2px 0 var(--accent), -2px -2px var(--accent),
+              2px 0 var(--accent), 2px -2px var(--accent); }
 /* The editor's band on a commented line: Ace draws a `fullLine` marker as a div
    with this class, under the text. */
 .ace_editor .cm-line { position: absolute; background: var(--comment-mark); }
