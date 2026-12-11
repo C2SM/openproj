@@ -1834,24 +1834,47 @@ def test_a_failed_fetch_after_a_session_opened_is_held_not_announced(
     assert got == {"view": "edit", "banner": False, "held": True}
 
 
-def test_the_slide_view_asks_again_for_a_drawing_it_shows(record_pages: dict[str, str]):
-    news = {"commit": B, "changed": [], "came": [], "went": [], "about": "drawing"}
+DRAWING_NEWS = {"commit": B, "changed": [], "came": [], "went": [], "about": "drawing"}
+
+
+def test_the_slide_view_redraws_a_drawing_its_slide_draws(record_pages: dict[str, str]):
+    """The slide preview is drawn by the server with its pictures inlined as `data:`,
+    so nothing on the page names the drawing by address: the slide's own text does,
+    and the redraw is the server's, through `draw`."""
+    inlined = '<div class="slide"><img src="data:image/png;base64,AAAA" alt=""></div>'
     got = live(
         record_pages["slide"],
-        "const asked = []; refreshDrawing = path => asked.push(path);"
+        f"{ASKED} const restamped = []; refreshDrawing = path => restamped.push(path);"
         "document.getElementById('preview').innerHTML ="
-        " '<img src=\"/drawings/draw-0a0b0c.png?v=1\" alt=\"\">';"
-        f"const news = {json.dumps(news)};"
-        "frame({...news, drawing: 'draw-0a0b0c'}); await settle();"
+        " '<img src=\"data:image/png;base64,AAAA\" alt=\"\">';"
+        "document.getElementById('prose').value = 'Before.\\n\\n![](drawings/draw-0a0b0c.png)\\n';"
+        f"const news = {json.dumps(DRAWING_NEWS)};"
         "const elsewhere = planNews({...news, drawing: 'draw-ffffff'}, LIVE);"
-        "refreshDrawing = undefined;"
-        "return {asked, banner: !moved.hidden, elsewhere,"
-        " unable: planNews({...news, drawing: 'draw-0a0b0c'}, LIVE)};",
+        "frame({...news, drawing: 'draw-0a0b0c'}); await settle();"
+        "return {elsewhere, asked, restamped, banner: !moved.hidden,"
+        " drawn: document.getElementById('preview').innerHTML};",
+        replies=[{"json": {"html": inlined}}],
         here=f"/detail/{TASK}",
     )["value"]
-    assert got == {
-        "asked": ["drawings/draw-0a0b0c.png"],
-        "banner": False,
-        "elsewhere": "none",
-        "unable": "loud",
-    }
+    assert got["elsewhere"] == "none"
+    assert got["asked"] == ["/api/slide/preview"], "the slide was not drawn again"
+    assert got["drawn"] == inlined
+    assert got["restamped"] == ["drawings/draw-0a0b0c.png"]
+    assert got["banner"] is False
+
+
+def test_the_slide_view_says_so_where_it_cannot_ask_again(record_pages: dict[str, str]):
+    """The document on the left links the drawing by address; with nothing on the
+    page to ask for it again, keeping the old picture in silence is the one wrong
+    answer."""
+    got = live(
+        record_pages["slide"],
+        "refreshDrawing = undefined;"
+        "document.querySelector('.doc.read').innerHTML ="
+        " '<p><img src=\"/drawings/draw-0a0b0c.png?v=1\" alt=\"\"></p>';"
+        f"frame({{...{json.dumps(DRAWING_NEWS)}, drawing: 'draw-0a0b0c'}}); await settle();"
+        "return !moved.hidden;",
+        replies=[{"json": {"html": ""}}],
+        here=f"/detail/{TASK}",
+    )["value"]
+    assert got is True
