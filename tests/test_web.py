@@ -6760,8 +6760,11 @@ def test_a_hidden_tab_lets_its_stream_go_and_catches_up_when_shown(client: TestC
     from test_injection import run_js
 
     quiet = {"ok": True, "unpushed": 0, "oldest_unpushed_age": None, "parked": 0, "detail": None}
+    page = client.get("/table").text
+    # The first read is the commit the page was drawn from, so it is not news.
+    drawn = re.search(r'data-drawn="([0-9a-f]{40})"', page).group(1)
     answer = run_js(
-        client.get("/table").text,
+        page,
         "(async () => {"
         # Fifty turns and not ten: shown again, the page asks `/api/news` what it
         # missed after the health read, which is a second fetch to settle.
@@ -6781,7 +6784,7 @@ def test_a_hidden_tab_lets_its_stream_go_and_catches_up_when_shown(client: TestC
         "  return {visible, hidden, shown: look()};"
         "})()",
         page=True,
-        health=[{**quiet, "head": "a" * 40}, {**quiet, "head": "b" * 40}],
+        health=[{**quiet, "head": drawn}, {**quiet, "head": "b" * 40}],
     )
 
     assert not answer["errors"], answer["errors"]

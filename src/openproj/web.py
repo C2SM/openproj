@@ -2395,6 +2395,8 @@ def create_app(
         repositories = forges_now(index.repositories)
         if repositories != links.repositories:
             links = links.model_copy(update={"repositories": repositories})
+        if links.drawn_from != commit:
+            links = links.model_copy(update={"drawn_from": commit})
         held = (commit, drawn, index, links)
         return commit, index, links
 

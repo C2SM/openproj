@@ -9,6 +9,7 @@ and asserts on what was called. design/plan-news.md, "The browser half".
 from __future__ import annotations
 
 import json
+import re
 
 import pygit2
 import pytest
@@ -45,6 +46,14 @@ def page(tmp_path_factory: pytest.TempPathFactory) -> str:
     with TestClient(create_app(path, auth="dev", secret=SECRET)) as client:
         client.cookies.set(SESSION_COOKIE, sign_session(ANN, SECRET))
         return client.get("/people").text
+
+
+@pytest.fixture(scope="module")
+def drawn(page: str) -> str:
+    """The commit the page says it was drawn from, which is where its news starts."""
+    found = re.search(r'id="moved"[^>]*data-drawn="([0-9a-f]{40})"', page)
+    assert found, "the page does not say which commit it was drawn from"
+    return found.group(1)
 
 
 def live(page: str, body: str, **options: object) -> dict:
@@ -187,29 +196,26 @@ def test_a_drawing_is_nothing_unless_the_page_judges_it(page: str):
     assert got == {"bare": "none", "judged": "quiet"}
 
 
-def test_a_new_icon_is_swapped_without_a_banner(page: str):
-    fresh = (
-        '<!DOCTYPE html><html><head><link rel="icon" href="data:image/svg+xml,new"></head>'
-        '<body><nav><a class="planmark" href="/"><svg class="planmark-icon" data-new="yes">'
-        '</svg><span class="planname">plan</span></a></nav></body></html>'
-    )
+def test_an_icon_is_nothing_unless_the_page_judges_it(page: str):
+    """`about: icon` is a person's avatar, drawn on the People page alone."""
+    news = change(about="icon")
     answer = live(
         page,
-        f"frame({json.dumps(change(about='icon'))});"
+        f"const bare = planNews({json.dumps(news)}, null);"
+        f"const judged = planNews({json.dumps(news)}, spec({{judge: () => 'quiet'}}));"
+        f"const unjudged = planNews({json.dumps(news)}, spec({{loud: '*', quiet: '*'}}));"
+        f"frame({json.dumps(news)});"
         "await settle();"
-        "return {href: document.querySelector('link[rel=\"icon\"]').getAttribute('href'),"
-        "        mark: document.querySelector('nav a.planmark')"
-        "                .querySelector('.planmark-icon').getAttribute('data-new'),"
-        "        banner: !moved.hidden, calls: spied.length};",
-        replies=[{"text": fresh}],
-        here="/people",
+        "return {bare, judged, unjudged, banner: !moved.hidden, calls: spied.length};",
     )
-    got = answer["value"]
-    assert [call["url"] for call in answer["calls"]] == ["/people"], answer["calls"]
-    assert got["href"] == "data:image/svg+xml,new", "the tab's icon was not swapped"
-    assert got["mark"] == "yes", "the nav's mark was not swapped"
-    assert not got["banner"]
-    assert got["calls"] == 0, "the shell's own swap went to the page's refresh"
+    assert answer["value"] == {
+        "bare": "none",
+        "judged": "quiet",
+        "unjudged": "none",
+        "banner": False,
+        "calls": 0,
+    }
+    assert answer["calls"] == [], "an icon change fetched something"
 
 
 def test_a_comment_is_quiet_news_for_the_record_it_is_on(page: str):
@@ -224,21 +230,63 @@ def test_a_comment_is_quiet_news_for_the_record_it_is_on(page: str):
         "await settle();"
         "return {dispatched, heard: spied, banner: !moved.hidden, head: heardHead};",
     )["value"]
+    drawn_head = got["head"]
     assert got["dispatched"] == {"t": "comments", "record": "task-2", "commit": D}
     assert got["heard"] == [
         {"commit": C, "changed": [], "moved": {"task-1": ["comments"]}, "came": [], "went": []}
     ], "a comment on the page's record was not a refresh, or one elsewhere was"
     assert not got["banner"]
-    assert got["head"] == D, "a comment's commit was not heard, so the poll would ask again"
+    assert drawn_head not in (C, D), "a comment's commit became the head heard"
 
 
-def test_a_save_from_this_tab_is_not_news_although_its_frame_comes_late(page: str):
+def test_a_change_in_a_commit_with_a_comment_is_still_heard(page: str, drawn: str):
+    """An accepted suggestion is one commit that writes a thread and a record.
+    The comments frame goes out at once; the untyped frame for the same commit
+    comes after the diff, and it must not look already heard."""
+    answer = live(
+        page,
+        "live(spec({quiet: ['comments'], loud: ['body']}));"
+        f"frame({{t: 'comments', record: 'task-1', commit: {json.dumps(B)}}});"
+        "await settle();"
+        f"frame({json.dumps(change(B, parent=drawn, moved={'task-1': ['body']}))});"
+        "await settle();"
+        "return {banner: !moved.hidden, calls: spied.length};",
+    )
+    assert answer["value"] == {"banner": True, "calls": 1}, answer["value"]
+    assert answer["news"] == []
+
+
+def test_a_save_before_a_comment_is_heard_although_its_frame_comes_second(page: str, drawn: str):
+    """Save X, then comment C on top of it within the diff's time: C's frame
+    arrives first, then X's. X is on the head heard, and the next commit, on top
+    of C, asks what it missed since X."""
+    missed = change(D, moved={"task-1": ["title"]})
+    answer = live(
+        page,
+        "live(spec({quiet: ['comments', 'status', 'title']}));"
+        f"frame({{t: 'comments', record: 'task-2', commit: {json.dumps(C)}}});"
+        "await settle();"
+        f"frame({json.dumps(change(B, parent=drawn, moved={'task-1': ['status']}))});"
+        "await settle();"
+        f"frame({json.dumps(change(D, parent=C, moved={}))});"
+        "await settle();"
+        "return {heard: spied.map(news => news.moved), banner: !moved.hidden};",
+        replies=[{"json": missed}],
+    )
+    got = answer["value"]
+    assert got["heard"][0] == {"task-1": ["status"]}, "the save before the comment was lost"
+    assert [call["url"] for call in answer["news"]] == [f"/api/news?since={B}"], answer["news"]
+    assert got["heard"][1] == {"task-1": ["title"]}
+    assert not got["banner"]
+
+
+def test_a_save_from_this_tab_is_not_news_although_its_frame_comes_late(page: str, drawn: str):
     answer = live(
         page,
         "live(spec({loud: '*', quiet: '*'}));"
         "dispatchEvent(new Event('openproj:writing'));"
         f"dispatchEvent(new CustomEvent('openproj:wrote', {{detail: {json.dumps(B)}}}));"
-        f"frame({json.dumps(change(B, parent=A, moved={'task-1': ['status']}))});"
+        f"frame({json.dumps(change(B, parent=drawn, moved={'task-1': ['status']}))});"
         "await settle();"
         "const head = heardHead;"
         # The next commit is somebody else's, made on top of ours: no gap.
@@ -302,7 +350,7 @@ def test_a_failed_refresh_puts_up_the_banner(page: str):
     assert got == {"refused": True, "threw": True, "none": True}
 
 
-def test_coming_back_asks_what_was_missed_once(page: str):
+def test_coming_back_asks_what_was_missed_once(page: str, drawn: str):
     missed = change(B, changed=["task-1"], moved={"task-1": ["status"]})
     answer = live(
         page,
@@ -314,19 +362,19 @@ def test_coming_back_asks_what_was_missed_once(page: str):
         "await settle();"
         "return {before, calls: spied.length, moved: spied[0] && spied[0].moved,"
         "        banner: !moved.hidden, head: heardHead};",
-        health=[{**QUIET_DAY, "head": A}, {**QUIET_DAY, "head": B}, {**QUIET_DAY, "head": B}],
+        health=[{**QUIET_DAY, "head": drawn}, {**QUIET_DAY, "head": B}, {**QUIET_DAY, "head": B}],
         replies=[{"json": missed}],
     )
     got = answer["value"]
-    assert got["before"] == A
-    assert [call["url"] for call in answer["news"]] == [f"/api/news?since={A}"]
+    assert got["before"] == drawn
+    assert [call["url"] for call in answer["news"]] == [f"/api/news?since={drawn}"]
     assert got["calls"] == 1, "what the tab missed was not redrawn quietly"
     assert got["moved"] == {"task-1": ["status"]}
     assert not got["banner"]
     assert got["head"] == B
 
 
-def test_a_poll_never_asks_about_a_head_this_tab_made(page: str):
+def test_a_poll_never_asks_about_a_head_this_tab_made(page: str, drawn: str):
     answer = live(
         page,
         "live(spec({loud: '*'}));"
@@ -335,7 +383,7 @@ def test_a_poll_never_asks_about_a_head_this_tab_made(page: str):
         "await readPile();"
         "await settle();"
         "return {banner: !moved.hidden};",
-        health=[{**QUIET_DAY, "head": A}, {**QUIET_DAY, "head": B}],
+        health=[{**QUIET_DAY, "head": drawn}, {**QUIET_DAY, "head": B}],
     )
     assert answer["news"] == [], "the poll asked what moved in this tab's own save"
     assert not answer["value"]["banner"]
@@ -403,3 +451,107 @@ def test_a_shorter_poll_is_asked_for_by_the_page(page: str):
         "        none: (live(null), livePollMs())};",
     )["value"]
     assert got == {"every": 30000, "longer": 60000, "none": 60000}
+
+
+def test_a_commit_between_the_render_and_the_first_poll_is_heard(page: str, drawn: str):
+    """The first health read used to be where the page's news started, so a
+    commit that landed after the render and before it was taken as heard, and
+    its frame, arriving later still, was dropped. The page starts from the commit
+    it was drawn from, asks what moved since, and hears that frame once."""
+    # Registered the way a page does, at the top level of a script that runs
+    # before the shell's first health read.
+    registers = (
+        "<script>live({ids: () => ['task-1'], quiet: ['status'], refresh: async news => {"
+        " (window.refreshed ||= []).push(news); return true; }});</script>"
+    )
+    at = page.index('<div id="moved"')
+    missed = change(B, moved={"task-1": ["status"]})
+    answer = live(
+        page[:at] + registers + page[at:],
+        f"frame({json.dumps(change(B, parent=drawn, moved={'task-1': ['status']}))});"
+        "await settle();"
+        "return {calls: (window.refreshed || []).length, banner: !moved.hidden};",
+        health=[{**QUIET_DAY, "head": B}],
+        replies=[{"json": missed}],
+    )
+    assert [call["url"] for call in answer["news"]] == [f"/api/news?since={drawn}"]
+    assert answer["value"] == {"calls": 1, "banner": False}
+
+
+def test_a_guessed_head_never_hides_a_frame(page: str):
+    """A page that does not know what it was drawn from starts from its first
+    health read, and a frame for that head, made on a commit before it, is news
+    that page has not had."""
+    blind = re.sub(r' data-drawn="[0-9a-f]{40}"', "", page)
+    answer = live(
+        blind,
+        "live(spec({quiet: ['status']}));"
+        "await readPile();"
+        "await settle();"
+        "const guessed = heardHead;"
+        f"frame({json.dumps(change(B, parent=A, moved={'task-1': ['status']}))});"
+        "await settle();"
+        "return {guessed, calls: spied.length, banner: !moved.hidden};",
+        health=[{**QUIET_DAY, "head": B}],
+    )
+    assert answer["value"] == {"guessed": B, "calls": 1, "banner": False}
+    assert answer["news"] == []
+
+
+def test_a_page_whose_callbacks_throw_still_gets_the_banner(page: str):
+    got = live(
+        page,
+        "live({ids: () => { throw new Error('ids'); }, loud: '*'});"
+        f"frame({json.dumps(change(B, moved={'task-1': ['status']}))});"
+        "await settle();"
+        "const ids = !moved.hidden; moved.hidden = true;"
+        "live({judge: () => { throw new Error('judge'); }});"
+        f"frame({json.dumps(change(C, moved={'task-1': ['status']}))});"
+        "await settle();"
+        "const judge = !moved.hidden; moved.hidden = true;"
+        # A refresh that fails, on a page whose ids throw when the banner asks.
+        "let calls = 0;"
+        "live({judge: () => 'quiet', ids: () => { throw new Error('ids'); },"
+        "      refresh: async () => { calls++; return false; }});"
+        f"frame({json.dumps(change(D, changed=['task-1'], moved={'task-1': ['status']}))});"
+        "await settle();"
+        "const failed = !moved.hidden && moved.innerHTML.includes('movedgo');"
+        "moved.hidden = true; moved.innerHTML = '';"
+        # Held behind a write, and the throw comes when the hold is let go.
+        "live({judge: news => { if (news.commit === '1') throw new Error('held');"
+        "                       return 'loud'; }});"
+        "dispatchEvent(new Event('openproj:writing'));"
+        f"frame({json.dumps(change('1'))});"
+        f"frame({json.dumps(change('2'))});"
+        "dispatchEvent(new CustomEvent('openproj:wrote', {detail: null}));"
+        "await settle();"
+        "return {ids, judge, failed, calls, held: !moved.hidden, last: movedShowing,"
+        "        waiting: movedHeld.length};",
+    )["value"]
+    assert got == {
+        "ids": True,
+        "judge": True,
+        "failed": True,
+        "calls": 1,
+        "held": True,
+        "last": "2",
+        "waiting": 0,
+    }
+
+
+def test_a_drawing_waiting_behind_a_refresh_keeps_its_id(page: str):
+    got = live(
+        page,
+        "let release; const gate = new Promise(done => { release = done; });"
+        "live({ids: () => ['t1'], judge: news => 'quiet', refresh: async news => {"
+        "  spied.push(news); if (spied.length === 1) await gate; return true; }});"
+        f"frame({json.dumps(change('1', moved={'t1': ['status']}))});"
+        "await settle();"
+        f"frame({json.dumps(change('2', about='drawing', drawing='drawing-a'))});"
+        f"frame({json.dumps(change('3', moved={'t1': ['title']}))});"
+        f"frame({json.dumps(change('4', about='drawing', drawing='drawing-b'))});"
+        "release();"
+        "await settle();"
+        "return spied.map(news => news.drawing || news.commit);",
+    )["value"]
+    assert got == ["1", "drawing-a", "3", "drawing-b"]
