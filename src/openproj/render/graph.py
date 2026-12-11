@@ -1364,6 +1364,81 @@ addEventListener('openproj:filter', applyFilter);
 CLEAR.onclick = () => { focusOn(null); clearFilters(); };
 applyFilter();
 
+// --- somebody else's save ----------------------------------------------------
+//
+// What a node shows is repainted where the node already is; anything that would
+// move a box is the banner. Laying the graph out again moves every box under the
+// reader, which is the disruption a quiet redraw exists to avoid, so this path
+// never asks for a layout (design/plan-news.md, "The graph").
+//
+// A judge and not a list of keys, because the keys cannot say everything this
+// canvas draws. A row carries `blocked_by`, a COUNT of unfinished blockers, and
+// no list: a dependency on a finished record moves no key on any row, and the
+// edge would never have been drawn. Such a save is still in `changed`, so a
+// record whose file changed is asked about even when no key moved, and the
+// refresh below compares the structure itself. `blocked_by` is not loud either:
+// it also falls when a blocker is finished, which is a status somebody set.
+function graphNews(news) {
+  // No drawing and no avatar is drawn on this canvas.
+  if (news.about) return 'none';
+  if (news.unknown || !news.moved) return 'loud';
+  const here = new Set(cy.nodes().map(node => node.id()));
+  if ((news.went || []).some(id => here.has(id))) return 'loud';
+  // A record that came may be an issue or a note, which this canvas never draws:
+  // the refresh is what knows whether a node arrived.
+  let said = (news.came || []).length ? 'quiet' : 'none';
+  for (const [id, keys] of Object.entries(news.moved)) {
+    if (!here.has(id)) continue;
+    if (keys.includes('parent')) return 'loud';
+    // The body is drawn nowhere here, and the page is megabytes to fetch for it.
+    if (keys.some(key => key !== 'body')) said = 'quiet';
+  }
+  if ((news.changed || []).some(id => here.has(id) && !news.moved[id])) said = 'quiet';
+  return said;
+}
+
+const setOf = list => [...(list || [])].sort().join(' ');
+
+// `false` for anything a repaint cannot draw, which is the shell's banner. All or
+// nothing: a node changed and its neighbour left as it was is a canvas that
+// agrees with no commit at all.
+async function graphRefresh() {
+  if (!LOADED) return false;
+  const answer = await fetch(location.pathname + location.search,
+                             {headers: {'accept': 'text/html'}});
+  if (!answer.ok) return false;
+  const fresh = new DOMParser().parseFromString(await answer.text(), 'text/html');
+  const rows = JSON.parse(fresh.getElementById('elements').textContent)
+    .map(element => element.data).filter(data => !('source' in data));
+  if (rows.length !== cy.nodes().length) return false;
+  // The focus is structure, and structure is what this compares first, so a node
+  // outside it cannot change what is kept.
+  const focused = focusKeeps();
+  for (const row of rows) {
+    const node = cy.getElementById(row.id);
+    if (!node.length) return false;
+    const was = node.data();
+    if ((was.parent || null) !== (row.parent || null)) return false;
+    // The graph's own list, not the row's count, and as a set: an edge is one
+    // whichever order the file lists it in.
+    if (setOf(was.depends_on) !== setOf(row.depends_on)) return false;
+    // A node entering or leaving the filter changes what is laid out, and only a
+    // layout can place it.
+    if ((!focused || focused.has(row.id)) && matches(was) !== matches(row)) return false;
+  }
+  // `data()` will not set `id` or `parent`, and both were just compared equal.
+  // Setting the rest restyles each node from its own mappers, so the fill, the
+  // marks and a box's measured name follow; no position is touched.
+  cy.batch(() => rows.forEach(row => cy.getElementById(row.id).data(row)));
+  drawFocus();
+  if (!NOTHING.hidden) drawNothing();
+  return true;
+}
+
+// No `ids`: they would make the banner say "This was just changed", which on a
+// page drawing the whole plan is every save. The export has no `live`.
+if (typeof live === 'function') live({judge: graphNews, refresh: graphRefresh});
+
 // The canvas changed shape. Cytoscape holds the size it measured when it was
 // built and goes on drawing at it, so the box and the drawing disagree until it
 // is told — a wider window drew the same picture in the same corner with a white

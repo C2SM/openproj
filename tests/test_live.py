@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_injection import run_js
 from test_store import commit_directly
-from test_web import ANN, SECRET, SEED, SESSION_COOKIE
+from test_web import ANN, DONE, OTHER, PITCH, SECRET, SEED, SESSION_COOKIE
 
 from openproj.auth import sign_session
 from openproj.web import create_app
@@ -641,6 +641,7 @@ def pages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
             "cycle": client.get("/cycle/37").text,
             "deck": client.get("/deck/37").text,
             "records": client.get("/").text,
+            "graph": client.get("/graph").text,
         }
 
 
@@ -1073,3 +1074,207 @@ def test_a_redraw_does_not_say_the_same_no_match_again(pages: dict[str, str]):
         replies=[reply],
     )
     assert len(got["value"]["said"]) == 1 and got["value"]["said"][0]
+
+
+# The graph, built headless. The driver has no canvas, and cytoscape's renderer
+# throws on its first `insertBefore` before `cy` exists, so nothing after the
+# constructor ran and the page registered nothing. Headless keeps what the quiet
+# path is about: the data, the styles computed from it, and which nodes are shown.
+HEADLESS = (
+    "<script>const drawsInto = cytoscape; cytoscape = options => drawsInto("
+    "{...options, container: undefined, headless: true, styleEnabled: true});</script>"
+)
+
+# Every way this page could re-lay itself out, counted from here on.
+LAID = (
+    "let laid = 0; const laysOut = relayout, laysSoon = layoutSoon;"
+    " relayout = (...a) => { laid += 1; return laysOut(...a); };"
+    " layoutSoon = (...a) => { laid += 1; return laysSoon(...a); };"
+)
+
+
+def headless(page: str) -> str:
+    at = page.index("The Cytoscape Consortium")
+    end = page.index("</script>", at) + len("</script>")
+    return page[:end] + HEADLESS + page[end:]
+
+
+def elements_of(page: str) -> list[dict]:
+    found = re.search(r'<script id="elements" type="application/json">(.*?)</script>', page, re.S)
+    assert found, "the graph page carries no elements"
+    return json.loads(found.group(1))
+
+
+def graph_answer(page: str, edit) -> dict:
+    """The graph's own elements after somebody else's save, and only them: the
+    driver overflows its stack parsing a whole page."""
+    elements = elements_of(page)
+    edit(elements)
+    script = f'<script id="elements" type="application/json">{json.dumps(elements)}</script>'
+    return {"text": script}
+
+
+def node(elements: list[dict], record: str) -> dict:
+    return next(e["data"] for e in elements if e["data"].get("id") == record)
+
+
+def graph_news(**moved: list[str]) -> str:
+    news = change(changed=sorted(moved), moved=moved)
+    return f"frame({json.dumps(news)}); await settle();"
+
+
+def test_a_new_status_is_repainted_where_the_node_already_is(pages: dict[str, str]):
+    def edit(elements):
+        node(elements, OTHER)["status"] = "in_progress"
+        node(elements, PITCH).update(title="Renamed box", label="Renamed box")
+
+    got = live(
+        headless(pages["graph"]),
+        f"{ASKED} {LAID}"
+        f"const other = cy.getElementById({json.dumps(OTHER)}),"
+        f" box = cy.getElementById({json.dumps(PITCH)});"
+        "const marks = other.style('background-image');"
+        + graph_news(**{OTHER: ["status"], PITCH: ["name", "search", "title"]})
+        + "return {banner: !moved.hidden, asked, laid, status: other.data('status'),"
+        " remarked: other.style('background-image') !== marks, label: box.style('label'),"
+        " shown: cy.nodes(':visible').length, all: cy.nodes().length};",
+        replies=[graph_answer(pages["graph"], edit)],
+        here="/graph",
+    )["value"]
+    assert got["banner"] is False
+    assert got["asked"] == ["/graph"]
+    assert got["status"] == "in_progress"
+    assert got["remarked"], "the node holds the new status and still draws the old marks"
+    assert got["label"].endswith("Renamed box"), "a box's name was not redrawn"
+    assert got["laid"] == 0, "a repaint laid the graph out again"
+    assert got["shown"] == got["all"]
+
+
+def test_a_new_parent_is_a_banner(pages: dict[str, str]):
+    got = live(
+        headless(pages["graph"]),
+        f"{ASKED} {LAID}"
+        + graph_news(**{OTHER: ["out_to", "parent", "pitch", "pitch_title"]})
+        + f"return {{banner: !moved.hidden, asked, laid, html: moved.innerHTML,"
+        f" parent: cy.getElementById({json.dumps(OTHER)}).data('parent')}};",
+        here="/graph",
+    )["value"]
+    assert got["banner"], "a node changed box and the graph said nothing"
+    assert "The plan changed." in got["html"]
+    assert got["asked"] == [], "a change the graph cannot take quietly was fetched anyway"
+    assert got["laid"] == 0
+    assert got["parent"] == PITCH
+
+
+def test_a_status_that_takes_a_node_out_of_the_filter_is_a_banner(pages: dict[str, str]):
+    def edit(elements):
+        node(elements, OTHER)["status"] = "in_progress"
+
+    got = live(
+        headless(pages["graph"]),
+        f"{ASKED} {LAID}"
+        f"const other = cy.getElementById({json.dumps(OTHER)});"
+        "const before = other.visible();"
+        + graph_news(**{OTHER: ["status"]})
+        + "return {before, banner: !moved.hidden, asked, laid, status: other.data('status')};",
+        replies=[graph_answer(pages["graph"], edit)],
+        here="/graph?status=ready",
+    )["value"]
+    assert got["before"], "the filter does not show the node, so nothing leaves it"
+    assert got["banner"], "a node left the filter and the graph said nothing"
+    assert got["asked"] == ["/graph?status=ready"]
+    assert got["status"] == "ready", "the graph took part of a frame it could not take whole"
+    assert got["laid"] == 0
+
+
+def test_a_dependency_that_moves_no_row_key_is_still_a_banner(pages: dict[str, str]):
+    """A dependency on a finished record changes no key on any row: `blocked_by`
+    counts unfinished blockers, and nothing waits any longer than it did. The
+    file changed all the same, and the graph draws the edge."""
+
+    def edit(elements):
+        node(elements, OTHER)["depends_on"] = [DONE]
+        elements.append({"data": {"source": DONE, "target": OTHER, "kind": "depends"}})
+
+    news = change(changed=[OTHER])
+    got = live(
+        headless(pages["graph"]),
+        f"{ASKED} {LAID} frame({json.dumps(news)}); await settle();"
+        f"return {{banner: !moved.hidden, asked, laid, edges: cy.edges().length}};",
+        replies=[graph_answer(pages["graph"], edit)],
+        here="/graph",
+    )["value"]
+    assert got["banner"], "a new edge reached the graph and was not drawn or announced"
+    assert got["asked"] == ["/graph"]
+    assert got["laid"] == 0
+    assert got["edges"] == 0
+
+
+def test_a_new_body_is_nothing_to_the_graph(pages: dict[str, str]):
+    got = live(
+        headless(pages["graph"]),
+        f"{ASKED} " + graph_news(**{OTHER: ["body"]}) + "return {banner: !moved.hidden, asked};",
+        here="/graph",
+    )["value"]
+    assert got == {"banner": False, "asked": []}
+
+
+# In Chrome, after the first layout: where every box is, and the pixel just inside
+# the right-hand edge of one card. Then somebody else's status change, answered by
+# a stubbed fetch, and the same two readings once cytoscape has drawn a frame.
+_REPAINT_IN_CHROME = """
+<script>
+setTimeout(async () => {
+  const card = cy.getElementById(%(record)s);
+  const frames = () => new Promise(done =>
+    requestAnimationFrame(() => requestAnimationFrame(done)));
+  const where = () => Object.fromEntries(cy.nodes().map(n => [n.id(), n.renderedPosition()]));
+  const pixel = () => {
+    const at = card.renderedPosition(), z = cy.zoom();
+    const x = Math.round(at.x + 70 * z), y = Math.round(at.y);
+    return [...document.querySelectorAll('#cy canvas')].map(canvas =>
+      [...canvas.getContext('2d').getImageData(x, y, 1, 1).data].join(','));
+  };
+  await frames();
+  const before = {where: where(), pixel: pixel()};
+  window.fetch = () => Promise.resolve(
+    {ok: true, text: () => Promise.resolve(%(answer)s)});
+  onPlanNews({data: JSON.stringify(%(news)s)});
+  await new Promise(resolve => setTimeout(resolve, 300));
+  await frames();
+  window.REPORT = {before, after: {where: where(), pixel: pixel()}, banner: !moved.hidden,
+                   status: card.data('status')};
+}, 1500);
+</script>
+"""
+
+
+def test_a_repaint_in_chrome_moves_no_box_and_changes_the_fill(
+    pages: dict[str, str], tmp_path
+):
+    """The fill as painted, and not as resolved. Cytoscape paints on an animation
+    frame, and `measured_in` cannot ask this: under its virtual clock no frame
+    runs after load, so there the resolved fill was already the new colour over
+    a canvas still holding the old one, and even a pan left every pixel where it
+    was. `in_a_live_page` runs on a real clock."""
+    from browser import chrome, in_a_live_page
+
+    def edit(elements):
+        node(elements, OTHER)["status"] = "in_progress"
+
+    script = _REPAINT_IN_CHROME % {
+        "record": json.dumps(OTHER),
+        # Written `<\\/` in the script, or the answer's own `</script>` ends it.
+        "answer": json.dumps(graph_answer(pages["graph"], edit)["text"]).replace("</", "<\\/"),
+        "news": json.dumps(change(changed=[OTHER], moved={OTHER: ["status"]})),
+    }
+    where = tmp_path / "graph.html"
+    where.write_text(pages["graph"].replace("</body>", script + "</body>"))
+    got, said = in_a_live_page(chrome(), where.as_uri(), "window.REPORT", tmp_path / "profile")
+    assert got, f"the page reported nothing: {said}"
+    assert got["status"] == "in_progress"
+    assert got["banner"] is False
+    assert got["after"]["where"] == got["before"]["where"], "a repaint moved a box"
+    assert got["after"]["pixel"] != got["before"]["pixel"], (
+        f"the card's fill was not repainted: {got['before']['pixel']}"
+    )
