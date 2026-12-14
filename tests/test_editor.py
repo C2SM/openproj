@@ -8151,6 +8151,76 @@ def test_the_banners_reload_keeps_the_reading_view_where_it_was(
     )
 
 
+# The reading view with Section 40 scrolled to the top of its pane, and where that
+# heading is now. Both through one expression so a reload can sit between them.
+_READ_AT_FORTY = "(async () => {" + _SCROLLER_OF + r"""
+showView('view');
+await new Promise(r => setTimeout(r, 200));
+pane.scrollTop += offset();
+await new Promise(r => setTimeout(r, 200));
+return {view: VIEW, scrolled: pane.scrollTop, offset: offset()};
+})()"""
+
+_WHERE_FORTY_IS = "(async () => {" + _SCROLLER_OF + r"""
+await new Promise(r => setTimeout(r, 600));
+return {view: VIEW, offset: offset(), resumes: RESUMES,
+        line: parseFloat(getComputedStyle(heading.nextElementSibling).lineHeight)};
+})()"""
+
+_READY = "typeof RESUMES === 'boolean' && document.readyState === 'complete'"
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["plain", "view-link"])
+def test_a_reload_while_reading_comes_back_to_the_line(
+    client: TestClient, tmp_path: Path, linked: bool
+):
+    """jcanton, 2026-12-14: Cmd-R in the reading view went to the top, while the
+    banner's reload kept the line. `pagehide` handed a session across any reload
+    and returned early for the reading view. The `?view` link is the second case
+    because a reload keeps the query string, and that branch landed nothing.
+
+    Another page opened afterwards must not land at the line, for the reason the
+    session's test gives: `pagehide` fires on every way out, not only a reload.
+    """
+    page = client.get(f"/detail/{TASK}{PLAIN}").text
+    page = re.sub(
+        r'(<div class="doc read syntax">).*?(</div>)',
+        lambda found: found.group(1) + str(preview_html(_SECTIONED_BODY)) + found.group(2),
+        page,
+        count=1,
+        flags=re.DOTALL,
+    )
+    page = _before_the_page_runs(page, _NO_STREAM)
+    here = tmp_path / "here.html"
+    there = tmp_path / "there.html"
+    here.write_text(page)
+    there.write_text(page)
+    query = PLAIN + ("&view" if linked else "")
+    with _devtools(chrome(), here.as_uri() + query, tmp_path / "p", DRAWING_WINDOW) as (call, _):
+        _until(call, _READY)
+        read = _evaluated(call, _READ_AT_FORTY)
+        call("Page.reload")
+        time.sleep(1)
+        _until(call, _READY)
+        back = _evaluated(call, _WHERE_FORTY_IS)
+        call("Page.navigate", {"url": there.as_uri() + query})
+        time.sleep(1)
+        _until(call, "location.pathname.endsWith('there.html') && (" + _READY + ")")
+        elsewhere = _evaluated(call, _WHERE_FORTY_IS)
+
+    assert read["view"] == "view" and read["scrolled"] > 1000 and abs(read["offset"]) < 2, (
+        f"the heading was never scrolled to the top of the pane, so this asked nothing: {read}"
+    )
+    assert back["view"] == "view", back
+    assert abs(back["offset"]) <= back["line"], (
+        f"the reload put the heading {back['offset']:.0f}px from the top of the pane, "
+        f"more than a line ({back['line']:.0f}px): {back}"
+    )
+    assert not elsewhere["resumes"] and elsewhere["offset"] > 1000, (
+        f"another page opened afterwards landed on the line this one was left at: {elsewhere}"
+    )
+
+
 _KEYMAP_KEPT = r"""
   flipEditing();
   await new Promise(r => setTimeout(r, 300));

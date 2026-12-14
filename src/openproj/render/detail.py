@@ -1316,9 +1316,13 @@ function topLine() {
 // this unload: `freshen` writes "land on the read view" and reloads while `VIEW`
 // still names the session it is leaving, and writing the session here would
 // reload straight back into the editor.
+//
+// The reading view too (jcanton, 2026-12-14): it scrolls inside a pane, which a
+// browser does not put back, so Cmd-R there landed at the top while the
+// banner's reload kept the line. `keepView` writes nothing on the create form.
 addEventListener('pagehide', () => {
   if (forThisTab.get(RESUMED, '')) return;
-  if (VIEW !== 'edit' && VIEW !== 'both') return;
+  if (VIEW !== 'edit' && VIEW !== 'both' && VIEW !== 'view') return;
   keepView();
   forThisTab.set(RESUMED_FOR, location.pathname);
 });
@@ -1435,28 +1439,30 @@ function stillBehind() {
 // preview however you had left the last one. jcanton, 2026-11-28: "going back to
 // reading mode is just one click/shortcut away". Not on a phone, where a session
 // is Write over the whole window and would cover every record anybody taps.
+// Back onto the reading view at the line it was on, once the document has its
+// height: after `load`, which waits for the pictures in it, and after the
+// typeface, which rewraps every paragraph. Asked of the map at that moment and
+// not before, because a map taken over a document still laying itself out puts
+// the line wherever the unloaded pictures left it.
+function landReading() {
+  if (!RESUMING_AT) return;
+  const land = () => readingPane().scrollTo(0, pixelOfLine(readingMap(), RESUMING_AT));
+  const laid = () => (document.fonts ? document.fonts.ready : Promise.resolve()).then(land);
+  if (document.readyState === 'complete') laid();
+  else addEventListener('load', laid, {once: true});
+}
+
 if (VIEW_LINKED) {
   // `?view` is a sessionless read link: it lands on the page, not in a
   // session. `?edit` and `?both` are views OF a session and `showView` opens
   // the session they are views of — including for the editor switch, which
   // re-adds the flag when it reloads so the session survives the navigation.
   showView(VIEW_LINKED);
+  // A reload keeps the query string, so Cmd-R on a `?view` link comes here.
+  if (VIEW_LINKED === 'view' && RESUMING === 'view') landReading();
 } else if (RESUMING === 'view') {
-  // Back onto the reading view at the line it was on, once the document has its
-  // height: after `load`, which waits for the pictures in it, and after the
-  // typeface, which rewraps every paragraph. Asked of the map at that moment
-  // and not before, because a map taken over a document still laying itself
-  // out puts the line wherever the unloaded pictures left it.
   showView('view');
-  if (RESUMING_AT) {
-    const land = () => {
-      const pane = readingPane();
-      pane.scrollTo(0, pixelOfLine(readingMap(), RESUMING_AT));
-    };
-    const laid = () => (document.fonts ? document.fonts.ready : Promise.resolve()).then(land);
-    if (document.readyState === 'complete') laid();
-    else addEventListener('load', laid, {once: true});
-  }
+  landReading();
 } else if (RESUMING) {
   // This tab reloaded itself out of a session a moment ago. It goes back into
   // the view it was in, which is the whole of what `keepView` above wrote down.

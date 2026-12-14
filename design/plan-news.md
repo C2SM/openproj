@@ -250,7 +250,9 @@ field box, the chips and the derived panels, leaving the body and the comments
 alone. The banner's reload keeps the line at the top of the reading pane,
 through the same `previewMap` the split view scrolls by, measured over the
 reading pane's `data-startline` blocks. `keepView` stops returning early in
-reading mode, and `freshen`'s reload keeps the line the same way.
+reading mode, and `freshen`'s reload keeps the line the same way. So does
+Cmd-R: the `pagehide` that hands a session across any reload hands the reading
+view across too, and counts only on a reload of the same path.
 
 **The graph.** For each moved node, `node.data(row)` with the new row and a
 style update; no layout. Before that, `matches()` is asked of the old and the
