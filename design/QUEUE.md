@@ -267,9 +267,8 @@ and each says why it is still here.
   banner's reload and for Cmd-R alike, and nowhere else. The table, the records
   lists, `/detail`, the cycle page and the cycles index scroll inside a box the
   browser does not restore, so their banner and a reload both send the reader to
-  the top. The
-  graph forgets its pan and zoom. The timeline opens on today by design. Read
-  off the code, not measured in a browser.
+  the top. The graph forgets its pan and zoom. The timeline opens on today by
+  design. Read off the code, not measured in a browser.
 
 - **The review deck**, awaiting jcanton's feedback after a proper read.
 
