@@ -262,6 +262,14 @@ def _parser() -> argparse.ArgumentParser:
         "the plan moved under whoever typed it.",
     )
     rekind.add_argument(
+        "--parent",
+        metavar="ID",
+        help="file it under this record as part of the change, or nowhere with "
+        "--parent ''. For the record whose parent cannot hold its new kind: a "
+        "project under a product cannot become a pitch where it stands, and "
+        "cannot be moved under a project first either.",
+    )
+    rekind.add_argument(
         "--commit",
         action="store_true",
         help="commit the whole change as one commit, authored by your git "
@@ -671,10 +679,20 @@ def _rekind(args) -> int:
         print(f"blocker: no record {record_id!r}")
         return 1
 
-    refusals, drops = rekind_plan(index, record, kind)
+    moving = args.parent is not None
+    parent = args.parent or None
+    if moving:
+        refusals, drops = rekind_plan(index, record, kind, parent)
+    else:
+        refusals, drops = rekind_plan(index, record, kind)
     for refusal in refusals:
         print(f"blocker: {refusal}")
     if refusals:
+        if not moving and record.parent:
+            print(
+                "say --parent ID to file it somewhere else as part of the change, "
+                "or --parent '' for nowhere"
+            )
         print("nothing written")
         return 1
 
@@ -703,7 +721,10 @@ def _rekind(args) -> int:
 
     new_id = mint_id(kind, {one.stem for one in repo.glob(f"{DIRECTORY[kind]}/*.md")})
     content = patch_text(
-        path.read_text(encoding="utf-8"), {"id": new_id, "kind": kind}, None, drops
+        path.read_text(encoding="utf-8"),
+        {"id": new_id, "kind": kind, **({"parent": parent} if moving and parent else {})},
+        None,
+        [*drops, "parent"] if moving and not parent else drops,
     )
     try:
         candidate = parse_text(content, new_id)
