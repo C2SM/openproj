@@ -1885,12 +1885,21 @@ _DETAIL = """
       Classes and not ids, for the reason the delete control's own comment gives:
       this page can hold every record in the plan at once, and a control resolved
       by `getElementById` acts on whichever record happens to be first. -#}
-  <div class="rekinding" hidden>
+  <div class="rekinding" data-parent="{{ e.parent or '' }}" hidden>
     <p class="asking">Make <strong>{{ e.title }}</strong>
       <span class="into"></span>?</p>
     <p class="reach">The id carries the kind, so this makes a NEW record and
       retires <code>{{ e.id }}</code>. Everything filed under it or waiting on it
       is repointed in the same commit; the old id stops resolving.</p>
+    {#- Where it goes, when where it is cannot hold the new kind. A project
+        under a product cannot become a pitch there, and could not be moved
+        under a project first either — a project is not filed under a project
+        — so the only way through was to take the parent off, Save, and come
+        back: two commits for one decision. The script fills and shows this
+        only for a kind the current parent cannot hold, and the choice lands
+        in the same commit as the change. -#}
+    <p class="refile" hidden><label><span class="refilewhy"></span>
+      <select class="refileto" autocomplete="off"></select></label></p>
     <p class="why" role="alert" hidden></p>
     <span class="acts">
       <button type="button" class="really">Change it</button>
@@ -3142,6 +3151,28 @@ for (const article of document.querySelectorAll('article.record')) {
   const why = ask.querySelector('.why');
   const acts = ask.querySelector('.acts');
   const going = ask.querySelector('button.really');
+  const refile = ask.querySelector('.refile');
+  const refileWhy = ask.querySelector('.refilewhy');
+  const refileTo = ask.querySelector('select.refileto');
+  // `model.PARENT_KINDS` and every record that can hold another, shipped rather
+  // than retyped: which parent fits which kind is the ladder's question, and a
+  // second spelling of it here would be the one nobody updates.
+  const ladder = {{ refile|tojson }};
+  const holders = new Map(ladder.holders.map(one => [one.id, one]));
+  // This record and everything below it, which a refile may not name: filed
+  // under its own child is a loop, and the server would refuse it as one.
+  const below = new Set([article.id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const one of ladder.holders) {
+      if (one.parent && below.has(one.parent) && !below.has(one.id)) {
+        below.add(one.id);
+        grew = true;
+      }
+    }
+  }
+  // Whether the change carries a new parent: only while the picker is shown.
+  const refiling = () => !refile.hidden;
   // What the server said would be lost, once it has said it. Cleared whenever
   // the question changes, so a confirmation collected for one kind can never be
   // spent on another.
@@ -3157,9 +3188,53 @@ for (const article of document.querySelectorAll('article.record')) {
     acts.hidden = false;
     losing = null;
     going.textContent = 'Change it';
+    going.disabled = false;
+    refile.hidden = true;
+    refileTo.replaceChildren();
     picker.value = '';
   };
   resting();
+
+  // Offers a new parent when the one this record has cannot hold `kind`, and
+  // says nothing otherwise. Options are built with `new Option`, which sets
+  // text and never markup, so a title is drawn as the words it is.
+  const offerParents = (kind, word) => {
+    const now = ask.dataset.parent;
+    const above = holders.get(now);
+    const fits = ladder.under[kind] || [];
+    refileTo.replaceChildren();
+    refile.hidden = !now || Boolean(above && fits.includes(above.kind));
+    going.disabled = !refile.hidden;
+    if (refile.hidden) return;
+    refileWhy.textContent = above
+      ? `${word} cannot be filed under ${/^[aeiou]/i.test(above.kind) ? 'an' : 'a'} `
+        + `${above.kind}, so it leaves ${above.title}. File it under`
+      : `Its parent ${now} cannot hold it. File it under`;
+    refileTo.append(new Option('Choose…', ''), new Option('Nothing — no parent', 'none'));
+    const near = [];
+    const far = [];
+    for (const one of ladder.holders) {
+      if (!fits.includes(one.kind) || below.has(one.id)) continue;
+      // Beside it first: a project under ICON4Py turning into a pitch is nearly
+      // always going into one of ICON4Py's other projects.
+      (above && one.parent === above.id ? near : far)
+        .push(new Option(`${one.title} (${one.kind})`, one.id));
+    }
+    for (const [label, options] of [
+      [above ? `In ${above.title}` : '', near],
+      [near.length ? 'Elsewhere' : '', far],
+    ]) {
+      if (!options.length) continue;
+      if (!label) { refileTo.append(...options); continue; }
+      const group = document.createElement('optgroup');
+      group.label = label;
+      group.append(...options);
+      refileTo.append(group);
+    }
+  };
+  // Nothing chosen, nothing sent: a default would file the record somewhere the
+  // reader never looked, so Change it waits for a choice.
+  refileTo.onchange = () => { going.disabled = !refileTo.value; };
 
   // The chip is the control, and only while the record is being edited — which
   // is `.editing`, the class the view switcher sets for the edit view AND the
@@ -3196,7 +3271,8 @@ for (const article of document.querySelectorAll('article.record')) {
     const word = picker.selectedOptions[0].textContent.trim();
     into.textContent = `${/^[aeiou]/i.test(word) ? 'an' : 'a'} ${word.toLowerCase()}`;
     ask.hidden = false;
-    ask.querySelector('button.keep').focus();
+    offerParents(picker.value, into.textContent.replace(/^a/, 'A'));
+    (refiling() ? refileTo : ask.querySelector('button.keep')).focus();
   };
   // Leaving the picker without choosing puts the chip back: a press anywhere
   // else, Escape, or Tab. It used to stay a picker until the page left edit
@@ -3230,6 +3306,7 @@ for (const article of document.querySelectorAll('article.record')) {
     let committed = null;
     try {
       const body = {base_commit: BASE.value, id: article.id, kind: picker.value};
+      if (refiling()) body.parent = refileTo.value === 'none' ? '' : refileTo.value;
       // Only on the second press, and only the list the server itself sent.
       if (losing) body.drops = losing;
       const response = await fetch('/api/rekind', {
@@ -5824,6 +5901,7 @@ def render_detail(
         # — less everything only a row's menu runs, and the block that hosts it.
         selecting=(_pop_js(links, index, rows=False) + _SELECTION_JS) if selecting else Markup(""),
         selection=_selection_about(index.records[only], kinds, index) if selecting else None,
+        refile=_refile_ladder(index) if base_commit is not None else None,
         review=COMMENTS_JS if any(row.get("comments") for row in rows) else Markup(""),
     )
     # Beside the widget and under the same gate, and LAST in the concatenation:
@@ -5880,6 +5958,26 @@ def render_detail(
 # Every kind a record can be filed under, read off the ladder: a picker offers
 # these and nothing else, so nothing else is baked into the page.
 _HOLDING = frozenset(kind for kinds in PARENT_KINDS.values() for kind in kinds)
+
+
+def _refile_ladder(index: Index) -> dict:
+    """What the kind panel offers as a new parent: the ladder and its holders.
+
+    The panel asks it only when a record's parent cannot hold the kind it is
+    becoming, and the answer is the same rule `rekind_plan` applies on the
+    server — `PARENT_KINDS`, shipped — so the picker cannot offer a parent the
+    route would refuse for its kind. Each holder carries its own parent, which
+    is how the panel groups the ones beside this record first and leaves out
+    the ones below it.
+    """
+    return {
+        "under": {kind: list(kinds) for kind, kinds in PARENT_KINDS.items()},
+        "holders": [
+            {"id": record_id, "kind": held.kind, "title": held.title, "parent": held.parent}
+            for record_id, held in sorted(index.plan.items())
+            if held.kind in _HOLDING
+        ],
+    }
 
 
 def _selection_about(record: Record, kinds: tuple[str, ...], index: Index) -> dict:

@@ -2248,6 +2248,10 @@ textarea.body-field { resize: none; }
 /* The kind the panel is asking about, written in by the script. Bold like the
    title beside it, because the sentence is about the two of them. */
 .rekinding .into { font-weight: 600; }
+/* The new parent, asked only when the old one cannot hold the new kind. */
+.rekinding .refile { margin: 0; font-size: 13px; }
+.rekinding .refile[hidden] { display: none; }
+.rekinding .refile select { display: block; margin-top: .3rem; max-width: 100%; }
 /* **The chip is the control, and it looks like a chip until it is one.**
    Rendered as a `<button>` wherever there is a server — a control that APPEARED
    when you started editing would move the heading under the pointer — so

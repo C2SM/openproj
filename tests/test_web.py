@@ -324,8 +324,12 @@ def rekind(
     base=None,
     drops=None,
     confirming=False,
+    **parent,
 ):
     """Change a record's kind, which makes a new record and retires the old one.
+
+    `parent=` refiles it in the same commit, and is sent only when given: the
+    route reads "absent" as "where it is" and `""` as "nowhere".
 
     `confirming` walks the route's own two-step: ask, and if the answer is "this
     drops these fields", send that list back. It is what the page does, and a
@@ -335,7 +339,7 @@ def rekind(
     is about.
     """
     base = base or head(client)
-    body = {"base_commit": base, "id": record_id, "kind": kind}
+    body = {"base_commit": base, "id": record_id, "kind": kind, **parent}
     if drops is not None:
         body["drops"] = drops
     answer = client.post("/api/rekind", json=body)
@@ -7879,6 +7883,108 @@ def test_a_kind_change_that_would_orphan_the_record_is_refused_by_name(
     assert git_head(repo_path) == before
 
 
+def a_project_under_a_product(client: httpx.Client) -> tuple[str, str]:
+    """A product, and a project filed under it with nothing under the project.
+
+    jcanton, 2026-12-14, on the shape this is: a project under ICON4Py that
+    turned out to be a pitch. It cannot become one where it stands — a pitch is
+    not filed under a product — and it cannot be moved under a project first,
+    because a project is not filed under a project either.
+    """
+    product = create(client, {"kind": "product", "title": "Spare product"})
+    assert product.status_code == 201, product.text
+    project = create(
+        client,
+        {
+            "kind": "project",
+            "title": "Improve config docs",
+            "status": "shaping",
+            "owner": "ann",
+            "priority": "low",
+            "parent": product.json()["id"],
+        },
+    )
+    assert project.status_code == 201, project.text
+    return product.json()["id"], project.json()["id"]
+
+
+def test_a_kind_change_refiles_the_record_in_the_same_commit(
+    client: TestClient, repo_path: Path
+):
+    """The way out of the stalemate, and one decision in one commit.
+
+    Before this the only way through was to take the parent off, save, and come
+    back: two commits, and a plan that held for a moment a project nobody had
+    filed anywhere. Now the change names where the record goes.
+    """
+    product, moving = a_project_under_a_product(client)
+
+    refused = rekind(client, moving, "pitch")
+    assert refused.status_code == 409, refused.text
+    assert product in refused.json()["detail"], refused.json()["detail"]
+
+    before = git_head(repo_path)
+    answer = rekind(client, moving, "pitch", parent=PROJECT)
+    assert answer.status_code == 200, answer.text
+    new = answer.json()["id"]
+    assert new.startswith("pitch-"), new
+
+    commit = commit_at(repo_path, git_head(repo_path))
+    assert str(commit.parents[0].id) == before, "a refile and a rekind are one commit"
+    plan = index_of(client)["plan"]
+    assert moving not in plan
+    assert plan[new]["kind"] == "pitch"
+    assert plan[new]["parent"] == PROJECT
+    assert not [p for p in index_of(client)["problems"] if new in str(p)], (
+        "the refiled record landed with a problem"
+    )
+
+
+def test_a_kind_change_can_take_the_parent_off_instead(client: TestClient, repo_path: Path):
+    """`parent: ""` is nowhere, and the key leaves the file rather than staying
+    behind empty — `field:` with nothing after it is a field that is present,
+    and `validate_all` reads the difference."""
+    _, moving = a_project_under_a_product(client)
+
+    answer = rekind(client, moving, "pitch", parent="")
+    assert answer.status_code == 200, answer.text
+    new = answer.json()["id"]
+    assert index_of(client)["plan"][new]["parent"] is None
+    assert "parent" not in file_at(repo_path, git_head(repo_path), f"pitches/{new}.md")
+
+
+@pytest.mark.parametrize(
+    "where, why",
+    [
+        # A pitch is filed under a project; a product is the thing it is leaving.
+        ("product", "cannot be filed under a product"),
+        # A task holds nothing, and a pitch under one would be a pitch nowhere.
+        (TASK, "cannot be filed under a task"),
+        ("proj-ffffff", "no such record"),
+        ("itself", "not filed under itself"),
+    ],
+)
+def test_a_kind_change_refiles_only_where_the_new_kind_may_be_filed(
+    client: TestClient, repo_path: Path, where: str, why: str
+):
+    """The ladder judges the new parent exactly as it judged the old one, and
+    the refusal is the route's, before any write."""
+    product, moving = a_project_under_a_product(client)
+    where = {"product": product, "itself": moving}.get(where, where)
+    before = git_head(repo_path)
+
+    answer = rekind(client, moving, "pitch", parent=where)
+    assert answer.status_code == 409, answer.text
+    assert why in answer.json()["detail"], answer.json()["detail"]
+    assert git_head(repo_path) == before
+
+
+def test_a_kind_change_refuses_a_parent_that_is_not_an_id(client: TestClient):
+    _, moving = a_project_under_a_product(client)
+    answer = rekind(client, moving, "pitch", parent=["proj-a10000"])
+    assert answer.status_code == 422, answer.text
+
+
 def test_losing_a_field_to_a_kind_change_is_asked_before_it_is_done(
     client: TestClient, repo_path: Path
 ):
@@ -8092,6 +8198,109 @@ def test_the_kind_control_actually_changes_the_kind_in_a_real_browser(
     assert confirming["asking"] == "Make Chaff optics a task?", confirming["asking"]
 
     assert answer[-1] == "true Task", (answer, said)
+
+
+def test_the_kind_panel_offers_a_new_parent_where_the_old_one_cannot_hold_it(
+    live_server: str,
+    tmp_path: Path,
+):
+    """jcanton, 2026-12-14: a project under a product, to become a pitch. The
+    panel used to say "Move it first, or take its parent off" and offer neither,
+    and moving it first was impossible too.
+
+    Measured, for the reason the test above is: a picker inside the panel that
+    `querySelector` finds and nobody can see is the failure this file has
+    already shipped once. And Change it waits for a choice, because a default
+    would file the record somewhere the reader never looked.
+    """
+    cookies = {SESSION_COOKIE: sign_session(ANN, SECRET)}
+
+    def made(fields: dict) -> str:
+        answer = httpx.post(
+            f"{live_server}/api/record",
+            json={
+                "base_commit": httpx.get(f"{live_server}/healthz").json()["head"],
+                "fields": fields,
+                "body": None,
+            },
+            cookies=cookies,
+            timeout=30,
+        )
+        assert answer.status_code == 201, answer.text
+        return answer.json()["id"]
+
+    product = made({"kind": "product", "title": "Spare product"})
+    moving = made(
+        {
+            "kind": "project",
+            "title": "Improve config docs",
+            "status": "shaping",
+            "owner": "ann",
+            "priority": "low",
+            "parent": product,
+        }
+    )
+
+    seen = r"""(() => {
+      const panel = document.querySelector('.rekinding');
+      const refile = panel.querySelector('.refile');
+      const to = panel.querySelector('select.refileto');
+      return JSON.stringify({
+        refile: !refile.hidden && refile.getBoundingClientRect().width > 0
+          && to.getBoundingClientRect().height > 0,
+        why: refile.textContent.replace(/\s+/g, ' ').trim(),
+        offered: [...to.options].map(one => one.value),
+        disabled: panel.querySelector('button.really').disabled,
+      });
+    })()"""
+
+    answer, said = _walked(
+        f"{live_server}/detail/{moving}",
+        tmp_path / "refileprofile",
+        [
+            ("document.getElementById('view-both').click()", 2),
+            ("document.querySelector('button.kindchip').click()", 1),
+            (
+                """(() => {
+                 const picker = document.querySelector('select.becomes');
+                 picker.value = 'pitch';
+                 picker.dispatchEvent(new Event('change'));
+                 return picker.value;
+               })()""",
+                1,
+            ),
+            (seen, 0),
+            (
+                f"""(() => {{
+                 const to = document.querySelector('select.refileto');
+                 to.value = {json.dumps(PROJECT)};
+                 to.dispatchEvent(new Event('change'));
+                 return document.querySelector('.rekinding button.really').disabled;
+               }})()""",
+                0,
+            ),
+            ("document.querySelector('.rekinding button.really').click()", 5),
+            ("location.pathname", 0),
+        ],
+        report=(3, 4),
+    )
+    asked, chosen, landed = answer
+
+    asked = json.loads(asked)
+    assert asked["refile"] is True, f"no picker on the screen: {asked}"
+    assert "cannot be filed under a product" in asked["why"], asked["why"]
+    assert "Spare product" in asked["why"], asked["why"]
+    assert PROJECT in asked["offered"] and "none" in asked["offered"], asked["offered"]
+    # Only what a pitch may be filed under: the product it is leaving is not on
+    # offer, and nor is the record itself.
+    assert product not in asked["offered"] and moving not in asked["offered"]
+    assert asked["disabled"] is True, "Change it went live before a parent was chosen"
+    assert chosen is False, "choosing a parent left Change it disabled"
+
+    assert landed and landed.startswith("/detail/pitch-"), (landed, said)
+    new = landed.removeprefix("/detail/")
+    plan = httpx.get(f"{live_server}/api/index.json", cookies=cookies, timeout=30).json()
+    assert plan["plan"][new]["parent"] == PROJECT
 
 
 # --------------------------------------------------------------------------- #

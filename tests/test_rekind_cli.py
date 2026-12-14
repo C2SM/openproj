@@ -127,6 +127,33 @@ def test_rekind_refuses_when_the_parent_cannot_hold_the_new_kind(plan: Path, cap
     assert "Replace the old thing" in said
     assert "pitch-fff001" in said
     assert "Move it first" in said or "take its parent off" in said
+    assert "--parent" in said, "the refusal does not say how to get past it"
+
+
+def test_rekind_refiles_the_record_as_part_of_the_change(plan: Path, capsys):
+    """The way past that refusal without a second commit: the pitch under a
+    project becomes a project under the product, in one write."""
+    assert main(["rekind", "pitch-fff001", "project", str(plan), "--parent", "prod-aaa001"]) == 0
+    live = _ids(plan)
+    assert "pitch-fff001" not in live
+    new_id = next(one for one in live if one.startswith("proj-") and one != "proj-bbb001")
+    text = live[new_id].read_text(encoding="utf-8")
+    assert "parent: prod-aaa001" in text and "kind: project" in text
+
+
+def test_rekind_takes_the_parent_off_with_an_empty_parent(plan: Path):
+    assert main(["rekind", "pitch-fff001", "project", str(plan), "--parent", ""]) == 0
+    live = _ids(plan)
+    new_id = next(one for one in live if one.startswith("proj-") and one != "proj-bbb001")
+    assert "parent" not in live[new_id].read_text(encoding="utf-8")
+
+
+def test_rekind_refiles_only_where_the_new_kind_may_be_filed(plan: Path, capsys):
+    """A project is not filed under a project, whether it was there already or
+    is being put there now."""
+    assert main(["rekind", "pitch-fff001", "project", str(plan), "--parent", "proj-bbb001"]) == 1
+    assert "cannot be filed under a project" in capsys.readouterr().out
+    assert "pitch-fff001" in _ids(plan)
 
 
 def test_rekind_refuses_until_the_fields_it_would_drop_are_named(tmp_path: Path, capsys):

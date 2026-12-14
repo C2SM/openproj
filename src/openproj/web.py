@@ -4491,7 +4491,17 @@ def create_app(
         if record is None:
             raise HTTPException(404, f"no record {record_id!r}")
 
-        refusals, drops = rekind_plan(index, record, kind)
+        # Where to file it, when the panel asked: a parent the old one cannot
+        # be for the new kind is chosen in the same panel and lands in the same
+        # commit. Absent means "where it is"; empty means "nowhere".
+        moving = "parent" in payload
+        parent = (payload.get("parent") or None) if moving else None
+        if parent is not None and not (isinstance(parent, str) and ID_PATTERN.match(parent)):
+            raise HTTPException(422, f"{parent!r} is not a record id")
+        if moving:
+            refusals, drops = rekind_plan(index, record, kind, parent)
+        else:
+            refusals, drops = rekind_plan(index, record, kind)
         if refusals:
             raise HTTPException(409, ". ".join(refusals))
         # **Losing a field is a question before it is a write**, the shape the
@@ -4543,7 +4553,13 @@ def create_app(
         # not read taken out. `patch_text` cannot remove a key by setting it to
         # `None` — that writes `field:` with nothing after it, which is a field
         # that is present and empty, and `validate_all` reads the difference.
-        content = _patched(original, {"id": new_id, "kind": kind}, None, path, drop=drops)
+        content = _patched(
+            original,
+            {"id": new_id, "kind": kind, **({"parent": parent} if moving and parent else {})},
+            None,
+            path,
+            drop=[*drops, "parent"] if moving and not parent else drops,
+        )
         try:
             candidate = parse_text(content, path)
         except ValueError as error:
@@ -4562,6 +4578,7 @@ def create_app(
 
         # Everything that named the old id. Which fields those are, and why
         # `blocks` is not one of them, is `rekind_references`.
+        repointed = {}
         for other_id, fields in rekind_references(
             index.records.values(), record_id, new_id
         ).items():
@@ -4577,11 +4594,16 @@ def create_app(
                     f"{named(record_id, index.records)} and its file could not be found",
                 )
             files[where] = _patched(store.read(base, where), fields, None, where)
+            repointed[other.id] = parse_text(files[where], where)
 
         # The same loop question the batch write asks, and for the same reason:
         # a shape that only exists once every one of these files has moved is a
-        # shape this write would create.
+        # shape this write would create. The repointed records and not the ones
+        # in the index: a child still naming the retired id is an edge to
+        # nothing, and a record refiled under its own child is a loop only
+        # once that child names the new id.
         after = {one.id: one for one in index.records.values() if one.id != record_id}
+        after.update(repointed)
         after[candidate.id] = candidate
         loop = loop_made(candidate, after.values())
         if loop:
@@ -4602,6 +4624,9 @@ def create_app(
                 [
                     record_id,
                     new_id,
+                    # Both ends of a refile: what each contains is drawn on its
+                    # page, and neither file changed to say so.
+                    *([one for one in (record.parent, parent) if one] if moving else []),
                     *sorted(
                         one
                         for one in index.records

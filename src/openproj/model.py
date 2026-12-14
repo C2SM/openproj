@@ -3561,8 +3561,22 @@ def mint_id(kind: str, taken: Collection[str] = ()) -> str:
             return minted
 
 
-def rekind_plan(index, record, kind: str) -> tuple[list[str], list[str]]:
+# `rekind_plan`'s default: the record stays where it is filed. A sentinel and
+# not `None`, because `None` is an answer a caller gives — "file it nowhere".
+_UNMOVED = object()
+
+
+def rekind_plan(index, record, kind: str, parent=_UNMOVED) -> tuple[list[str], list[str]]:
     """What changing this record's kind would refuse, and what it would drop.
+
+    `parent` is where the record is to be filed AS PART OF the change: an id,
+    or `None` for nowhere. It exists because a parent is the one refusal the
+    reader could not get out of from where they stood — a project under a
+    product cannot become a pitch, and it cannot be moved under a project
+    first either, because a project is not filed under a project. Taking the
+    parent off by hand and saving before the change was the only way through,
+    and that is two commits for one decision and a plan that holds, for a
+    moment, a project nobody filed. Left out, the record stays where it is.
 
     Here rather than in `web.py` because `openproj rekind` asks the same
     question and has to get the same answer. Two copies of a containment
@@ -3603,7 +3617,24 @@ def rekind_plan(index, record, kind: str) -> tuple[list[str], list[str]]:
     # Where it sits. A pitch is filed under a project and a task may be
     # filed under either a pitch or a project, so pitch->task keeps its
     # parent and task->pitch under a pitch does not.
-    if record.parent:
+    if parent is not _UNMOVED:
+        if parent is not None and (parent == record.id or parent not in index.plan):
+            # The plan and not the records: an issue or a note holds nothing,
+            # and naming one is the same refusal as naming nothing at all.
+            refusals.append(
+                f"{named(record.id, index.records)} cannot be filed under {parent}: "
+                + (
+                    "a record is not filed under itself"
+                    if parent == record.id
+                    else "there is no such record in the plan"
+                )
+            )
+        elif parent is not None and index.records[parent].kind not in rung.under:
+            refusals.append(
+                f"{_an(kind)} cannot be filed under {_an(index.records[parent].kind)}, "
+                f"and {named(parent, index.records)} is one"
+            )
+    elif record.parent:
         above = index.records.get(record.parent)
         if above is None:
             # The parent stays a bare id here and only here: no record in the
