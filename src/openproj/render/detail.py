@@ -1232,9 +1232,10 @@ const RESUMED_CARET = 'openproj:resumed-caret';
 // navigation and not a reload, which is why the check is not made of the other
 // writers too.
 const RESUMED_FOR = 'openproj:resumed-for';
+const LEFT_FROM = forThisTab.get(RESUMED_FOR, '');
+forThisTab.forget(RESUMED_FOR);
 const RESUMES = (() => {
-  const left = forThisTab.get(RESUMED_FOR, '');
-  forThisTab.forget(RESUMED_FOR);
+  const left = LEFT_FROM;
   if (!left) return true;
   let reloaded = true;
   try {
@@ -1460,7 +1461,10 @@ if (VIEW_LINKED) {
   showView(VIEW_LINKED);
   // A reload keeps the query string, so Cmd-R on a `?view` link comes here.
   if (VIEW_LINKED === 'view' && RESUMING === 'view') landReading();
-} else if (RESUMING === 'view') {
+} else if (RESUMING === 'view' && !(LEFT_FROM && VIEW_ARTICLE.classList.contains('editing'))) {
+  // A restored draft beats a reading view `pagehide` handed over: it is the
+  // one thing git cannot get back, and it opens a session. `freshen`'s does
+  // not, since that reload leaves the session for this view on purpose.
   showView('view');
   landReading();
 } else if (RESUMING) {
