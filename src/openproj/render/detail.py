@@ -1445,6 +1445,12 @@ function stillBehind() {
 // typeface, which rewraps every paragraph. Asked of the map at that moment and
 // not before, because a map taken over a document still laying itself out puts
 // the line wherever the unloaded pictures left it.
+// A restored draft beats a reading view `pagehide` handed over: it is the one
+// thing git cannot get back, and it opens a session. `freshen`'s does not, since
+// that reload leaves the session for this view on purpose.
+const DRAFT_FIRST = RESUMING === 'view' && !!LEFT_FROM
+  && VIEW_ARTICLE.classList.contains('editing');
+
 function landReading() {
   if (!RESUMING_AT) return;
   const land = () => readingPane().scrollTo(0, pixelOfLine(readingMap(), RESUMING_AT));
@@ -1461,13 +1467,10 @@ if (VIEW_LINKED) {
   showView(VIEW_LINKED);
   // A reload keeps the query string, so Cmd-R on a `?view` link comes here.
   if (VIEW_LINKED === 'view' && RESUMING === 'view') landReading();
-} else if (RESUMING === 'view' && !(LEFT_FROM && VIEW_ARTICLE.classList.contains('editing'))) {
-  // A restored draft beats a reading view `pagehide` handed over: it is the
-  // one thing git cannot get back, and it opens a session. `freshen`'s does
-  // not, since that reload leaves the session for this view on purpose.
+} else if (RESUMING === 'view' && !DRAFT_FIRST) {
   showView('view');
   landReading();
-} else if (RESUMING) {
+} else if (RESUMING && !DRAFT_FIRST) {
   // This tab reloaded itself out of a session a moment ago. It goes back into
   // the view it was in, which is the whole of what `keepView` above wrote down.
   showView(RESUMING);
