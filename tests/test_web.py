@@ -4420,6 +4420,30 @@ def test_a_drawing_names_the_commit_it_made_and_not_the_head_after_it(
     assert f"{answer['id']}.png" in drawn, "the commit named is not the one holding the drawing"
 
 
+def test_an_upload_names_the_commit_it_made_and_not_the_head_after_it(
+    client: TestClient, repo_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The drawing routes' defect, left behind in the image route: a save landing
+    between the upload and its news gave the news the other save's sha, so the
+    uploading tab took that save for its own and stayed behind it."""
+    from openproj.store import Store
+
+    real = Store.put_asset
+
+    def raced(self, *args, **kwargs):
+        stored = real(self, *args, **kwargs)
+        commit_directly(repo_path, SEED, "somebody else's save, a moment later")
+        return stored
+
+    monkeypatch.setattr(Store, "put_asset", raced)
+    answer = upload(client, PNG).json()
+
+    assert answer["fresh"]
+    assert answer["commit"] != git_head(repo_path), "the upload was named by the head after it"
+    stored = [one.name for one in commit_at(repo_path, answer["commit"]).tree["assets"]]
+    assert answer["path"].removeprefix("assets/") in stored, "the commit named is not the upload"
+
+
 # A reference in prose, the same reference already inside a link, and one inside
 # a code span. The middle one is the defect: the substitution ran over
 # markdown-it's finished HTML with no idea what it was inside, so the reference

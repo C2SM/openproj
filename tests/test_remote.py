@@ -951,8 +951,8 @@ def test_an_upload_reaches_the_remote_like_every_other_commit(tmp_path):
     pygit2.clone_repository(str(upstream), str(ours), bare=True)
     store = Store(ours, remote=str(upstream))
 
-    name, fresh = store.put_asset(b"\x89PNG\r\n\x1a\n" + b"0" * 32, ".png", "ann")
-    assert fresh and name.startswith("assets/")
+    name, made = store.put_asset(b"\x89PNG\r\n\x1a\n" + b"0" * 32, ".png", "ann")
+    assert made and name.startswith("assets/")
     assert store.dirty.is_set(), "the upload never poked the pusher"
     assert store.condition().unpushed == 1
     assert store.sync().state == "landed"
