@@ -1979,8 +1979,12 @@ class Store:
             self.dirty.set()
             raise StoreSwamped(refusal)
 
-    def put_asset(self, data: bytes, suffix: str, author: str) -> tuple[str, bool]:
+    def put_asset(self, data: bytes, suffix: str, author: str) -> tuple[str, str | None]:
         """Store bytes under a name derived from their content, and return it.
+
+        With the commit the upload made, or None when the bytes were already
+        stored. The caller announces that commit and never `head()` read after
+        it, which a save landing in between has already moved.
 
         Content-addressed, so the same file uploaded twice is the same path and
         the second upload writes nothing. A CONTENT-ADDRESSED asset is never
@@ -2009,12 +2013,12 @@ class Store:
             self._refuse_forked()
             self._refuse_swamped()
             if self.read_asset(self.head(), name) is not None:
-                return name, False
+                return name, None
             blob = self._repo.create_blob(data)
             parent = self.head()
             tree = self._insert(self._repo, self._tree(parent), name.split("/"), blob)
             who = self._signature(author)
-            self._repo.create_commit(
+            made = self._repo.create_commit(
                 _BRANCH, who, _bot(), self._signed(f"upload {name}"), tree, [parent]
             )
             self._freshen(parent, self.head())
@@ -2024,7 +2028,7 @@ class Store:
             # an upload the remote does not hold yet is a broken image on one
             # page, not a lost record.
             self._finish(self.head(), "committed")
-        return name, True
+        return name, str(made)
 
     def read_asset(self, commit: str, path: str) -> bytes | None:
         """The raw bytes. `read` decodes as UTF-8, which an image is not."""

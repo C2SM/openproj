@@ -5318,15 +5318,19 @@ def create_app(
                 413,
                 f"that image is {len(data) // 1024} KB; the limit is {MAX_ASSET_BYTES // 1024} KB",
             )
-        path, fresh = await _write_or_refuse(store.put_asset, data, IMAGE_TYPES[kind], user.login)
+        path, made = await _write_or_refuse(store.put_asset, data, IMAGE_TYPES[kind], user.login)
         # The sha goes back to the uploader as well as out to everybody else. The
         # shell's banner suppresses news of a commit the tab made itself, and it
         # can only do that if the request that made it hands the sha back — an
         # upload that only announced popped "The plan changed." over its own paste.
-        commit = store.head()
-        if fresh:
+        # The commit the upload made, as `draw` does, and the head only when it
+        # made none: that is a duplicate, and there is no news to name.
+        commit = made or store.head()
+        if made:
             await announce(commit, [], {"about": "asset"})
-        return JSONResponse({"path": path, "url": f"/{path}", "fresh": fresh, "commit": commit})
+        return JSONResponse(
+            {"path": path, "url": f"/{path}", "fresh": made is not None, "commit": commit}
+        )
 
     @app.get("/api/news")
     def news_since(since: str = "") -> JSONResponse:
